@@ -33,8 +33,9 @@ def check_request_job(job, action, args, kwargs):
     """工作台和 Runner 共用。恢复记录可包含其他工单，不是本次操作目标。"""
     validate_name(job)
     kwargs = kwargs or {}
-    if "job" in kwargs:
-        _require_job(job, kwargs["job"])
+    for key in ("job", "source_job", "dest_job"):
+        if key in kwargs:
+            _require_job(job, kwargs[key])
     if action in _CLEANUP or action == "load_tools":
         _require_job(job, _argument(args, kwargs, 0, "job"))
         validate_name(_argument(args, kwargs, 1, "step"))
@@ -47,6 +48,9 @@ def check_request_job(job, action, args, kwargs):
             validate_name(expected[1])
     elif action != "run_if_ready":
         item = _argument(args, kwargs, 0, "request")
+        for key in ("source_job", "dest_job"):
+            if hasattr(item, key):
+                _require_job(job, getattr(item, key))
         target = getattr(item, "job", None)
         place_job = getattr(getattr(item, "place", None), "job", "")
         if place_job:
@@ -56,99 +60,110 @@ def check_request_job(job, action, args, kwargs):
 
 @dataclass
 class RunnerJob:
+    """生命周期仅限一次 Runner 事务。试切失败可回退，业务中失去目标则禁止继续。"""
+
     job: str
-    grouped: bool
     step: str
-    cleanup: bool
+    mode: str
+    grouped: bool = False
     lost: bool = False
 
     def require_job(self, job):
         _require_job(self.job, job)
 
+    def context(self):
+        if self.lost:
+            raise RuntimeError("已失去目标编辑页，禁止继续操作或在其他工单上清理。")
+        return self.job, self.step
+
     def read_page(self, text):
         try:
             job, step = GatewayClient._parse_editor(text)
             self.require_job(job)
-            validate_name(step)
-            if self.step and self.step.casefold() != step.casefold():
+            if validate_name(step).casefold() != self.step.casefold():
                 raise RuntimeError(f"当前编辑页与目标 {self.job}/{self.step} 不符，已停止操作。")
-            return job, step
+            return self.context()
         except RuntimeError:
             self.lost = True
             raise
 
     def verify(self, client, step):
-        job, current = client.get_active_context(live=True)
         try:
+            job, current = client.get_active_context(live=True)
             self.require_job(job)
-            if not current or (step and current.casefold() != step.casefold()):
+            if not current or current.casefold() != step.casefold():
                 raise RuntimeError(f"未确认目标编辑页 {self.job}/{step}，请核对后刷新。")
-        except RuntimeError:
+        except (RuntimeError, OSError, ValueError, EOFError):
             self.lost = True
             raise
 
-    def bind_automatic(self, client, group):
-        # 只切入已存在的组。不能用 open_entity 创建或复活目标页来证明自动定位正确。
-        status, _ = client.aux("set_group", group=group)
-        if status != "0":
+    def try_group(self, client, group):
+        # 已关闭的组可能令 AUX 返回非零。临时关闭 VON，保留后续重新打开目标的管道。
+        notes = []
+        with client.command_scope(notes):
+            status, _ = client.aux("set_group", group=group)
             if not isinstance(status, str) or not status.isascii() or not status.isdigit():
-                raise GenesisCommunicationError("自动核对编辑组时未取得有效状态。")
-            raise AutoPageUncertain("未能切入已识别的编辑组，请重新核对工单和 Step。")
-        try:
-            self.verify(client, self.step)
-        except GenesisCommunicationError:
-            raise
-        except RuntimeError as exc:
-            if not self.lost or client.communication_failed:
-                raise
-            raise AutoPageUncertain("自动识别的编辑页未通过核对，请重新选择工单和 Step。") from exc
+                raise GenesisCommunicationError("核对编辑组时未取得有效状态。")
+            if status == "0":
+                self.grouped = True
+                try:
+                    self.verify(client, self.step)
+                except GenesisCommunicationError:
+                    raise
+                except RuntimeError:
+                    if client.communication_failed:
+                        raise
+                    self.grouped = self.lost = False
+        if notes:
+            raise GenesisCommunicationError("；".join(notes))
+        return self.grouped
 
     def before_command(self, client, kind, command, params):
-        from .genesis_editor import _is_readonly_command
-
-        if self.lost:
-            raise RuntimeError("已失去目标编辑页，禁止继续操作或在其他工单上清理。")
+        self.context()
         for key in ("job", "source_job", "dest_job"):
             if key in params:
                 self.require_job(params[key])
-        if not self.grouped or _is_readonly_command(kind, command=command):
-            return
-        # open_step 对这两条命令成对核验。切组途中不能用旧组回显验证新页。
-        if (kind, command) in (("COM", "open_entity"), ("AUX", "set_group")):
-            return
-        try:
-            self.verify(client, self.step)
-        except Exception:
-            self.lost = True
-            raise
+        if self.mode == "readonly_entity":
+            if (kind, command) == ("AUX", "set_group") and not self.grouped:
+                return
+            if kind != "COM" or command not in ("info", "display_get_conf"):
+                raise RuntimeError("只读实体查询禁止执行编辑器命令。")
+        elif self.mode == "strict_existing" and (command == "open_entity" or
+                                                  (self.grouped and command == "set_group")):
+            raise RuntimeError("当前操作只能使用已有编辑页，请刷新。")
 
 
-def bind_runner_job(client, scope, action, args, kwargs):
-    if not isinstance(scope, tuple) or len(scope) not in (4, 5):
+def bind_runner_job(client, scope, action, args, kwargs, *, tool_id=""):
+    """工作台已核对实例，Runner 在自己的管道内复核会话、目标实体和可用组。"""
+    if not isinstance(scope, tuple) or len(scope) != 5:
         raise RuntimeError("工单绑定信息无效。")
-    session, jobs, job, step = scope[:4]
-    if (not isinstance(jobs, tuple) or job not in jobs or not isinstance(step, str)
-            or (len(jobs) > 1) != bool(step)):
-        raise RuntimeError("工单绑定与已打开的料号清单不一致。")
-    if len(scope) == 5:
-        group = scope[4]
-        if not step or not isinstance(group, str) or not group.isascii() or not group.isdigit():
-            raise RuntimeError("自动识别的编辑组号无效。")
+    session, job, step, group, mode = scope
+    if mode not in ("readonly_entity", "editor", "strict_existing"):
+        raise RuntimeError("工单绑定模式无效。")
+    if group is not None and (not isinstance(group, str) or not group.isascii() or not group.isdigit()):
+        raise RuntimeError("编辑组号无效。")
     check_request_job(job, action, args, kwargs)
-    if step:
-        validate_name(step)
-    if runner_jobs(client, session) != jobs:
-        raise RuntimeError("打开的工单清单已变化，请重新选择工单。")
-    cleanup = _argument(args, kwargs, 1, "step") if action in _CLEANUP else ""
-    binding = RunnerJob(job, bool(step), cleanup or step, bool(cleanup))
-    if step and not cleanup:
-        steps = client.list_steps(job, fresh=True)
-        if sum(name.casefold() == step.casefold() for name in steps) != 1:
-            raise RuntimeError(f"无法唯一确认目标编辑页 {job}/{step}，请重新选择。")
-        if len(scope) == 5:
-            client._runner_job = binding
-            binding.bind_automatic(client, group)
-            return
-        client.open_step(job, step, require_group=True)
+    validate_name(step)
+    if action in _CLEANUP or tool_id in ("select_pad", "delete_plus_layers"):
+        if mode != "strict_existing":
+            raise RuntimeError("当前操作必须核对已有编辑页，请刷新。")
+        if action in _CLEANUP and _argument(args, kwargs, 1, "step").casefold() != step.casefold():
+            raise RuntimeError("清理请求与目标编辑页不一致。")
+    if mode == "strict_existing" and group is None:
+        raise RuntimeError("未识别当前编辑组，请切回目标页并刷新。")
+    jobs = runner_jobs(client, session)
+    if job not in jobs:
+        raise RuntimeError(f"工单 {job} 已关闭，请刷新后重新选择。")
+    steps = client.list_steps(job, fresh=True)
+    matches = [name for name in steps if name.casefold() == step.casefold()]
+    if len(matches) != 1:
+        raise RuntimeError(f"无法唯一确认目标编辑页 {job}/{step}，请重新选择。")
+    binding = RunnerJob(job, matches[0], mode)
     client._runner_job = binding
-    binding.verify(client, cleanup or step)
+    if group is not None and binding.try_group(client, group):
+        return
+    if mode == "strict_existing":
+        binding.lost = True
+        raise RuntimeError(f"未确认已有编辑页 {job}/{step}，请切回目标页并刷新。")
+    if mode == "editor":
+        client.open_step(job, binding.step, require_group=True)

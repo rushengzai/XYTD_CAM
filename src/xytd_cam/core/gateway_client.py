@@ -45,8 +45,6 @@ class GatewayClient:
     def __init__(self, gateway_exe: Optional[Union[str, Path]] = None) -> None:
         self._session = None
         self._instance: Optional[GenesisInstance] = None
-        self._windows = EditorBinding()
-        self._verified_editor = None
         self.exe = Path(gateway_exe) if gateway_exe is not None else self._discover()
 
     @staticmethod
@@ -102,9 +100,8 @@ class GatewayClient:
         return self._instance if self._instance and self._instance.session == self._session else None
 
     @property
-    def editor_binding(self) -> Optional[tuple[GenesisInstance, int]]:
-        instance = self.current_instance
-        return (instance, self._windows.epoch) if instance else None
+    def editor_binding(self) -> Optional[GenesisInstance]:
+        return self.current_instance
 
     def unique_instance(self) -> GenesisInstance:
         who = self._run("WHO", timeout=5)
@@ -118,45 +115,15 @@ class GatewayClient:
         # 显式选择时默认组可能是另一工单。这里只绑定实例，组号由本次 Runner 取得并核实。
         if (not fresh and self.current_instance != instance) or local_instance(self.exe, instance.session) != instance:
             raise EditorChanged("Genesis 实例已变化，请重新打开工具。")
-        self._windows.check(instance, fresh=fresh, begin=True)
         self._session, self._instance = instance.session, instance
 
-    def observe_empty_jobs(self, instance: GenesisInstance, directory: Path) -> None:
-        # 工单选择先于默认页查询。无工单时仍须保留关页后同名重开的双重核实。
-        try:
-            self._windows.check(instance, fresh=True, begin=True)
-        except EditorChanged:
-            if self._windows.needs_idle_check:
-                with tempfile.TemporaryDirectory(dir=directory, prefix="idle_") as folder:
-                    self._check_idle(instance, Path(folder) / "jobs", 5, lambda: None)
-
-    def _check_idle(self, instance, path, limit, require_clear) -> None:
-        # 关掉所有工单后刷新才允许清除同名旧页记录，空目录、缺回执和残留图标均不算。
-        require_clear()
-        reply = self._run(instance.session, f"COM list_open_jobs,file={path.as_posix()}", timeout=limit)
-        require_clear()
-        if (reply.returncode == 0 and reply.stdout.strip() == "0" and not reply.stderr.strip()
-                and path.is_file() and not path.is_symlink() and path.stat().st_size == 0
-                and local_instance(self.exe, instance.session) == instance):
-            self._windows.confirm_idle(instance)
-
     def observe_completion(self, job: str, step: str, *, confirmed_conflict: bool = False) -> bool:
-        """手选目标可能在 Runner 内新开。保留已完成的回执，只决定下一次可否沿用。"""
-        if not self._windows.tracked:
-            return True
+        """旧接口的完成回执不重放，仍核对执行实例是否存续。"""
         instance = self.current_instance
         try:
-            if instance and local_instance(self.exe, instance.session) == instance:
-                self._windows.check(instance, begin=True)
-                self._windows.bind(job, step)
-                if confirmed_conflict:
-                    # Runner 已核实目标，但独立回显可能还在来页。只跟踪失窗，不锁定下一次刷新。
-                    self._windows.discard_pending()
-                return True
+            return bool(instance and local_instance(self.exe, instance.session) == instance)
         except (RuntimeError, OSError):
-            pass
-        self._windows.revoke(job, step)
-        return False
+            return False
 
     def confirm_editor(
         self, job: str, step: str, directory: Path, *, timeout: float, can_dispatch: Callable[[], bool],
@@ -166,15 +133,11 @@ class GatewayClient:
                                           expected=(job.casefold(), step.casefold()))
         return session
 
-    def defer_editor_binding(self):
-        return self._windows.defer_binding()
-
-    def explicit_job(self, job, jobs):
-        return self._windows.explicit_job(job, jobs)
-
     def check_drill_target(self, job: str, step: str) -> None:
-        self._windows.require_not_lost(job, step)
-        self._windows.discard_pending()
+        instance = self.current_instance
+        if not instance:
+            raise EditorChanged("无法核实原编辑页会话，请刷新。")
+        EditorBinding.check(instance)
 
     def recheck_loaded_step(self, directory: Path, page: tuple[str, str, str], job: str, step: str,
                             steps: Tuple[str, ...], *, timeout: float) -> tuple[str, str, str]:
@@ -237,13 +200,7 @@ class GatewayClient:
         try:
             if any(folder.iterdir()) or any(char in path.as_posix() for char in ";,="):
                 raise RuntimeError("当前页临时目录不可用。")
-            try:
-                self._windows.check(instance, fresh=fresh, begin=True)
-            except EditorChanged:
-                if fresh and self._windows.needs_idle_check:
-                    issued = True
-                    self._check_idle(instance, path, limit, require_clear)
-                raise
+            view = EditorBinding.check(instance)
             require_clear()
             issued = True
             reply = self._run(session, f"COM display_get_conf,file={path.as_posix()}", timeout=limit)
@@ -253,7 +210,9 @@ class GatewayClient:
             if not path.is_file() or path.is_symlink() or path.stat().st_size > 1024 * 1024:
                 raise RuntimeError("未取得有效的当前页文件。")
             job, step = self._parse_editor(read_genesis_text(path, ENCODING))
-            self._windows.bind(job, step)
+            if view and any((job.casefold(), step.casefold()) == (j.casefold(), s.casefold())
+                            for j, s in view.icon_pages):
+                raise RuntimeError("目标编辑页已最小化，请还原后刷新。")
             if expected is not None and (job.casefold(), step.casefold()) != expected:
                 raise RuntimeError("活动料号或 Step 与本次操作不一致。")
         finally:
@@ -264,7 +223,8 @@ class GatewayClient:
         if (local_instance(self.exe, session) != instance
                 or (self._session, self._instance) != (cached, previous)):
             raise RuntimeError("核对编辑页期间会话已变化。")
-        self._windows.check(instance)
+        if EditorBinding.check(instance) != view:
+            raise EditorChanged("核对期间 Genesis 编辑窗口已变化，请刷新。")
         require_clear()
         self._session, self._instance = session, instance
         return session, job, step
@@ -321,7 +281,6 @@ class GatewayClient:
                 raise EditorChanged(str(exc)) from exc
             if self.current_instance != current:
                 raise EditorChanged("Genesis 实例已变化，请刷新后重新确认。")
-            self._windows.check(current)
             if not can_dispatch():
                 raise RuntimeError("核对实例期间回执状态变化。")
         posix_path = str(script_path).replace("\\", "/")

@@ -339,14 +339,14 @@ class GenesisClient(_GenesisEditor):
         return self._interactive("MOUSE", text)
 
     def get_active_context(self, *, live: bool = False) -> Tuple[str, str]:
-        """读当前工单和 Step。写入前的 live 校验只信任当前编辑页面，忽略环境和历史日志。"""
-        job = (os.getenv("JOB") or os.getenv("job") or "").strip()
-        step = (os.getenv("STEP") or os.getenv("step") or "").strip()
+        """Runner 实体查询使用显式目标，已切组时核实回显。独立运行才允许环境和日志兜底。"""
         binding = self._runner_job
-        if binding is not None:
-            live = live or binding.grouped or binding.cleanup
-        if live or binding is not None:
-            job = step = ""
+        if binding is not None and not binding.grouped:
+            return binding.context()
+        job = step = ""
+        if binding is None and not live:
+            job = (os.getenv("JOB") or os.getenv("job") or "").strip()
+            step = (os.getenv("STEP") or os.getenv("step") or "").strip()
         if job and step:
             return job, step
 
@@ -354,6 +354,9 @@ class GenesisClient(_GenesisEditor):
         path.unlink(missing_ok=True)
         try:
             status, _ = self.com("display_get_conf", file=path.as_posix())
+            if binding and (not isinstance(status, str) or not status.isascii() or not status.isdigit()):
+                binding.lost = True
+                raise GenesisCommunicationError("读取编辑页时未取得有效状态。")
             text = _read_genesis_text(path) if status == "0" else ""
         except GenesisCommunicationError:
             raise
@@ -365,20 +368,18 @@ class GenesisClient(_GenesisEditor):
             path.unlink(missing_ok=True)
 
         if binding is not None:
-            conf_job, conf_step = binding.read_page(text)
-        else:
-            settings = {}
-            for line in text.splitlines():
-                key, separator, value = line.partition("=")
-                if separator:
-                    settings[key.strip().lower()] = value.strip()
-            conf_job = settings.get("job", "")
-            conf_step = settings.get("step", "")
+            return binding.read_page(text)
+        settings = {}
+        for line in text.splitlines():
+            key, separator, value = line.partition("=")
+            if separator:
+                settings[key.strip().lower()] = value.strip()
+        conf_job = settings.get("job", "")
+        conf_step = settings.get("step", "")
 
         if self._log_dirs and not live:
             log_pair = self._detect_active_step_from_logs()
-            if (log_pair is not None and log_pair != (conf_job, conf_step)
-                    and (binding is None or log_pair[0].casefold() == binding.job.casefold())):
+            if log_pair is not None and log_pair != (conf_job, conf_step):
                 log_job, log_step = log_pair
                 try:
                     if self.exists("step", f"{log_job}/{log_step}"):
@@ -432,7 +433,6 @@ class GenesisClient(_GenesisEditor):
                 if completed:
                     raise
                 logger.warning("清理 info 临时文件失败，保留原始错误：%s", path, exc_info=True)
-
 
     @contextmanager
     def iter_info_lines(self, args: str, units: Optional[str] = "mm") -> Iterator[Iterator[str]]:

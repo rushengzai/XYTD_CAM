@@ -49,15 +49,17 @@ class JobPickerDialog(BaseToolDialog):
         root.addWidget(card)
 
         direct = tool.tool_id in (*FENGBIAN_TOOLS, "select_pad")
-        lock_note = "工具锁定所选料号。切换 Genesis 前台页不会改变目标，换料号请重开工具。"
-        hint = "确认后将打开或切换到所选 Step。后续按工具规则或手选 Step 处理。"
+        lock_note = "本窗口使用所选料号。点击「刷新」可同步 Genesis 当前活动页。"
+        hint = ("请先切到所选 Step 的编辑页，确认后将核对当前页。"
+                if tool.tool_id in ("select_pad", "delete_plus_layers")
+                else "请核对目标 Step。需要编辑时，工具会切换到对应编辑页。")
         if direct:
             hint += f"\n条件满足时将立即执行「{tool.name}」。"
         info = QLabel(f"{lock_note}\n{hint}", self)
         info.setWordWrap(True)
         info.setProperty("role", "secondary")
         root.addWidget(info)
-        root.addLayout(self._build_footer("切换并执行" if direct else "切换并打开",
+        root.addLayout(self._build_footer("确认并执行" if direct else "确认并打开",
                                           cancel_text="取消", on_ok=self._confirm, on_cancel=self.reject))
         self.btn_ok.setEnabled(False)
         self.job_combo.currentIndexChanged.connect(self._change_job)

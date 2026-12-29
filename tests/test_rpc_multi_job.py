@@ -5,20 +5,28 @@ import tempfile
 import unittest
 from dataclasses import replace
 from pathlib import Path
-from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from xytd_cam import app_runner
-from xytd_cam.core.active_editor import ActiveEditor
 from xytd_cam.core.gateway_client import GatewayClient
+from xytd_cam.core.genesis_client import GenesisClient
 from xytd_cam.core.genesis_instance import GenesisInstance
 from xytd_cam.core.genesis_windows import EditorWindows
 from xytd_cam.core.job_scope import JobChoiceRequired
 from xytd_cam.core.rpc_bridge import GenesisRpcBridge, RpcError, create_rpc_service
 from xytd_cam.core.rpc_codec import decode_request
 from xytd_cam.ui.contracts import (
-    AlignFrameContext, LayerMeta, OutputDrlRequest, OutputDrlResult, OutputTgzRequest,
+    AlignFrameContext, LayerMeta, OutputDrlRequest, OutputDrlResult, OutputTgzRequest, OutputTgzResult,
 )
+
+
+def records(*commands):
+    return "".join("***********COMMAND    28Dec2026.200602.649 GFX 42 1 03.05 Windows\n"
+                   + command + "\n" for command in commands)
+
+
+OPEN = records("open_entity,job=beta,type=step,name=pnl,iconic=no (-1)", "set_group,group=3 (-1)")
+OTHER = records("open_entity,job=alpha,type=step,name=orig,iconic=no (-1)", "units,type=mm (0)")
 
 
 class MultiJobTests(unittest.TestCase):
@@ -30,13 +38,18 @@ class MultiJobTests(unittest.TestCase):
         self.steps = ("orig", "edit", "pnl")
         self.request = OutputDrlRequest("beta", "pnl", "unused", ("f01",))
         self.calls, self.writes, self.opened = [], [], []
-        self.bad_group = self.busy = False
+        self.groups = {"3": ("beta", "pnl"), "0": ("alpha", "orig")}
+        self.bad_open = self.busy = False
+        self.log = ""
+        self.probes = 0
+        self.bound = []
         gateway = GatewayClient(self.root / "gateway.exe")
         gateway._run = self.dispatch
         self.bridge = GenesisRpcBridge(gateway, lambda: self.root / "runner.exe", self.root)
         self.enterContext(patch("xytd_cam.core.gateway_client.local_instance", lambda *a: self.instance))
         self.enterContext(patch("xytd_cam.core.editor_binding.editor_windows", lambda _: self.view))
-        self.enterContext(patch("xytd_cam.core.job_scope.editor_windows", lambda _: self.view))
+        self.enterContext(patch("xytd_cam.core.genesis_context.read_instance_log", lambda _: self.log))
+        self.enterContext(patch("xytd_cam.core.genesis_client._temp_path", lambda name: self.root / name))
         self.enterContext(patch("xytd_cam.core.rpc_bridge._dev_src_dir", return_value=None))
         self.enterContext(patch.object(app_runner, "setup_logging"))
         self.enterContext(patch("logging.Logger.exception"))
@@ -58,6 +71,9 @@ class MultiJobTests(unittest.TestCase):
             names = " ".join(f"'{name}'" for name in self.steps)
             Path(command.partition("out_file=")[2].partition(",")[0]).write_text(
                 f"set gSTEPS_LIST = ({names})\n", "ascii")
+        elif command.startswith("COM display_get_conf,"):
+            self.probes += 1
+            return subprocess.CompletedProcess([], 0, "8008", "")
         elif command.startswith("COM script_run,"):
             req, res = map(Path, command.partition("--rpc ")[2].split())
             tool, action, _, kwargs = decode_request(req.read_text("utf-8"))
@@ -65,30 +81,40 @@ class MultiJobTests(unittest.TestCase):
             if self.busy:
                 return subprocess.CompletedProcess([], 0, "10004", "")
             self.page = ("alpha", "orig")
-            client = Mock()
-            client.aux.side_effect = self.bind
-            client.communication_failed = False
-            client.open_step.side_effect = self.open_step
-            client.get_active_context.side_effect = lambda *, live: self.page
-            client.resolve_context.side_effect = lambda *a, **kw: self.page
-            client.list_steps.return_value = self.steps
-            client.list_layers.return_value = (LayerMeta("f01", "board", "drill"),)
+            self.transport = Mock()
+            self.transport.send_line.side_effect = self.send
+            client = GenesisClient(self.transport)
+            client.list_steps = Mock(return_value=self.steps)
+            client.list_layers = Mock(return_value=(LayerMeta("f01", "board", "drill"),))
             with patch.object(app_runner, "GenesisClient", return_value=client):
                 self.assertEqual(app_runner._dispatch_rpc(req, res, Mock()), 0)
         else:
             self.fail(f"不能用旧默认组覆盖明确选择：{command}")
         return subprocess.CompletedProcess([], 0, "0", "")
 
-    def bind(self, command, *, group):
-        self.assertEqual((command, group), ("set_group", "3"))
-        if not self.bad_group:
-            self.page = ("beta", "pnl")
-        return "0", ""
+    def send(self, line):
+        if line.strip() in ("@%#%@VOF", "@%#%@VON"):
+            return
+        command, *pairs = line.split(" ", 1)[1].split(",")
+        params = dict(pair.split("=", 1) for pair in pairs)
+        answer = ""
+        if command == "open_entity":
+            self.opened.append((params["job"], params["name"]))
+            answer = "5"
+            self.groups[answer] = ("alpha", "orig") if self.bad_open else self.opened[-1]
+        elif command == "set_group":
+            self.bound.append(params["group"])
+            self.page = self.groups[params["group"]]
+        elif command == "display_get_conf":
+            Path(params["file"]).write_text(
+                f"job={self.page[0]}\nstep={self.page[1]}\nlayers=\nx1=0\ny1=0\nx2=1\ny2=1\n"
+                "width=on\nsr=no\nprofile=yes\nnegative=no\n", "ascii")
+        else:
+            self.fail(f"意外的管道命令 {command}")
+        self.transport.recv_line.side_effect = ["0", answer]
 
     def automatic(self):
-        self.view = replace(self.view, editors=frozenset({20}))
-        self.identify = self.enterContext(patch("xytd_cam.core.job_scope.identify_editor",
-                                                return_value=ActiveEditor("beta", "pnl", "3", self.view.host, 20)))
+        self.log = OTHER + OPEN
         service = create_rpc_service("output_drl", self.bridge, interactive=True)
         self.assertEqual(service._job_options(), ())
         return service
@@ -96,44 +122,73 @@ class MultiJobTests(unittest.TestCase):
     def test_automatic_uses_existing_group_and_verifies_again_before_export(self):
         service = self.automatic()
         self.assertEqual(service.load_context().job, "beta")
-        self.assertEqual(self.calls[-1][2], ("1@LOCAL", self.jobs, "beta", "pnl", "3"))
-        binding, jobs, page, req = self.bridge._gateway._verified_editor
-        self.assertEqual((binding, jobs, page), (self.bridge._gateway.editor_binding, self.jobs,
-                                                self.identify.return_value))
-        self.assertTrue(req.startswith("req_"))
+        self.assertEqual(self.calls[-1][2], ("1@LOCAL", "beta", "pnl", "3", "editor"))
         self.assertTrue(service.run(self.request).ok)
-        self.bad_group = True
+        self.assertEqual(self.bound, ["3", "3"])
+        self.assertFalse(self.opened)
+        self.assertEqual(self.probes, 0)
+        self.groups["3"] = ("alpha", "orig")
+        self.bad_open = True
         with self.assertRaises(RpcError):
             service.run(self.request)
+        self.assertEqual(self.bound, ["3", "3", "3", "5"])
+        self.assertEqual(self.opened, [("beta", "pnl")])
         self.assertEqual(self.writes, [(("beta", "pnl"), "beta", "pnl")])
-        self.assertFalse(self.opened)
 
-    def test_auto_mismatch_before_service_prompts_once_and_waits_for_choice(self):
+    def test_stale_group_hint_reopens_and_verifies_the_selected_entity_once(self):
         service = self.automatic()
-        self.bad_group = True
+        self.groups["3"] = ("alpha", "orig")
+        self.assertEqual(service.load_context().job, "beta")
+        self.assertEqual(self.bound, ["3", "5"])
+        self.assertEqual(self.opened, [("beta", "pnl")])
+        self.assertEqual(len(self.calls), 1)
+        self.assertFalse(self.writes)
+
+    def test_ambiguous_launch_waits_for_explicit_choice(self):
+        service = create_rpc_service("output_drl", self.bridge, interactive=True)
+        choices = tuple((name, self.steps) for name in self.jobs)
+        self.assertEqual(service._job_options(), choices)
+        self.assertEqual(self.probes, 1)
         with self.assertRaises(JobChoiceRequired) as caught:
             service.load_context()
-        self.assertEqual(caught.exception.args[0], tuple((name, self.steps) for name in self.jobs))
-        self.assertFalse(self.opened or self.writes)
-        self.assertIsNone(self.bridge._gateway._verified_editor)
-        self.assertEqual(len(self.calls), 1)
-        self.bad_group = False
+        self.assertEqual(caught.exception.args[0], choices)
+        self.assertFalse(self.calls or self.writes)
         service._choose_job("alpha", "pnl")
         self.assertEqual(service.load_context().job, "alpha")
         self.assertEqual(self.opened, [("alpha", "pnl")])
 
-    def test_auto_candidate_changes_before_dispatch_or_window_replaced_after_loading(self):
-        service = self.automatic()
-        self.identify.return_value = None
-        with self.assertRaises(JobChoiceRequired):
-            service.load_context()
-        self.assertFalse(self.calls)
+    def test_refresh_resolves_current_job_on_replaced_window(self):
         service = self.automatic()
         service.load_context()
-        self.view = replace(self.view, editors=frozenset({21}))
+        self.view = replace(self.view, editors=frozenset({22}))
+        self.log += records("editor_page_close (3)", "zoom_home (0)")
+        self.assertEqual(service.load_context().job, "alpha")
+        self.assertEqual(self.calls[-1][2], ("1@LOCAL", "alpha", "orig", "0", "editor"))
         with self.assertRaises(RpcError):
+            service.run(self.request)
+        self.assertEqual(len(self.calls), 2)
+        self.assertFalse(self.writes)
+
+    def test_lost_candidate_before_first_dispatch_waits_for_choice(self):
+        service = self.automatic()
+        self.log += records("editor_page_close (3)", "editor_page_close (0)")
+        with self.assertRaises(JobChoiceRequired) as caught:
             service.load_context()
-        self.assertEqual(len(self.calls), 1)
+        self.assertEqual(caught.exception.args[0], tuple((name, self.steps) for name in self.jobs))
+        self.assertFalse(service._job_scope.loaded)
+        self.assertFalse(self.calls or self.opened or self.writes)
+        service._choose_job("beta", "edit")
+        self.assertEqual(service.load_context().step, "edit")
+        self.assertEqual(self.opened, [("beta", "edit")])
+
+    def test_closed_manual_choice_never_silently_switches_to_other_open_job(self):
+        service = self.window()
+        self.jobs = ("alpha",)
+        self.log = OTHER
+        with self.assertRaisesRegex(RpcError, "beta.*关闭"):
+            service.load_context()
+        self.assertFalse(service._job_scope.loaded)
+        self.assertFalse(self.calls or self.bound or self.opened)
 
     def test_auto_busy_does_not_prompt_or_replay(self):
         service = self.automatic()
@@ -142,37 +197,21 @@ class MultiJobTests(unittest.TestCase):
             service.load_context()
         self.assertEqual(len(self.calls), 1)
 
-    def test_next_launch_after_default_reset_proves_prior_request_and_binds_again(self):
-        self.view = replace(self.view, editors=frozenset({20}))
+    def test_next_launch_after_default_reset_tracks_user_activity_only(self):
         first = self.automatic()
         first.load_context()
-        req = self.bridge._gateway._verified_editor[-1]
-        prefix = "log-genflex186a1.42"
-        cursor = SimpleNamespace(prefix=prefix, path=self.root / prefix)
-        commands = (f"script_run,name=runner.exe,params=--rpc rpc/{req} rpc/res.json (3)",
-                    "set_group,group=3 (-1)", "display_get_conf,file=live (3)", "origin_on (-1)",
-                    "display_get_conf,file=default (-1)", "set_group,group=0 (-1)")
-        log = "".join("***********COMMAND    28Dec2026.200602.649 GFX 42 1 03.05 Windows\n"
-                      + line + "\n" for line in commands)
-        from xytd_cam.core import active_editor
-        self.identify.side_effect = active_editor.identify_editor
-        self.enterContext(patch.object(active_editor, "editor_windows", return_value=self.view))
-        self.enterContext(patch.object(active_editor, "capture_genesis_log_cursor", return_value=cursor))
-        self.enterContext(patch.object(active_editor, "_read_recent_genesis_log", return_value=log))
+        self.log += records("script_run,name=runner.exe,params=--rpc req.json res.json (3)",
+                            "set_group,group=0 (-1)", "zoom_home (0)", "origin_on (-1)",
+                            "display_get_conf,file=default (-1)", "set_group,group=0 (-1)")
         second = create_rpc_service("output_drl", self.bridge, interactive=True)
         self.assertEqual(second._job_options(), ())
         self.assertEqual(second.load_context().job, "beta")
-        self.assertEqual([route[-1] for _, _, route in self.calls], ["3", "3"])
-        self.assertNotEqual(self.bridge._gateway._verified_editor[-1], req)
-        self.assertFalse(self.opened or self.writes)
+        self.log += records("zoom_home (0)")
         third = create_rpc_service("output_drl", self.bridge, interactive=True)
-        self.assertTrue(third._job_options(), "旧日志中没有第二次成功请求，不能证明页面连续性")
-
-    def open_step(self, job, step, *, require_group):
-        self.assertTrue(require_group)
-        self.opened.append((job, step))
-        if not self.bad_group:
-            self.page = (job, step)
+        self.assertEqual(third._job_options(), ())
+        self.assertEqual(third.load_context().job, "alpha")
+        self.assertEqual(self.bound, ["3", "3", "0"])
+        self.assertFalse(self.opened or self.writes or self.probes)
 
     def window(self, tool="output_drl", job="beta", step="pnl"):
         service = create_rpc_service(tool, self.bridge, interactive=True)
@@ -194,17 +233,19 @@ class MultiJobTests(unittest.TestCase):
 
     def test_explicit_job_includes_template_and_allows_existing_step_control(self):
         service = self.window("align_frame")
-        with patch("xytd_cam.modules.align_frame.AlignFrameService.load_context",
-                   side_effect=lambda step=None: AlignFrameContext(self.page[0], step or self.page[1])):
+        with patch("xytd_cam.modules.align_frame.AlignFrameService._inspect",
+                   side_effect=lambda job, step, layer: (AlignFrameContext(job, step, ready=True),)):
             self.assertEqual(service.load_context().step, "pnl")
             self.assertEqual(service.load_context(step="edit").step, "edit")
-        self.assertEqual(self.calls[-1][2], ("1@LOCAL", self.jobs, "beta", "pnl"))
+        self.assertEqual([route for _, _, route in self.calls], [
+            ("1@LOCAL", "beta", "pnl", None, "readonly_entity"),
+            ("1@LOCAL", "beta", "edit", None, "readonly_entity"),
+        ])
+        self.assertFalse(self.opened or self.bound)
 
     def test_no_implicit_choice_no_rebinding_no_custom_scope(self):
         service = create_rpc_service("output_drl", self.bridge, interactive=True)
         service._job_options()
-        with self.assertRaises(RpcError):
-            service.load_context()
         with self.assertRaises(RuntimeError):
             service._choose_job("beta", "other")
         service._choose_job("beta", "edit")
@@ -214,29 +255,24 @@ class MultiJobTests(unittest.TestCase):
             service.load_context(_job_scope=("1@LOCAL", self.jobs, "alpha", "orig"))
         self.assertFalse(self.calls)
 
-    def test_roster_changes_during_choice_or_after_single_load_require_reopening(self):
+    def test_roster_changes_do_not_revoke_an_open_job(self):
         service = self.window()
         self.jobs = ("beta",)
-        with self.assertRaises(RpcError):
-            service.load_context()
-        other = create_rpc_service("output_tgz", self.bridge, interactive=True)
-        self.assertEqual(other._job_options(), ())
-        self.jobs = ("alpha", "beta")
-        with self.assertRaises(RpcError):
-            other.load_context()
-        self.assertFalse(self.calls)
+        self.assertEqual(service.load_context().job, "beta")
+        self.jobs = ("alpha", "beta", "gamma")
+        self.assertTrue(service.run(self.request).ok)
+        self.assertEqual(self.writes, [(("beta", "pnl"), "beta", "pnl")])
+        self.assertEqual([route[1:3] for _, _, route in self.calls], [("beta", "pnl")] * 2)
 
-    def test_new_instance_lost_window_missing_step_or_changed_request_stops_before_dispatch(self):
-        for change in ("instance", "window", "step", "request", "jobs"):
+    def test_new_instance_missing_step_or_changed_request_stops_before_dispatch(self):
+        for change in ("instance", "step", "request", "jobs"):
             with self.subTest(change=change):
                 service = self.window()
                 service.load_context()
-                old = self.instance, self.view, self.steps, self.jobs
+                old = self.instance, self.steps, self.jobs
                 request = self.request
                 if change == "instance":
                     self.instance = replace(self.instance, created=124)
-                elif change == "window":
-                    self.view = replace(self.view, editors=frozenset({21}))
                 elif change == "step":
                     self.steps = ("orig",)
                 elif change == "jobs":
@@ -246,24 +282,29 @@ class MultiJobTests(unittest.TestCase):
                 count = len(self.calls)
                 with self.assertRaises(RpcError):
                     service.run(request)
-                self.instance, self.view, self.steps, self.jobs = old
-                with self.assertRaises(RpcError):
-                    service.run(self.request)
+                self.instance, self.steps, self.jobs = old
                 self.assertEqual(len(self.calls), count)
                 self.assertFalse(self.writes)
+                self.assertTrue(service._job_scope.loaded)
+                self.assertEqual((service._job_scope.job, service._job_scope.step), ("beta", "pnl"))
 
     def test_wrong_group_at_execution_and_failed_refresh_never_authorize_write(self):
-        service = self.window()
+        service = self.automatic()
         service.load_context()
-        self.bad_group = True
+        self.groups["3"] = ("alpha", "orig")
+        self.bad_open = True
         with self.assertRaises(RpcError):
             service.run(self.request)
         with self.assertRaises(RpcError):
             service.load_context()
-        self.bad_group = False
+        self.bad_open = False
         with self.assertRaises(RpcError):
             service.run(self.request)
         self.assertFalse(self.writes)
+        self.assertTrue(service._job_scope.loaded)
+        self.assertEqual(service.load_context().job, "beta")
+        self.assertTrue(service.run(self.request).ok)
+        self.assertEqual(self.writes, [(("beta", "pnl"), "beta", "pnl")])
 
     def test_group_switching_is_not_replayed_on_busy(self):
         service = self.window()
@@ -271,43 +312,49 @@ class MultiJobTests(unittest.TestCase):
         with self.assertRaises(RpcError):
             service.load_context()
         self.assertEqual(len(self.calls), 1)
+        self.assertFalse(service._job_scope.loaded)
 
-    def test_other_tool_observing_window_loss_revokes_old_export(self):
+    def test_other_tools_window_change_does_not_revoke_old_export(self):
         export = self.window("output_tgz")
         export.load_context()
         self.view = replace(self.view, editors=frozenset({21}))
-        self.window().load_context()
-        with self.assertRaisesRegex(RpcError, "编辑窗口"):
-            export.run(OutputTgzRequest("beta", "unused"))
-        self.assertEqual(len(self.calls), 2)
+        self.window(job="alpha").load_context()
+        request = OutputTgzRequest("beta", "unused")
+        with patch("xytd_cam.modules.output_tgz.OutputTgzService.run", return_value=OutputTgzResult(True)) as run:
+            self.assertTrue(export.run(request).ok)
+            run.assert_called_once_with(request)
+        self.assertEqual(self.page, ("beta", "pnl"))
+        self.assertEqual(len(self.calls), 3)
 
-    def test_only_identified_icons_of_other_open_jobs_may_stay_minimized(self):
+    def test_minimized_recent_group_yields_to_expanded_group(self):
         self.view = replace(self.view, editors=frozenset({20}), iconic=frozenset({21}),
-                            editor_icons=frozenset({21}), icon_jobs=((21, "alpha"),))
-        self.assertEqual(self.window().load_context().job, "beta")
-        for name in ("beta", "unknown", ""):
-            self.view = replace(self.view, icon_jobs=((21, name),))
-            with self.subTest(name=name), self.assertRaisesRegex(RpcError, "最小化"):
-                self.window().load_context()
-        self.assertEqual(len(self.calls), 1)
+                            editor_icons=frozenset({21}), icon_pages=(("BETA", "PNL"),))
+        service = self.automatic()
+        self.assertEqual(service.load_context().job, "alpha")
+        self.assertEqual(self.bound, ["0"])
+        self.assertFalse(self.opened or self.probes)
 
-    def test_failed_reload_before_runner_resolution_revokes_non_page_tools(self):
+    def test_failed_reload_before_runner_resolution_retains_non_page_tool_target(self):
         export = self.window("output_tgz")
         export.load_context()
         with patch.object(self.bridge, "_runner_finder", return_value=None), self.assertRaises(RpcError):
             export.load_context()
-        with self.assertRaises(RpcError):
-            export.run(OutputTgzRequest("beta", "unused"))
-        self.assertEqual(len(self.calls), 1)
+        self.assertTrue(export._job_scope.loaded)
+        with patch("xytd_cam.modules.output_tgz.OutputTgzService.run", return_value=OutputTgzResult(True)):
+            self.assertTrue(export.run(OutputTgzRequest("beta", "unused")).ok)
+        self.assertEqual(self.page, ("beta", "pnl"))
+        self.assertEqual(len(self.calls), 2)
 
-    def test_no_jobs_still_confirms_idle_after_last_window_closed(self):
-        service = self.window()
+    def test_no_jobs_blocks_dispatch_until_reopening_same_name(self):
+        service = self.automatic()
         service.load_context()
-        binding = self.bridge._gateway._windows
-        binding.bind("beta", "pnl")
         self.view = replace(self.view, editors=frozenset())
         self.jobs = ()
         with self.assertRaisesRegex(RpcError, "请先打开"):
             service.load_context()
-        binding.require_not_lost("beta", "pnl")
-        self.assertFalse(binding.needs_idle_check)
+        self.assertEqual(len(self.calls), 1)
+        self.jobs = ("beta",)
+        self.view = replace(self.view, editors=frozenset({25}))
+        self.log += records("close_job,job=beta (-1)") + OPEN
+        self.assertEqual(service.load_context().job, "beta")
+        self.assertEqual(self.bound, ["3", "3"])

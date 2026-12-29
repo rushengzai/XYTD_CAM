@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from contextvars import ContextVar, Token
+from dataclasses import dataclass
+from datetime import datetime
 from functools import lru_cache
 import os
 import re
@@ -18,10 +20,11 @@ if TYPE_CHECKING:
     from .diagnostic_snapshot import GenesisLogCursor
 
 
-_GENESIS_LOG_PREFIX_RE = re.compile(r"^(log-genflex[^.]+\.\d+)(?:\.\d{8}\.\d{4})?$")
+_GENESIS_LOG_PREFIX_RE = re.compile(r"^(log-genflex[^.]*\.\d+)(?:\.\d{8}\.\d{4})?$")
 _NON_INTERACTIVE_COMMANDS = frozenset({
     "display_get_conf", "info", "get_units", "units", "script_run", "open_entity",
     "set_group", "editor_page_close", "close_job", "get_select_count", "delete_unused_sym", "vof", "von",
+    "list_open_jobs", "origin_on", "origin_off", "disp_on", "disp_off",
 })
 
 
@@ -106,6 +109,52 @@ def _join_log_tails(chunks: Sequence[str]) -> str:
             and chunks[1].startswith("***********COMMAND")):
         return "\n".join(chunks)
     return "".join(chunks)
+
+
+@lru_cache(maxsize=3)
+def _instance_chunk(path: Path, signature: tuple[int, int, int]) -> str:
+    # 归档内容不再随当前脚本追加而反复读盘。签名含文件标识，覆盖同名轮转。
+    with path.open("rb") as stream:
+        data = stream.read(signature[2])
+        if len(data) != signature[2] or os.fstat(stream.fileno()).st_ino != signature[1]:
+            raise OSError("Genesis 日志正在轮转")
+    return data.decode("latin1")
+
+
+def read_instance_log(instance) -> str:
+    """同一目录、同一 PID 前缀的最近两段归档和当前日志，保留跨文件的脚本边界。"""
+    for tier in _genesis_log_dir_tiers():
+        batches = {}
+        for directory in tier:
+            try:
+                with os.scandir(directory) as entries:
+                    for entry in entries:
+                        prefix = _genesis_log_prefix(entry.name)
+                        if not prefix or not prefix.endswith(f".{instance.pid}"):
+                            continue
+                        try:
+                            if entry.is_file(follow_symlinks=False):
+                                stamp = entry.stat().st_mtime_ns
+                                batches.setdefault((directory, prefix), []).append((stamp, entry.name))
+                        except OSError:
+                            continue
+            except OSError:
+                continue
+        for (directory, prefix), files in sorted(batches.items(), key=lambda item: max(item[1]), reverse=True):
+            archives = sorted(name for _, name in files if name != prefix)[-2:]
+            active = [name for _, name in files if name == prefix]
+            text = ""
+            try:
+                for name in archives + active:
+                    path = directory / name
+                    st = path.stat()
+                    chunk = _instance_chunk(path, (st.st_mtime_ns, st.st_ino, st.st_size))
+                    text = _join_log_tails((text, chunk))
+            except OSError:
+                continue
+            if any(_belongs(event, instance) for event in _COMMAND.finditer(text)):
+                return text
+    return ""
 
 
 def _read_previous_tail(previous: Optional[Path], current: Path, mtime_ns: int) -> str:
@@ -279,89 +328,148 @@ def _split_words(value: str) -> List[str]:
     return shlex.split(value) if value[end:].strip() else words
 
 
+_MONTHS = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()
+_HEADER = re.compile(r"\*+COMMAND\s+(\d\d)([A-Za-z]{3})(\d{4})\.(\d{6})\.(\d{3})\s+GFX\s+(\d+)\s+(\d+)\s")
+_INITIAL = {"units", "display_layer", "work_layer", "affected_layer"}
+Page = tuple[str, str]
+
+
+def _belongs(event, instance) -> bool:
+    header = _HEADER.match(event[0])
+    if not header or header[6] != str(instance.pid) or header[7] != instance.session.partition("@")[0]:
+        return False
+    day, month, year, clock, ms = header.groups()[:5]
+    try:
+        stamp = datetime(int(year), _MONTHS.index(month) + 1, int(day), int(clock[:2]),
+                         int(clock[2:4]), int(clock[4:]), int(ms) * 1000).timestamp()
+    except (ValueError, OverflowError, OSError):
+        return False
+    return stamp >= instance.created / 10_000_000 - 11644473600
+
+
+@dataclass(frozen=True)
+class GroupTimeline:
+    # 按最新活动优先排列。未确认组号的 open_entity 只供旧的页名接口使用。
+    groups: tuple[tuple[str, Page], ...]
+    active: Page | None
+    closed: frozenset[Page]
+
+
+def _key(page: Page) -> Page:
+    return page[0].casefold(), page[1].casefold()
+
+
 @lru_cache(maxsize=2)
-def parse_active_step_from_log(text: str) -> Optional[Tuple[str, str]]:
-    """从 Genesis 活跃日志重建最近未关闭的 (job, step)。"""
-    open_groups: Dict[int, Tuple[str, str]] = {}
-    pending_opened: Optional[Tuple[str, str]] = None
-    last_active: Optional[Tuple[str, str]] = None
+def parse_group_timeline(text: str, instance=None) -> GroupTimeline:
+    """只从开页后回执绑定组，绝不使用 open_entity 自身的来源组号。"""
+    groups: dict[str, Page] = {}
+    mru: list[str] = []
+    closed: set[Page] = set()
+    pending = active = None
+    in_script = resetting = False
+
+    def remove(group):
+        if group in groups:
+            mru.remove(group)
+            return groups.pop(group)
+        return None
+
+    def touch(group):
+        nonlocal active
+        if group in groups:
+            if group in mru:
+                mru.remove(group)
+            mru.insert(0, group)
+            active = groups[group]
 
     for event in _COMMAND.finditer(text):
         if event.start() and text[event.start() - 1] not in "\r\n":
             continue
-        parsed = _parse_command_body(event[1])
-        if parsed is None:
+        if instance is not None and not _belongs(event, instance):
             continue
-        name, group_id, params = parsed
-
+        parsed = _parse_command_body(event[1])
+        if not parsed:
+            continue
+        name, source, params = parsed
+        group = str(source)
+        if name == "script_run":
+            in_script = True
+            pending = None
+            continue
+        if in_script and name == "origin_on" and event[1].rstrip().endswith("(-1)"):
+            in_script, resetting = False, True
+            pending = None
+            continue
+        if name == "editor_page_close":
+            gone = remove(group)
+            if gone:
+                closed.add(_key(gone))
+            if pending and not gone:
+                active = next((p for p in groups.values() if _key(p) == _key(pending)), None)
+                pending = None
+            elif gone and active and _key(gone) == _key(active):
+                pending = None
+                active = groups[mru[0]] if mru else None
+            continue
+        if name == "close_job":
+            job = params.get("job", "").casefold()
+            for key, page in list(groups.items()):
+                if page[0].casefold() == job:
+                    closed.add(_key(remove(key)))
+            if pending and pending[0].casefold() == job:
+                pending = None
+            if active and active[0].casefold() == job:
+                active = groups[mru[0]] if mru else None
+            continue
+        if in_script:
+            # 无进程信息的旧入口可能只拿到缺失脚本尾部的残段；不将其作为组证据。
+            if instance is None and not groups and name == "open_entity" and params.get("type") == "step":
+                pending = params.get("job"), params.get("name")
+            continue
+        if name == "display_get_conf" and source < 0:
+            resetting = True
+            pending = None
+            continue
+        if resetting and name != "open_entity" and name in _NON_INTERACTIVE_COMMANDS:
+            continue
+        resetting = False
         if name == "open_entity":
-            if params.get("type", "").lower() != "step":
+            pending = None
+            if params.get("type", "").casefold() == "step" and params.get("job") and params.get("name"):
+                pending = active = params["job"], params["name"]
+                closed.discard(_key(pending))
+                existing = next((gid for gid, page in groups.items() if _key(page) == _key(pending)), None)
+                if existing is not None:
+                    touch(existing)
+                    active = pending
+            continue
+        if name == "set_group":
+            group = params.get("group", "")
+            if not re.fullmatch(r"0|[1-9][0-9]*", group):
+                pending = None
                 continue
-            job = params.get("job", "")
-            step_name = params.get("name", "")
-            if not job or not step_name:
-                continue
-            pair = (job, step_name)
-            # open_entity 行尾是发出命令的会话组，目标窗口组由后续命令确认。
-            pending_opened = pair
-            last_active = pair
-        elif name == "set_group":
-            try:
-                group = int(params.get("group", ""))
-            except ValueError:
-                continue
-            if group >= 0:
-                if pending_opened is not None:
-                    open_groups.pop(group, None)
-                    open_groups[group] = pending_opened
-                    last_active = pending_opened
-                    pending_opened = None
-                elif group in open_groups:
-                    pair = open_groups.pop(group)
-                    open_groups[group] = pair
-                    last_active = pair
-        elif name == "editor_page_close":
-            if group_id >= 0:
-                closed_pair = open_groups.pop(group_id, None)
-                if pending_opened is not None:
-                    # 重开已有页后可能尚未 set_group 就关页。发起 open_entity 的组号不能用作目标。
-                    pending_key = tuple(part.casefold() for part in pending_opened)
-                    if closed_pair and tuple(part.casefold() for part in closed_pair) == pending_key:
-                        if last_active == pending_opened:
-                            last_active = closed_pair
-                        pending_opened = None
-                    elif closed_pair is None:
-                        # 未知组可能属于待绑定页，也可能无关。保留已知组，不猜测回到了哪一页。
-                        if last_active == pending_opened:
-                            last_active = next((pair for pair in open_groups.values()
-                                                if tuple(p.casefold() for p in pair) == pending_key), None)
-                        pending_opened = None
-                if closed_pair is not None and last_active == closed_pair:
-                    last_active = pending_opened or next(reversed(open_groups.values()), None)
-        elif name == "close_job":
-            job = params.get("job", "")
-            if job:
-                target = job.lower()
-                open_groups = {
-                    group: pair for group, pair in open_groups.items() if pair[0].lower() != target
-                }
-                if pending_opened is not None and pending_opened[0].lower() == target:
-                    pending_opened = None
-                if last_active is not None and last_active[0].lower() == target:
-                    last_active = next(reversed(open_groups.values())) if open_groups else None
-        elif group_id >= 0 and name not in _NON_INTERACTIVE_COMMANDS:
-            if pending_opened is not None:
-                if group_id not in open_groups:
-                    open_groups[group_id] = pending_opened
-                    pending_opened = None
-                elif open_groups[group_id] == pending_opened:
-                    pending_opened = None
-            if group_id in open_groups:
-                pair = open_groups.pop(group_id)
-                open_groups[group_id] = pair
-                last_active = pair
+        elif source < 0 or not (name in _INITIAL or name.startswith(("zoom_", "pan_", "sel_"))):
+            if name not in _NON_INTERACTIVE_COMMANDS and not name.startswith("get_"):
+                pending = None
+                touch(group)
+            elif instance is not None:
+                pending = None
+            continue
+        if pending:
+            for key, page in list(groups.items()):
+                if _key(page) == _key(pending):
+                    remove(key)
+            groups[group] = pending
+            pending = None
+        elif name == "units":
+            continue
+        touch(group)
 
-    return last_active if last_active is not None else pending_opened
+    return GroupTimeline(tuple((g, groups[g]) for g in mru), active or pending, frozenset(closed))
+
+
+def parse_active_step_from_log(text: str) -> Optional[Tuple[str, str]]:
+    return parse_group_timeline(text).active
 
 
 def parse_csh_info(text: str) -> Info:

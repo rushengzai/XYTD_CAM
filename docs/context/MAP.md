@@ -34,13 +34,11 @@ F10 (sys/bindings -> sys/scripts/xytd_dock.csh)
 
 ### 多工单核对
 
-2026-12-28 核对开发版工作台。启动时[查询工单清单](../../src/xytd_cam/core/open_jobs.py)，仅接受唯一会话和同一实例的完整清单。多工单先查各料号的 `STEPS_LIST`。每个[窗口独立保存目标](../../src/xytd_cam/core/job_scope.py)。工作台派发前复查会话、进程、工单清单及请求中的料号。清单变化须重开工具。工具原有角色、手选和关联 Step 规则继续有效。
+2026-12-29 重构统一上下文解析与按组执行架构，单工单与多工单统一走同一条显式目标链路：
 
-[自动识别](../../src/xytd_cam/core/active_editor.py)要求唯一展开页。按同一进程与会话的开关页记录、组号和窗口清单排除其他页。开页记录已轮转且没有最小化图标时，仅在近期编辑动作与本次实时查询组号一致，或原窗口仍可追溯到本工作台上次核实成功的请求时，才产生候选。脚本退出后默认组可能复位。初次派发前重新识别。证据不足时[手选](../../src/xytd_cam/ui/dock_job_picker.py)料号和入口 Step，无默认选项。见[识别回归](../../tests/test_active_editor.py)。
-
-工作台将本次核对信息置于 RPC 的内部参数 `_job_scope`。[Runner](../../src/xytd_cam/core/runner_job.py)在构造服务前取出并重新核实。单工单防止日志跨料号纠正。多工单自动定位只绑定已有组，手选时先打开指定页取得组号。两条路径都要求切组成功、实时页完整且匹配，随后才调用服务。组号 0 有效。仅首次自动绑定在业务前明确未通过核对时可退回手选。切组请求不重发，业务切页重新核组，非只读 COM 前复核绑定。异步清理只核对实际请求页，不主动切页。缺少绑定信息的旧入口不适用此流程。见[工作台回归](../../tests/test_rpc_multi_job.py)、[Runner 回归](../../tests/test_runner_job.py)和[交互回归](../../tests/test_dock_job_picker.py)。
-
-仅当另有展开的编辑窗，且最小化窗口标题明确属于清单中的其他料号，才允许该图标保留。无法确认归属或目标页最小化时先还原图形窗口。标题不用于选择写入目标。
+- **单一上下文解析**：[genesis_context.py](../../src/xytd_cam/core/genesis_context.py) 与 [genesis_log.py](../../src/xytd_cam/core/genesis_log.py) 基于同一 `get.exe` 进程的身份、实时 `list_open_jobs` / `STEPS_LIST` 清单及同进程日志活跃组时间线（屏蔽 `script_run` 内部命令及 `display_get_conf (-1)` 引发的默认组复位噪音，重开已打开 Step 时立即将已有组置顶）唯一确定活动 `(job, step, group)`；仅日志缺失且有展开编辑窗时以校验过的 `display_get_conf` 兜底；多工单无法区分时才由[工单选择窗](../../src/xytd_cam/ui/dock_job_picker.py)手选。
+- **窗口独立目标与防死锁**：[job_scope.py](../../src/xytd_cam/core/job_scope.py) 为每个工具窗口独立保存 `(instance, job, step, group)`，[editor_binding.py](../../src/xytd_cam/core/editor_binding.py) 仅作只读窗口快照核验，移除全局共享 `epoch` 连坐与关页 `_lost` 永久黑名单。窗口业务异常不再清空已确认工单；点击「刷新」无缝同步 Genesis 新 Step；表单类工具在 Genesis 切页后仍忠实按本窗所示 `JOB / STEP` 执行；强当前页工具（`select_pad`、`delete_plus_layers`）切页时清晰拦截、刷新即恢复。
+- **Runner 统一按组执行**：工作台通过 `_job_scope` 五元组 `(session, job, step, group, mode)` 显式派发，[runner_job.py](../../src/xytd_cam/core/runner_job.py) 在 Runner 管道内核验工单与 Step 后按 `readonly_entity` / `editor` / `strict_existing` 三种模式执行（优先 `AUX set_group` + `display_get_conf` 复核，纯实体查询不强开图形窗，强当前页操作不偷偷新开页，关闭 Runner 内二次读日志篡改目标的后门）。见[切换 Step 端到端回归](../../tests/test_step_switch_context.py)、[识别回归](../../tests/test_active_editor.py)、[工作台回归](../../tests/test_rpc_multi_job.py)、[Runner 回归](../../tests/test_runner_job.py)和[交互回归](../../tests/test_dock_job_picker.py)。
 
 ### 默认页与通信检查
 

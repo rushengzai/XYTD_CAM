@@ -1,16 +1,17 @@
-"""多工单自动定位只产生候选，Runner 另行核对组内实时页。"""
+"""验证实际日志时间线、进程隔离、实时实体清单与 Xmanager 窗口证据。"""
 
-import subprocess
+import os
 import tempfile
 import unittest
 from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
-from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from xytd_cam.core import active_editor as active
-from xytd_cam.core.gateway_client import GatewayClient
+from xytd_cam.core import genesis_context as resolver
+from xytd_cam.core.editor_binding import EditorChanged
+from xytd_cam.core.genesis_log import parse_active_step_from_log, parse_group_timeline, read_instance_log
 from xytd_cam.core.genesis_instance import GenesisInstance
 from xytd_cam.core.genesis_windows import EditorWindows
 
@@ -32,103 +33,157 @@ RUN = records("script_run,name=runner.exe,params=--rpc dir/req_123.json dir/res_
 
 class ActiveEditorTests(unittest.TestCase):
     def setUp(self):
-        self.root = Path(self.enterContext(tempfile.TemporaryDirectory(dir=Path.cwd())))
-        self.now = datetime(2026, 12, 28, 20, 1, 14).timestamp()
-        born = int((self.now - 60 + 11644473600) * 10_000_000)
+        born = int((datetime(2026, 12, 28, 20, 1).timestamp() + 11644473600) * 10_000_000)
         self.instance = GenesisInstance("1@LOCAL", 1, "get.exe", 42, born)
         self.view = EditorWindows((100, 11, 17), frozenset({20}), frozenset())
-        self.target = active.ActiveEditor("beta", "pnl", "3", self.view.host, 20)
+        self.gateway = Mock()
+        self.gateway.unique_instance.return_value = self.instance
+        self.gateway.probe_editor.return_value = self.instance.session, "beta", "pnl"
         self.jobs = ("alpha", "beta")
-        self.choices = (("alpha", ("pnl",)), ("beta", ("orig", "pnl")))
-        prefix = "log-genflex186a1.42"
-        self.cursor = SimpleNamespace(prefix=prefix, path=self.root / prefix)
-        self.enterContext(patch.object(active, "editor_windows", side_effect=lambda _: self.view))
-        self.enterContext(patch.object(active, "capture_genesis_log_cursor", return_value=self.cursor))
-        self.enterContext(patch.object(active, "_read_recent_genesis_log", side_effect=lambda *a, **kw: self.text))
-        self.enterContext(patch.object(active.time, "time", side_effect=lambda: self.now))
-        self.gateway = GatewayClient(self.root / "gateway.exe")
-        self.gateway._instance = self.instance
-        self.gateway._session = self.instance.session
-        self.calls = []
-        self.group = "3"
-        self.gateway._run = self.query
+        self.steps = {"alpha": ("pnl",), "beta": ("orig", "pnl")}
+        self.enterContext(patch("xytd_cam.core.editor_binding.editor_windows", side_effect=lambda _: self.view))
+        self.enterContext(patch.object(resolver, "gateway_jobs", side_effect=lambda *a: self.jobs))
+        self.enterContext(patch.object(resolver, "gateway_steps", side_effect=lambda *a: self.steps[a[-1]]))
 
-    def query(self, session, command, *, timeout):
-        self.assertEqual(session, self.instance.session)
-        self.assertTrue(command.startswith("COM display_get_conf,file="))
-        self.calls.append(command)
-        Path(command.partition("file=")[2]).write_text(
-            "job=beta\nstep=pnl\nlayers=f01\nx1=0\ny1=0\nx2=1\ny2=1\nwidth=on\nsr=no\n"
-            "profile=yes\nnegative=no\n", encoding="ascii")
-        self.text += records(f"{command[4:]} ({self.group})")
-        return subprocess.CompletedProcess([], 0, "0", "")
+    def resolve(self, text, **kwargs):
+        with patch.object(resolver, "read_instance_log", return_value=text):
+            return resolver.resolve_context(self.gateway, Path.cwd(), **kwargs)
 
-    def find(self, text):
-        self.text = text
-        return active.identify_editor(self.instance, self.choices, self.gateway, self.root, self.jobs)
-
-    def test_unique_window_and_complete_group_map_ignore_old_default(self):
-        self.assertEqual(self.find(OTHER + records("editor_page_close (0)") + OPEN
-                                   + records("set_group,group=0 (-1)")), self.target)
-        self.assertEqual(self.find(OTHER).group, "0")
-        self.assertFalse(self.calls)
-
-    def test_only_known_minimized_page_of_other_job_can_be_excluded(self):
-        self.view = replace(self.view, iconic=frozenset({21}), editor_icons=frozenset({21}),
-                            icon_pages=(("alpha", "pnl"),))
-        self.assertEqual(self.find(OTHER + OPEN), self.target)
-        self.assertIsNone(self.find(OPEN))
-        self.view = replace(self.view, icon_pages=(("beta", "orig"),))
-        self.assertIsNone(self.find(OTHER.replace("alpha", "beta").replace("pnl", "orig") + OPEN))
-        self.view = replace(self.view, editor_icons=frozenset())
-        self.assertIsNone(self.find(OTHER + OPEN))
-
-    def test_multiple_or_no_visible_editors_and_changed_handle_require_choice(self):
-        for editors in (frozenset(), frozenset({20, 21})):
-            self.view = replace(self.view, editors=editors)
-            self.assertIsNone(self.find(OTHER + OPEN + ZOOM))
-        with patch.object(active, "editor_windows", side_effect=[replace(self.view, editors=frozenset({20})),
-                                                               replace(self.view, editors=frozenset({21}))]):
-            self.assertIsNone(self.find(OPEN))
-
-    def test_missing_conflicting_reused_or_foreign_group_is_not_proof(self):
-        for text in (OPEN.rstrip(), OPEN.split("set_group")[0], OPEN.replace("group=3", "group=4"),
-                     OTHER + OPEN, OPEN + OTHER.replace("group=0", "group=3"),
-                     OPEN.replace("beta", "gone"), OPEN.replace("pnl", "gone"),
+    def test_only_live_groups_from_this_instance_are_trusted(self):
+        for text in (OPEN.replace("beta", "gone"), OPEN.replace("pnl", "gone"),
                      OPEN.replace("GFX 42 1", "GFX 42 2"), OPEN.replace("2026", "2025"),
-                     OPEN.replace("GFX 42", "GFX 43"), OPEN + records("close_job,job=beta (-1)")):
+                     OPEN.replace("GFX 42", "GFX 43"), OPEN + records("close_job,job=BETA (-1)")):
             with self.subTest(text=text):
-                self.assertIsNone(self.find(text))
-        self.cursor.prefix = "log-genflex186a1.142"
-        self.assertIsNone(self.find(OPEN))
+                context = self.resolve(OTHER + text)
+                self.assertEqual((context.job, context.group), ("alpha", "0"))
+        self.gateway.probe_editor.assert_not_called()
 
-    def test_rotated_log_requires_user_action_and_matching_fresh_query_in_same_group(self):
-        self.assertEqual(self.find(ZOOM), self.target)
-        for self.group in ("-1", "0"):
-            self.assertIsNone(self.find(ZOOM))
-        self.assertEqual(len(self.calls), 3)
+    def test_initialization_group_and_normalized_names(self):
+        for command in ("units,type=inch", "zoom_home", "zoom_area", "display_layer", "work_layer",
+                        "set_group,group=3"):
+            with self.subTest(command=command):
+                context = self.resolve(records("open_entity,job=BETA,type=step,name=PnL (1)", command + " (3)"))
+                self.assertEqual((context.job, context.step, context.group), ("beta", "pnl", "3"))
+                self.assertEqual(context.source, "log_group")
+        self.gateway.probe_editor.assert_not_called()
 
-    def test_scripts_default_queries_or_stale_actions_are_not_user_activity(self):
-        for text in (RUN, records("set_group,group=3 (-1)"), ZOOM + records("editor_page_close (3)"),
-                     records("script_run,name=test (3)") + ZOOM + records("origin_on (-1)"),
-                     ZOOM + records("set_group,group=0 (-1)")):
-            self.assertIsNone(self.find(text))
-        self.now += 301
-        self.assertIsNone(self.find(ZOOM))
-        self.assertFalse(self.calls)
+    def test_minimized_page_does_not_block_same_job_or_other_job(self):
+        for job in ("alpha", "beta"):
+            self.view = replace(self.view, iconic=frozenset({21}), editor_icons=frozenset({21}),
+                                icon_pages=((job.upper(), "ORIG" if job == "beta" else "PNL"),))
+            other = OTHER if job == "alpha" else OTHER.replace("alpha", "beta").replace("pnl", "orig")
+            context = self.resolve(OPEN + other)
+            self.assertEqual((context.job, context.group), ("beta", "3"))
+            self.assertEqual(len(context.groups), 2)
+        self.view = replace(self.view, editors=frozenset())
+        self.assertFalse(self.resolve(OTHER + OPEN).job)
+        self.gateway.probe_editor.assert_not_called()
 
-    def test_same_verified_window_survives_default_reset_but_not_lost_continuity(self):
-        self.gateway._verified_editor = self.gateway.editor_binding, self.jobs, self.target, "req_123.json"
-        self.now += 301
-        self.assertEqual(self.find(ZOOM + RUN), self.target)
-        self.assertFalse(self.calls)
-        for text in (RUN.replace("req_123", "req_124"), RUN.replace("origin_on", "disp_on"),
-                     RUN.replace("probe (3)", "probe (0)"), RUN + records("editor_page_close (3)"),
-                     RUN + records("script_run,name=other (3)"), RUN + records("zoom_out (0)")):
-            with self.subTest(text=text):
-                self.assertIsNone(self.find(text))
-        self.view = replace(self.view, editors=frozenset({21}))
-        self.assertIsNone(self.find(RUN))
-        self.view = replace(self.view, editors=frozenset({20}))
-        self.jobs += ("gamma",)
-        self.assertIsNone(self.find(RUN))
+    def test_interaction_selects_mru_even_with_several_visible_windows(self):
+        self.view = replace(self.view, editors=frozenset({20, 21, 22}))
+        for command in ("zoom_out", "pan_left", "sel_single_feat", "display_layer", "work_layer",
+                        "affected_layer", "add_pad"):
+            with self.subTest(command=command):
+                context = self.resolve(OPEN + OTHER + records(command + " (3)"))
+                self.assertEqual((context.job, context.group), ("beta", "3"))
+                self.assertEqual([item.group for item in context.groups], ["3", "0"])
+        self.gateway.probe_editor.assert_not_called()
+
+    def test_no_window_disables_stale_log_and_display(self):
+        self.view = replace(self.view, editors=frozenset())
+        context = self.resolve(OPEN)
+        self.assertFalse(context.job)
+        self.assertFalse(context.groups)
+        self.assertEqual(dict(context.choices), self.steps)
+        self.jobs = ("alpha",)
+        context = self.resolve(OTHER)
+        self.assertEqual((context.job, context.step, context.group, context.source),
+                         ("alpha", "pnl", None, "single_step"))
+        self.gateway.probe_editor.assert_not_called()
+
+    def test_scripts_and_default_reset_never_override_user_activity(self):
+        text = OTHER + OPEN + RUN.replace("set_group,group=3", "set_group,group=0").replace(
+            records("disp_on (-1)"), records("open_entity,job=beta,type=step,name=orig (-1)",
+                                    "set_group,group=7 (-1)", "zoom_area (7)", "work_layer (0)"))
+        text += records("display_get_conf,file=default (0)", "get_units (0)", "info,args=matrix (0)")
+        self.assertEqual(self.resolve(text).group, "3")
+        self.assertEqual(parse_active_step_from_log(text), ("beta", "pnl"))
+        self.assertIsNone(parse_active_step_from_log(records("script_run,name=runner (0)") + OPEN
+                                                     + records("origin_on (-1)", "set_group,group=3 (-1)")))
+        self.assertEqual(self.resolve(text + records("sel_rect (0)")).group, "0")
+        partial = records("script_run,name=runner (0)", "origin_on (0)", "work_layer,name=xxx (3)")
+        self.assertEqual(self.resolve(OPEN + OTHER + partial + ZOOM).group, "0")
+        self.assertEqual(self.resolve(OPEN + OTHER + RUN + ZOOM).group, "3")
+        self.gateway.probe_editor.assert_not_called()
+
+    def test_close_and_reopen_same_name_and_reuse_group(self):
+        reopened = OPEN.replace("(3)", "(8)").replace("group=3", "group=8")
+        for previous in (OPEN, OPEN + records("editor_page_close (3)"), OPEN + records("close_job,job=beta (3)")):
+            context = self.resolve(previous + reopened + records("editor_page_close (3)"))
+            self.assertEqual([(g.group, g.step) for g in context.groups], [("8", "pnl")])
+        context = self.resolve(OPEN + OTHER.replace("group=0", "group=3"))
+        self.assertEqual([(g.group, g.job) for g in context.groups], [("3", "alpha")])
+        closed = self.resolve(OPEN + records("editor_page_close (3)"))
+        self.assertFalse(closed.groups)
+        self.assertFalse(closed.job)
+
+    def test_display_fallback_once_only_for_live_page_and_expanded_window(self):
+        self.gateway.probe_editor.return_value = self.instance.session, "BETA", "PNL"
+        context = self.resolve(ZOOM)
+        self.assertEqual((context.job, context.step, context.group, context.source),
+                         ("beta", "pnl", None, "display_conf"))
+        self.gateway.probe_editor.assert_called_once()
+        for page in (("gone", "pnl"), ("beta", "gone")):
+            self.gateway.probe_editor.return_value = self.instance.session, *page
+            self.assertFalse(self.resolve("").job)
+        self.gateway.probe_editor.reset_mock()
+        self.assertFalse(self.resolve("", allow_display=False).job)
+        self.view = None
+        self.assertFalse(self.resolve("").job)
+        self.gateway.probe_editor.assert_not_called()
+
+    def test_failed_lookup_or_ambiguous_inventory_never_invents_a_group(self):
+        self.gateway.probe_editor.side_effect = RuntimeError("stale")
+        context = self.resolve("")
+        self.assertFalse(context.job)
+        self.assertEqual(dict(context.choices), self.steps)
+        self.jobs = ()
+        with self.assertRaisesRegex(EditorChanged, "工单"):
+            self.resolve("")
+
+    def test_instance_or_window_changes_during_resolution_block_dispatch(self):
+        with patch("xytd_cam.core.editor_binding.editor_windows",
+                   side_effect=[self.view, replace(self.view, editors=frozenset({21}))]):
+            with self.assertRaisesRegex(EditorChanged, "窗口"):
+                self.resolve(OPEN)
+        self.gateway.unique_instance.side_effect = [self.instance, replace(self.instance, created=9)]
+        with self.assertRaisesRegex(EditorChanged, "实例"):
+            self.resolve(OPEN)
+
+    def test_legacy_entry_uses_identical_group_order(self):
+        with patch.object(resolver, "read_instance_log", return_value=OTHER + OPEN):
+            page = active.identify_editor(self.instance, tuple(self.steps.items()), self.gateway,
+                                          Path.cwd(), self.jobs)
+        self.assertEqual(page, active.ActiveEditor("beta", "pnl", "3", self.view.host, 20))
+
+    def test_rotation_uses_exact_pid_and_two_archives_across_script_boundary(self):
+        for prefix in ("log-genflex186a1.42", "log-genflex.42"):
+            with self.subTest(prefix=prefix), tempfile.TemporaryDirectory(dir=".") as folder:
+                root = Path(folder)
+                with patch.dict(os.environ, {"XYTD_GENESIS_LOG_DIR": folder}):
+                    (root / (prefix + ".20261228.1910")).write_text(OPEN.replace("pnl", "orig"), "ascii")
+                    (root / (prefix + ".20261228.1930")).write_text((OTHER + OPEN).rstrip(), "ascii")
+                    (root / (prefix + ".20261228.1940")).write_text(records("script_run,name=x (3)"), "ascii")
+                    (root / prefix).write_text(records("zoom_in (0)", "origin_on (-1)", "set_group,group=0 (-1)"),
+                                               "ascii")
+                    (root / "log-genflex186a1.142").write_text(OTHER, "ascii")
+                    (root / "log-genflex186a9.42").write_text(OTHER.replace("GFX 42 1", "GFX 42 9"), "ascii")
+                    text = read_instance_log(self.instance)
+                    self.assertNotIn("name=orig", text)
+                    self.assertEqual(parse_group_timeline(text, self.instance).groups,
+                                     (("3", ("beta", "pnl")), ("0", ("alpha", "pnl"))))
+                    with (root / prefix).open("a", encoding="ascii") as stream:
+                        stream.write(records("editor_page_close (3)"))
+                    updated = read_instance_log(self.instance)
+                    self.assertEqual(parse_group_timeline(updated, self.instance).groups,
+                                     (("0", ("alpha", "pnl")),))

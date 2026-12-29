@@ -1,4 +1,4 @@
-"""模拟多工单共用管道默认组，验证分派、同单切页、异步清理的边界。"""
+"""模拟单工单和多工单共用管道，验证显式目标、同单切页、异步清理的边界。"""
 
 import os
 from pathlib import Path
@@ -13,9 +13,9 @@ from xytd_cam.core.runner_job import AutoPageUncertain, bind_runner_job, check_r
 from xytd_cam.ui.contracts import GoldAreaRequest, LineCheckLocateRequest, LineCheckPlace
 
 
-_MULTI = ("1@host", ("job-a", "job-b"), "job-b", "pnl")
-_AUTO = (*_MULTI, "3")
-_SINGLE = ("1@host", ("job-b",), "job-b", "")
+_MULTI = ("1@host", "job-b", "pnl", None, "editor")
+_AUTO = ("1@host", "job-b", "pnl", "3", "editor")
+_STRICT = ("1@host", "job-b", "pnl", "3", "strict_existing")
 _PAGE = ("job={}\nstep={}\nlayers=\nx1=0\ny1=0\nx2=10\ny2=20\n"
          "width=off\nsr=yes\nprofile=yes\nnegative=no\n")
 
@@ -32,6 +32,7 @@ class RunnerJobTests(unittest.TestCase):
         self.group = "0"
         self.target = "job-b", "pnl"
         self.set_status = "0"
+        self.page_status = "0"
         self.returned = None
         self.commands = []
         self.writes = []
@@ -44,6 +45,9 @@ class RunnerJobTests(unittest.TestCase):
         command, *pairs = line.split(" ", 1)[1].split(",")
         params = dict(pair.split("=", 1) for pair in pairs)
         self.commands.append(command)
+        if line in ("@%#%@VOF ", "@%#%@VON "):
+            self.commands[-1] = line[5:].strip()
+            return
         status, answer = "0", ""
         if command == "list_open_jobs":
             Path(params["file"]).write_text(self.jobs, encoding="ascii")
@@ -59,6 +63,7 @@ class RunnerJobTests(unittest.TestCase):
             self.page = self.target
             status = self.set_status
         elif command == "display_get_conf":
+            status = self.page_status
             reply = self.returned if self.returned is not None else _PAGE.format(*self.page)
             Path(params["file"]).write_text(reply, encoding="ascii")
         elif command == "sel_clear_feat":
@@ -85,7 +90,7 @@ class RunnerJobTests(unittest.TestCase):
         self.assertEqual(result, (True, ("job-b", "pnl"), "", ""))
         service.assert_called_once_with()
         self.assertEqual(self.commands, ["list_open_jobs", "info", "open_entity", "set_group",
-                                         "display_get_conf", "display_get_conf"])
+                                         "display_get_conf"])
         self.client._detect_active_step_from_logs.assert_not_called()
 
     def test_automatic_group_uses_existing_group_including_zero_without_opening_a_page(self):
@@ -93,13 +98,13 @@ class RunnerJobTests(unittest.TestCase):
             with self.subTest(group=self.group):
                 self.commands.clear()
                 self.client = GenesisClient(self.transport)
-                result, service = self.dispatch((*_MULTI, self.group))
+                result, service = self.dispatch((*_MULTI[:3], self.group, "editor"))
                 self.assertEqual(result, (True, self.target, "", ""))
                 service.assert_called_once_with()
-                self.assertEqual(self.commands, ["list_open_jobs", "info", "set_group",
-                                                 "display_get_conf", "display_get_conf"])
+                self.assertEqual(self.commands, ["list_open_jobs", "info", "VOF", "set_group",
+                                                 "display_get_conf", "VON"])
 
-    def test_automatic_page_mismatch_or_rejected_group_is_a_pre_service_reply(self):
+    def test_strict_mismatch_or_rejected_group_never_reopens_a_page(self):
         self.group = "3"
         for self.set_status, self.returned in (("19", None), ("0", _PAGE.format("job-a", "pnl")),
                                                ("0", _PAGE.format("job-b", "edit")),
@@ -107,24 +112,46 @@ class RunnerJobTests(unittest.TestCase):
             with self.subTest(status=self.set_status, reply=self.returned):
                 self.commands.clear()
                 self.client = GenesisClient(self.transport)
-                result, service = self.dispatch(_AUTO)
-                self.assertEqual(result[:3], (False, None, "AutoPageUncertain"))
+                result, service = self.dispatch(_STRICT)
+                self.assertEqual(result[:3], (False, None, "RuntimeError"))
+                self.assertIn("刷新", result[3])
                 service.assert_not_called()
-                self.logged.assert_not_called()
                 self.assertEqual(self.commands.count("set_group"), 1)
                 self.assertEqual(self.commands.count("display_get_conf"), int(self.set_status == "0"))
                 self.assertNotIn("open_entity", self.commands)
                 self.assertFalse(self.writes)
 
-    def test_invalid_automatic_scope_or_changed_job_list_does_not_allow_fallback(self):
-        for scope in ((*_SINGLE, "3"), (*_AUTO, "4"), *[(*_MULTI, value) for value in
-                       (None, 3, "", "-1", "３", " 3", "3,job=other", "4\n")]):
+    def test_editor_reopens_and_verifies_stale_group_before_service(self):
+        for rejected in (True, False):
+            with self.subTest(rejected=rejected):
+                self.commands.clear()
+                self.client = GenesisClient(self.transport)
+                self.group = "3"
+                self.target = "job-a", "orig"
+                self.set_status = "19" if rejected else "0"
+
+                def respond(line):
+                    if "open_entity," in line:
+                        self.group = "9"
+                        self.set_status = "0"
+                    self.send(line)
+
+                self.transport.send_line.side_effect = respond
+                result, service = self.dispatch(_AUTO)
+                self.assertEqual(result, (True, ("job-b", "pnl"), "", ""))
+                service.assert_called_once_with()
+                self.assertEqual(self.commands.count("open_entity"), 1)
+                self.assertEqual(self.commands[-3:], ["open_entity", "set_group", "display_get_conf"])
+
+    def test_invalid_scope_and_closed_target_stop_before_switch(self):
+        for scope in ((*_AUTO, "4"), (*_MULTI[:3], None, "invalid"), (*_MULTI[:3], None, "strict_existing"),
+                      *[(*_MULTI[:3], value, "editor") for value in (3, "", "-1", "３", " 3", "3,job=other", "4\n")]):
             with self.subTest(scope=scope):
                 result, service = self.dispatch(scope)
                 service.assert_not_called()
                 self.assertEqual(result[:3], (False, None, "RuntimeError"))
         self.assertEqual(self.commands, [])
-        self.jobs = "job-b 1@host\n"
+        self.jobs = "job-a 1@host\n"
         result, service = self.dispatch(_AUTO)
         self.assertEqual(result[:3], (False, None, "RuntimeError"))
         service.assert_not_called()
@@ -137,7 +164,7 @@ class RunnerJobTests(unittest.TestCase):
                 self.client = GenesisClient(self.transport)
                 self.set_status = "19" if method == "close" else "0"
                 with patch.object(self.client, method, side_effect=GenesisCommunicationError("断管")):
-                    result, service = self.dispatch(_AUTO)
+                    result, service = self.dispatch(_STRICT)
                 self.assertEqual(result, (False, None, "GenesisCommunicationError", "断管"))
                 service.assert_not_called()
                 self.logged.assert_called_once()
@@ -152,11 +179,20 @@ class RunnerJobTests(unittest.TestCase):
             self.logged.assert_called_once()
             service.assert_called_once_with()
 
+    def test_invalid_protocol_status_does_not_open_an_editor_as_fallback(self):
+        self.group = "3"
+        for self.set_status, self.page_status in (("", "0"), ("0", "invalid")):
+            self.client = GenesisClient(self.transport)
+            result, service = self.dispatch(_AUTO)
+            self.assertEqual(result[:3], (False, None, "GenesisCommunicationError"))
+            service.assert_not_called()
+        self.assertNotIn("open_entity", self.commands)
+
     def test_binding_failure_on_an_execution_is_never_an_initial_load_reply(self):
         self.group, self.set_status = "3", "19"
         request, response = self.root / "req.json", self.root / "res.json"
         request.write_text(encode_request("gold_area", "compute", (GoldAreaRequest("job-b", "pnl"),),
-                                          {"_job_scope": _AUTO}), encoding="utf-8")
+                                          {"_job_scope": _STRICT}), encoding="utf-8")
         with (patch.object(app_runner, "setup_logging"),
               patch.object(app_runner, "GenesisClient", return_value=self.client),
               patch("xytd_cam.modules.gold_area.GoldAreaService.compute") as compute,
@@ -166,11 +202,13 @@ class RunnerJobTests(unittest.TestCase):
                          (False, None, "RuntimeError"))
         compute.assert_not_called()
         logged.assert_called_once()
-        self.assertEqual(self.commands, ["list_open_jobs", "info", "set_group"])
+        self.assertEqual(self.commands, ["list_open_jobs", "info", "VOF", "set_group", "VON"])
 
     def test_automatic_group_does_not_override_manual_same_job_step_switch(self):
         self.group = "3"
         bind_runner_job(self.client, _AUTO, "load_context", (), {})
+        self.client.open_step("job-b", "pnl")
+        self.assertEqual(self.commands[-1], "display_get_conf")
         self.assertNotIn("open_entity", self.commands)
         self.group = "4"
         self.client.open_step("job-b", "edit")
@@ -178,24 +216,21 @@ class RunnerJobTests(unittest.TestCase):
         self.client.checked_com("sel_clear_feat")
         self.assertEqual(self.writes, [("job-b", "edit")])
 
-    def test_automatic_cleanup_never_sets_group_or_opens_an_editor(self):
+    def test_foreground_and_cleanup_cannot_downgrade_to_editor(self):
+        for tool in ("select_pad", "delete_plus_layers"):
+            with self.assertRaises(RuntimeError):
+                bind_runner_job(self.client, _MULTI, "load_context", (), {}, tool_id=tool)
         for action in ("close_results", "clear_ruler"):
-            self.client = GenesisClient(self.transport)
-            self.page = "job-b", "edit"
-            bind_runner_job(self.client, _AUTO, action, self.page, {})
-            self.client.open_step(*self.page)
-            self.client = GenesisClient(self.transport)
-            self.page = "job-a", "edit"
-            with self.assertRaises(RuntimeError) as raised:
-                bind_runner_job(self.client, _AUTO, action, ("job-b", "edit"), {})
-            self.assertNotIsInstance(raised.exception, AutoPageUncertain)
-        self.assertNotIn("set_group", self.commands)
-        self.assertNotIn("open_entity", self.commands)
+            with self.assertRaises(RuntimeError):
+                bind_runner_job(self.client, _AUTO, action, ("job-b", "pnl"), {})
+            with self.assertRaises(RuntimeError):
+                bind_runner_job(self.client, _STRICT, action, ("job-b", "edit"), {})
+        self.assertFalse(self.commands)
 
     def test_refuses_invalid_or_changed_scope_before_switch(self):
         for scope in (None, (), ("1@host", ["job-a", "job-b"], "job-b", "pnl"),
-                      (*_MULTI[:3], ""), (*_SINGLE[:3], "edit"), (*_MULTI[:3], "pnl,x"),
-                      ("2@host", *_MULTI[1:]), (*_MULTI[:2], "other", "pnl"), _SINGLE):
+                      (*_MULTI[:3], ""), ("1@host", "job-b", "pnl,x", None, "editor"),
+                      ("2@host", *_MULTI[1:]), ("1@host", "other", *_MULTI[2:])):
             with self.subTest(scope=scope), self.assertRaises(RuntimeError):
                 bind_runner_job(self.client, scope, "load_context", (), {})
         self.assertNotIn("open_entity", self.commands)
@@ -236,21 +271,37 @@ class RunnerJobTests(unittest.TestCase):
         check_request_job("job-b", "load_tools", ("job-b", "edit", "f01"), {})
         check_request_job("job-b", "compute", (GoldAreaRequest("job-b", "edit"),), {})
 
-    def test_single_job_preserves_same_job_log_choice_but_never_uses_another_job(self):
-        self.jobs, self.page = "job-b 1@host\n", ("job-b", "edit")
-        bind_runner_job(self.client, _SINGLE, "load_context", (), {})
-        self.assertEqual(self.client.resolve_context(), self.page)
-        self.client._detect_active_step_from_logs.return_value = ("job-b", "pnl")
-        with patch.object(self.client, "exists", return_value=True):
-            self.assertEqual(self.client.resolve_context(), ("job-b", "pnl"))
-            self.assertEqual(self.client.get_active_context(live=True), self.page)
+    def test_single_job_uses_explicit_step_and_ignores_even_same_job_log(self):
+        self.jobs = "job-b 1@host\n"
+        self.client._detect_active_step_from_logs.return_value = ("job-b", "edit")
+        self.group = "3"
+        bind_runner_job(self.client, _AUTO, "load_context", (), {})
+        self.assertEqual(self.client.resolve_context(), ("job-b", "pnl"))
+        self.assertEqual(self.client.get_active_context(), ("job-b", "pnl"))
+        self.assertEqual(self.client.get_active_context(live=True), ("job-b", "pnl"))
+        self.client._detect_active_step_from_logs.assert_not_called()
         self.assertNotIn("open_entity", self.commands)
 
-    def test_single_job_does_not_accept_an_old_closed_job_in_display(self):
-        self.jobs = "job-b 1@host\n"
-        with self.assertRaises(RuntimeError):
-            bind_runner_job(self.client, _SINGLE, "load_context", (), {})
-        self.assertNotIn("open_entity", self.commands)
+    def test_readonly_missing_or_stale_group_uses_entity_and_cannot_write(self):
+        for hint in (None, "3"):
+            self.commands.clear()
+            self.group = "3"
+            self.target = "job-a", "orig"
+            self.client = GenesisClient(self.transport)
+            with patch.object(self.client, "_detect_active_step_from_logs") as logs:
+                bind_runner_job(self.client, (*_AUTO[:3], hint, "readonly_entity"), "load_context", (), {})
+                self.assertEqual(self.client.resolve_context(), ("job-b", "pnl"))
+                self.assertEqual(self.client.get_active_context(live=True), ("job-b", "pnl"))
+                with self.assertRaises(RuntimeError):
+                    self.client.resolve_context("job-b", "orig")
+                with self.assertRaises(RuntimeError):
+                    self.client.checked_com("sel_clear_feat")
+                with self.assertRaises(RuntimeError):
+                    self.client.open_step("job-b", "pnl")
+                logs.assert_not_called()
+            self.assertEqual(self.commands.count("display_get_conf"), int(hint is not None))
+            self.assertNotIn("open_entity", self.commands)
+            self.assertFalse(self.writes)
 
     def test_manual_switch_gets_new_group_and_verifies_it_and_cannot_follow_another_job(self):
         bind_runner_job(self.client, _MULTI, "load_context", (), {})
@@ -273,49 +324,54 @@ class RunnerJobTests(unittest.TestCase):
             self.client.checked_com("sel_clear_feat")
         self.assertNotIn("sel_clear_feat", self.commands)
 
-    def test_page_change_after_binding_blocks_implicit_write_before_send(self):
+    def test_cross_job_params_and_live_mismatch_block_writes_before_send(self):
         bind_runner_job(self.client, _MULTI, "load_context", (), {})
-        with self.assertRaises(RuntimeError):
-            self.client.checked_com("save_job", job="job-a")
+        for key in ("job", "source_job", "dest_job"):
+            with self.assertRaises(RuntimeError):
+                self.client.checked_com("save_job", **{key: "job-a"})
         self.page = ("job-a", "pnl")
         with self.assertRaises(RuntimeError):
-            self.client.checked_com("sel_clear_feat")
-        with self.assertRaisesRegex(RuntimeError, "已失去"):
-            self.client.checked_com("editor_page_close")
+            self.client.get_active_context(live=True)
+        for command in ("sel_clear_feat", "editor_page_close"):
+            with self.assertRaisesRegex(RuntimeError, "已失去"):
+                self.client.checked_com(command)
+            self.assertNotIn(command, self.commands)
         self.assertNotIn("save_job", self.commands)
-        self.assertNotIn("sel_clear_feat", self.commands)
-        self.assertNotIn("editor_page_close", self.commands)
         self.assertFalse(self.writes)
 
-    def test_implicit_write_rechecks_current_group_even_after_tool_switches_step(self):
+    def test_repeated_writes_only_verify_on_group_entry_and_step_change(self):
         bind_runner_job(self.client, _MULTI, "load_context", (), {})
-        self.client.checked_com("sel_clear_feat")
-        self.assertEqual(self.commands[-2:], ["display_get_conf", "sel_clear_feat"])
+        for _ in range(3):
+            self.client.checked_com("sel_clear_feat")
+        self.assertEqual(self.commands.count("display_get_conf"), 1)
         self.client.open_step("job-b", "edit")
-        self.client.checked_com("sel_clear_feat")
-        self.assertEqual(self.commands[-2:], ["display_get_conf", "sel_clear_feat"])
-        self.assertEqual(self.writes, [("job-b", "pnl"), ("job-b", "edit")])
+        for _ in range(3):
+            self.client.checked_com("sel_clear_feat")
+        self.assertEqual(self.commands.count("display_get_conf"), 2)
+        self.assertEqual(self.writes, [("job-b", "pnl")] * 3 + [("job-b", "edit")] * 3)
 
     def test_read_after_same_job_step_change_cannot_override_the_selected_group(self):
         bind_runner_job(self.client, _MULTI, "load_context", (), {})
         self.page = "job-b", "edit"
         with self.assertRaisesRegex(RuntimeError, "job-b/pnl"):
-            self.client.resolve_context()
+            self.client.get_active_context()
         with self.assertRaisesRegex(RuntimeError, "已失去"):
             self.client.checked_com("sel_clear_feat")
 
-    def test_async_cleanup_never_reopens_an_editor_and_checks_the_actual_request_step(self):
+    def test_async_cleanup_only_uses_verified_existing_group(self):
+        self.group = "3"
         for action in ("close_results", "clear_ruler"):
             with self.subTest(action=action):
                 self.client = GenesisClient(self.transport)
+                self.target = "job-b", "pnl"
+                bind_runner_job(self.client, _STRICT, action, self.target, {})
+                self.client.open_step(*self.target)
                 self.page = "job-b", "edit"
-                bind_runner_job(self.client, _MULTI, action, self.page, {})
-                self.client.open_step(*self.page)
-                self.page = "job-b", "pnl"
                 with self.assertRaises(RuntimeError):
-                    self.client.open_step("job-b", "edit")
+                    self.client.open_step("job-b", "pnl")
                 self.client = GenesisClient(self.transport)
+                self.target = "job-a", "pnl"
                 with self.assertRaises(RuntimeError):
-                    bind_runner_job(self.client, _MULTI, action, ("job-b", "edit"), {})
+                    bind_runner_job(self.client, _STRICT, action, ("job-b", "pnl"), {})
         self.assertNotIn("open_entity", self.commands)
-        self.assertNotIn("set_group", self.commands)
+        self.assertEqual(self.commands.count("set_group"), 4)

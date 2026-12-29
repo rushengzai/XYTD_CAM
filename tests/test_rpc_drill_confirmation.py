@@ -42,31 +42,53 @@ class DrillConfirmationTests(drl.OutputDrlCase):
         self.result = OutputDrlContext(*_PANEL, ("edit", "pnl", "set"), (LayerMeta("f01", "board", "drill"),))
         self.client = _PageFault()
         self.calls = []
+        self.enterContext(patch("xytd_cam.core.genesis_context.read_instance_log", side_effect=self.log))
+        self.assertEqual(self.window._job_options(), ())
+
+    def log(self, instance):
+        self.assertEqual(instance, self.instance)
+        job, step = self.source
+        group = {"edit": "2", "pnl": "3", "set": "4"}[step]
+        commands = (f"open_entity,job={job},type=step,name={step} (-1)", f"set_group,group={group} (-1)")
+        return "".join(f"***********COMMAND    28Dec2026.200602.649 GFX 101 1 03.05 Windows\n{cmd}\n"
+                       for cmd in commands)
 
     def dispatch(self, session, command="", *, timeout):
         if session == "WHO":
             return subprocess.CompletedProcess([], 0, self.instance.session, "")
-        if command.startswith("COM display_get_conf,file="):
-            job, step = self.source
+        self.assertEqual(session, self.instance.session)
+        if command.startswith("COM list_open_jobs,file="):
             path = Path(command.partition("file=")[2])
             self.assertTrue(path.is_relative_to(self.folder))
-            path.write_text(f"job={job}\nstep={step}\nlayers=f01;\nx1=0\ny1=0\nx2=8\ny2=5\n"
-                            "width=on\nsr=no\nprofile=yes\nnegative=no\n", encoding="ascii")
+            path.write_text(f"JobX {session}\nother {session}\n", "ascii")
+        elif command.startswith("COM info,"):
+            self.assertIn("-d STEPS_LIST", command)
+            path = Path(command.partition("out_file=")[2].partition(",")[0])
+            self.assertTrue(path.is_relative_to(self.folder))
+            path.write_text("set gSTEPS_LIST = ('edit' 'pnl' 'set')\n", "ascii")
         else:
+            self.assertTrue(command.startswith("COM script_run,"))
             req, = self.folder.glob("req_*.json")
             tool, action, args, kwargs = decode_request(req.read_text("utf-8"))
             self.assertEqual(tool, "output_drl")
             self.calls.append(action)
+            route = kwargs.pop("_job_scope")
             if action == "load_context":
+                self.assertEqual(route, (session, "JobX", "edit", "2", "editor"))
                 self.assertEqual((args, kwargs), ((), {}))
                 self.source = self.second
                 result = self.result
             elif action == "empty_drill_layers":
+                self.assertEqual(route, (session, "JobX", "pnl", None, "readonly_entity"))
                 self.assertEqual((args, kwargs), ((self.request,), {}))
                 result = ()
             else:
-                self.assertEqual(kwargs, {"expected_layer_types": {"f01": "drill"},
-                                          "confirmed_source_step": "edit"})
+                group = "3" if self.source == _PANEL else None
+                self.assertEqual(route, (session, "JobX", "pnl", group, "editor"))
+                expected = {"expected_layer_types": {"f01": "drill"}}
+                if self.result.step != "edit":
+                    expected["confirmed_source_step"] = "edit"
+                self.assertEqual(kwargs, expected)
                 result = drl.OutputDrlService(self.client).run(*args, **kwargs)
             req.with_name(req.name.replace("req_", "res_")).write_text(encode_response(True, result), "utf-8")
         return subprocess.CompletedProcess([], 0, "0", "")
@@ -82,6 +104,17 @@ class DrillConfirmationTests(drl.OutputDrlCase):
         self.assertIs(self.window.drill_step_conflict, conflict)
         self.assertFalse(self.client.events)
         self.assertTrue(self.window.run_confirmed_drill(self.request, conflict).ok)
+        self.assertEqual(self.calls, ["load_context", "empty_drill_layers", "run"])
+
+    def test_manual_dropdown_keeps_original_matrix_and_binds_target_after_switching_jobs(self):
+        self.result = replace(self.result, step="edit")
+        self.assertEqual(self.window.load_context().step, "edit")
+        self.assertIsNone(self.window.drill_step_conflict)
+        self.source = "other", "edit"
+        self.assertEqual(self.window.empty_drill_layers(self.request), ())
+        self.assertEqual((self.window._job_scope.job, self.window._job_scope.step), _PANEL)
+        self.assertTrue(self.window.run(self.request).ok)
+        self.assertEqual(self.client.pages("chklist_run"), [_EDIT, _PANEL])
         self.assertEqual(self.calls, ["load_context", "empty_drill_layers", "run"])
 
     def test_read_only_board_query_needs_loaded_step_and_job(self):

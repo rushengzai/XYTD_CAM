@@ -10,7 +10,7 @@ import tempfile
 import threading
 import time
 import uuid
-from contextlib import ExitStack, suppress
+from contextlib import suppress
 from functools import partial
 from pathlib import Path
 from typing import Callable, Mapping, Optional, Sequence
@@ -188,7 +188,7 @@ class GenesisRpcBridge:
     ) -> object:
         return self._call(tool_id, action, args, kwargs, timeout=timeout)
 
-    def _probe_page(self, response, timeout, fresh, *, page=None, loaded=None, owner=None):
+    def _probe_page(self, response, timeout, fresh, *, page=None, loaded=None):
         try:
             if loaded is not None:
                 return self._gateway.recheck_loaded_step(
@@ -196,10 +196,6 @@ class GenesisRpcBridge:
             return self._gateway.probe_editor(response.parent, timeout=timeout,
                                               can_dispatch=partial(_no_reply, response), fresh=fresh)
         except (OSError, ValueError, subprocess.SubprocessError, RuntimeError) as exc:
-            if (isinstance(exc, DrillStepConflict) and loaded is not None
-                    and isinstance(owner, _OutputDrlRpcProxy) and owner._interactive):
-                owner._conflict = (page[2], loaded.step)
-                return page
             note_gateway(type(exc).__name__)
             if isinstance(exc, EditorChanged):
                 raise RpcError("gateway_busy", str(exc) if loaded is not None else f"{exc} 操作未派发。") from exc
@@ -227,21 +223,87 @@ class GenesisRpcBridge:
         if live_step not in (owner._source_step, target):
             raise RpcError("gateway_busy", "当前编辑页已变化，操作未派发，请刷新。")
 
+    def _prepare_direct(self, owner, tool_id, action, kind, item, selected, kwargs, response, timeout):
+        """仅兼容未经过工作台选单的旧协议调用。"""
+        page = target = None
+        context = action == "load_context"
+        if kind and (owner is not None or tool_id != "output_drl"):
+            if not context and owner is not None and (
+                    not owner._editor_instance or owner._editor_instance != self._gateway.editor_binding):
+                raise RpcError("gateway_busy", "编辑页会话已变化，操作未派发，请刷新。")
+            page = self._probe_page(response, timeout, context)
+            if context:
+                if selected and owner is not None and owner._window_instance and (
+                        owner._window_instance != self._gateway.editor_binding
+                        or owner._editor_job != page[1].casefold()):
+                    raise RpcError("gateway_busy", "手选 Step 的料号或会话已变化，请先刷新。")
+                if kind is OriginContext and selected and selected.strip().casefold() != page[2].casefold():
+                    raise RpcError("gateway_busy", "请选择当前编辑页并刷新。")
+                if kind is MakeDwgContext:
+                    # 清理发生在回包之前，必须把独立核对结果交给 Runner。
+                    kwargs = dict(kwargs or {}, expected_editor=page[1:])
+            else:
+                self._check_page_request(owner, item, page)
+        if (tool_id, action) in _CURRENT_PAGE_ACTIONS:
+            if (not isinstance(item, OriginRequest) or item.action != tool_id
+                    or not all(isinstance(name, str) and name.strip() for name in (item.job, item.step))):
+                raise RpcError("protocol_error", "无法确认操作的料号和 Step，未发送请求。")
+            if owner is not None:
+                # 其他工具的只读重试能更新共享缓存。旧窗口必须先刷新，再重新预览。
+                if not owner._editor_instance or owner._editor_instance != self._gateway.editor_binding:
+                    raise RpcError("gateway_busy", "编辑页会话已变化，操作未派发，请先刷新。")
+                if (item.job.strip().casefold(), item.step.strip().casefold()) != (
+                        owner._editor_job, owner._editor_step):
+                    raise RpcError("gateway_busy", "请求并非本窗口加载的料号和 Step，请刷新。")
+                if tool_id == "delete_plus_layers" and action == "run" and item.confirmed:
+                    if not owner._editor_token or item.token != owner._editor_token:
+                        raise RpcError("protocol_error", "删层预览已失效，请重新预览并确认。")
+                    owner._editor_token = ""
+            target = item.job, item.step
+        return page, target, kwargs
+
+    def _accept_direct(self, owner, tool_id, action, kind, item, selected, response, timeout, page, result):
+        context = action == "load_context"
+        if context and page is not None:
+            if kind is OutputDrlContext and isinstance(result, kind) and not selected:
+                page = self._probe_page(response, timeout, False, page=page, loaded=result)
+            expected = (selected or "").strip() or page[2]
+            if not isinstance(result, kind) or (
+                    result.job.strip().casefold(), result.step.strip().casefold()
+            ) != (page[1].casefold(), expected.casefold()):
+                raise RpcError("gateway_busy", "加载结果与当前料号或所选 Step 不一致，请核对编辑页后刷新。")
+            if owner is not None:
+                owner._window_instance = self._gateway.editor_binding
+                owner._editor_job = page[1].casefold()
+                owner._source_step = page[2].casefold()
+                owner._editor_step = expected.casefold()
+        if owner is not None:
+            if context:
+                ready = isinstance(result, (MakeDwgContext, OutputDrlContext)) or getattr(result, "ready", False)
+                owner._editor_instance = self._gateway.editor_binding if ready else None
+            elif action == "preview" and getattr(result, "ok", False):
+                owner._editor_token = getattr(result, "token", "")
+            elif tool_id == "output_drl" and action == "run" and (
+                    not isinstance(result, OutputDrlResult) or result.requires_refresh):
+                owner._editor_instance = None
+            elif page and action in ("run", "export_dwg") and getattr(result, "ok", False):
+                if not self._gateway.observe_completion(item.job, item.step):
+                    owner._editor_instance = None
+                else:
+                    owner._source_step = item.step.strip().casefold()
+
     def _call(
         self, tool_id: str, action: str, args: Sequence[object], kwargs: Optional[Mapping[str, object]],
         *, timeout: Optional[float] = None, owner: Optional[RpcServiceProxy] = None,
         confirmation: Optional[tuple[str, str]] = None,
     ) -> object:
-        with self._lock, observe_call(tool_id, action, args, kwargs), ExitStack() as scope:
+        with self._lock, observe_call(tool_id, action, args, kwargs):
             # 刷新或重新预览一开始就作废旧凭证，不能在定位 Runner 或建请求失败后沿用。
             context = action == "load_context"
             jobs = owner._job_scope if owner else None
-            if jobs and (context or action == "run_if_ready"):
-                jobs.loaded = False
             if "_job_scope" in (kwargs or {}):
                 raise RpcError("protocol_error", "工单只能从工作台清单选择。")
             drill = isinstance(owner, _OutputDrlRpcProxy)
-            selecting = drill and action == "empty_drill_layers"
             if tool_id == "output_drl" and "confirmed_source_step" in (kwargs or {}):
                 raise RpcError("protocol_error", "钻带确认仅限本次窗口操作。")
             if drill and context:
@@ -274,51 +336,26 @@ class GenesisRpcBridge:
                     use_query_timeout = action in _QUERY_ACTIONS and not (context and tool_id == "drill_resize")
                     timeout = self._query_timeout if use_query_timeout else self._action_timeout
                 page = None
-                if jobs and jobs.step:
-                    scope.enter_context(self._gateway.explicit_job(jobs.job, jobs.jobs))
-                route = jobs.prepare(self._gateway, directory, action, args, kwargs) if jobs else None
-                explicit = (route[0], jobs.job, jobs.step) if jobs and jobs.step else None
+                if native and owner is not None and owner._interactive and jobs is None:
+                    from .job_scope import JobScope
+
+                    if not context and action != "run_if_ready":
+                        raise RpcError("gateway_busy", "请先加载本窗口的工单。")
+                    jobs = owner._job_scope = JobScope.discover(self._gateway, directory)
+                    if not jobs.job:
+                        jobs.ask()
+                if jobs:
+                    kwargs = dict(kwargs or {})
+                    candidate, page, live = owner._prepare_target(action, args, kwargs, directory, confirmation)
                 origin = context and owner is not None and tool_id in ("select_pad", "delete_plus_layers")
                 kind = OriginContext if origin else _PAGE_CONTEXTS.get(tool_id)
-                if native and kind and (owner is not None or tool_id != "output_drl"):
-                    if not context and owner is not None and (
-                            not owner._editor_instance or owner._editor_instance != self._gateway.editor_binding):
-                        raise RpcError("gateway_busy", "编辑页会话已变化，操作未派发，请刷新。")
-                    if drill and (context or selecting or confirmation is not None):
-                        scope.enter_context(self._gateway.defer_editor_binding())
-                    # 查空层只读取已加载的目标 Step，不消费或替代清孔确认。
-                    if drill and not context and not selecting and confirmation is not owner._conflict:
-                        raise RpcError("gateway_busy", "钻带 Step 尚未确认或确认已过期，请刷新后重试。")
-                    page = explicit or self._probe_page(response, timeout, context)
-                    if jobs and page[1] != jobs.job:
-                        raise RpcError("gateway_busy", "当前编辑页与工单清单不符，请重新核对。")
-                    if context:
-                        selected = args[0] if args else (kwargs or {}).get("step")
-                        if selected and owner is not None and owner._window_instance and (
-                                owner._window_instance != self._gateway.editor_binding
-                                or owner._editor_job != page[1].casefold()):
-                            raise RpcError("gateway_busy", "手选 Step 的料号或会话已变化，请先刷新。")
-                        if kind is OriginContext and selected and selected.strip().casefold() != page[2].casefold():
-                            raise RpcError("gateway_busy", "请选择当前编辑页并刷新。")
-                        if kind is MakeDwgContext:
-                            # 清理发生在回包之前，必须把独立核对结果交给 Runner。
-                            kwargs = dict(kwargs or {}, expected_editor=page[1:])
-                    else:
-                        item = args[0] if args else (kwargs or {}).get("request")
-                        self._check_page_request(owner, item, page)
-                        if drill and confirmation is not None:
-                            # 即使下次刷新或重试的两项名称相同，也必须重新确认。
-                            owner._conflict = (confirmation[0], confirmation[1])
-                            if sum(s.casefold() == item.step.casefold() for s in owner._context.steps) != 1:
-                                raise RpcError("gateway_busy", "无法唯一核实钻带 Step，请刷新。")
-                            try:
-                                self._gateway.check_drill_target(item.job, item.step)
-                            except EditorChanged as exc:
-                                raise RpcError("gateway_busy", f"{exc} 未派发清孔。") from exc
-                            kwargs = dict(expected_layer_types=owner._layer_types(item), confirmed_source_step=confirmation[0])
+                item = args[0] if args else (kwargs or {}).get("request")
+                selected = (args[0] if args else (kwargs or {}).get("step")) if context else None
+                target = None
+                if native and not jobs:
+                    page, target, kwargs = self._prepare_direct(
+                        owner, tool_id, action, kind, item, selected, kwargs, response, timeout)
                 try:
-                    if route:
-                        kwargs = dict(kwargs or {}, _job_scope=route)
                     text = encode_request(tool_id, action, args, kwargs)
                     with request.open("x", encoding="utf-8") as stream:
                         created = True
@@ -329,70 +366,22 @@ class GenesisRpcBridge:
                 read_only = action in _QUERY_ACTIONS and not (context and tool_id in _NON_REPLAYABLE_CONTEXTS)
                 note_request(request, runner, self._gateway)
                 line_context = context and tool_id in ("line_check", "analyze_width_spacing")
-                target = None
-                if (tool_id, action) in _CURRENT_PAGE_ACTIONS and native:
-                    item = args[0] if args else (kwargs or {}).get("request")
-                    if (not isinstance(item, OriginRequest) or item.action != tool_id
-                            or not all(isinstance(name, str) and name.strip() for name in (item.job, item.step))):
-                        raise RpcError("protocol_error", "无法确认操作的料号和 Step，未发送请求。")
-                    if owner is not None:
-                        # 其他工具的只读重试能更新共享缓存。旧窗口必须先刷新，再重新预览。
-                        if not owner._editor_instance or owner._editor_instance != self._gateway.editor_binding:
-                            raise RpcError("gateway_busy", "编辑页会话已变化，操作未派发，请先刷新。")
-                        if (item.job.strip().casefold(), item.step.strip().casefold()) != (
-                                owner._editor_job, owner._editor_step):
-                            raise RpcError("gateway_busy", "请求并非本窗口加载的料号和 Step，请刷新。")
-                        if tool_id == "delete_plus_layers" and action == "run" and item.confirmed:
-                            if not owner._editor_token or item.token != owner._editor_token:
-                                raise RpcError("protocol_error", "删层预览已失效，请重新预览并确认。")
-                            owner._editor_token = ""
-                    if not explicit:
-                        target = item.job, item.step
                 # 显式目标会在 Runner 内打开并核实编辑组，不对切组操作重发或复用默认组。
-                result = self._exchange(runner, request, response, timeout, read_only and not explicit,
-                                        line_context=line_context, target=target, page=explicit or page)
-                if context and page is not None:
-                    if kind is OutputDrlContext and isinstance(result, kind) and not selected and not explicit:
-                        page = self._probe_page(response, timeout, False, page=page, loaded=result, owner=owner)
-                        if drill and owner._conflict:
-                            selected = owner._conflict[1]
-                    expected = (selected or "").strip() or page[2]
-                    if not isinstance(result, kind) or (
-                            result.job.strip().casefold(), result.step.strip().casefold()
-                    ) != (page[1].casefold(), expected.casefold()):
-                        raise RpcError("gateway_busy", "加载结果与当前料号或所选 Step 不一致，请核对编辑页后刷新。")
-                    if owner is not None:
-                        owner._window_instance = self._gateway.editor_binding
-                        owner._editor_job = page[1].casefold()
-                        owner._source_step = page[2].casefold()
-                        owner._editor_step = expected.casefold()
-                if owner is not None and native:
-                    if context:
-                        ready = isinstance(result, (MakeDwgContext, OutputDrlContext)) or getattr(result, "ready", False)
-                        owner._editor_instance = self._gateway.editor_binding if ready else None
-                    elif action == "preview" and getattr(result, "ok", False):
-                        owner._editor_token = getattr(result, "token", "")
-                    elif tool_id == "output_drl" and action == "run" and (
-                            not isinstance(result, OutputDrlResult) or result.requires_refresh):
-                        owner._editor_instance = None
-                    elif page and not explicit and action in ("run", "export_dwg") and getattr(result, "ok", False):
-                        if not self._gateway.observe_completion(
-                                item.job, item.step, confirmed_conflict=confirmation is not None):
-                            owner._editor_instance = None
-                        elif confirmation is None or page[2].casefold() == item.step.strip().casefold():
-                            owner._source_step = item.step.strip().casefold()
-                            if drill:
-                                owner._conflict = None
-                        # 仅 Runner 切到了目标，独立回显仍在来页时，下一批继续要求新的确认。
+                result = self._exchange(runner, request, response, timeout, read_only and not jobs,
+                                        line_context=line_context, target=target, page=page)
                 if jobs:
-                    jobs.accept(action, result, self._gateway, request.name)
+                    if context and kind and not isinstance(result, kind):
+                        raise RpcError("protocol_error", "加载回执类型与工具不符，请刷新。")
+                    owner._accept_target(candidate, action, result, selected, live, confirmation, directory)
+                elif native:
+                    self._accept_direct(owner, tool_id, action, kind, item, selected, response, timeout, page, result)
                 note_result(result)
                 return result
             except (RuntimeError, OSError, subprocess.SubprocessError) as exc:
-                if jobs:
-                    jobs.loaded = False
                 if owner is not None:
-                    if tool_id in _PAGE_CONTEXTS or getattr(exc, "code", "") != "protocol_error":
+                    if jobs and drill and action == "run" and created:
+                        owner._context = None
+                    if not jobs and (tool_id in _PAGE_CONTEXTS or getattr(exc, "code", "") != "protocol_error"):
                         owner._editor_instance = None
                     owner._editor_token = ""
                 if not isinstance(exc, RpcError):
@@ -495,6 +484,5 @@ def create_rpc_service(tool_id: str, bridge: GenesisRpcBridge, *, interactive: b
     if _PAGE_CONTEXTS.get(tool_id) is MakeDwgContext:
         proxy = _DrawingRpcProxy
     service = proxy(tool_id, bridge, spec.actions)
-    if isinstance(service, _OutputDrlRpcProxy):
-        service._interactive = interactive
+    service._interactive = interactive
     return service

@@ -290,13 +290,15 @@ class _GenesisEditor:
                         error_message: str = "") -> Tuple[str, str]:
         if any(value is not None and not value.strip() for value in (job, step)):
             raise RuntimeError(error_message or _NO_ACTIVE_EDITOR)
-        if self._runner_job is None:
-            job = (job or os.getenv("JOB") or os.getenv("job") or "").strip()
-            step = (step or os.getenv("STEP") or os.getenv("step") or "").strip()
-        else:
-            job, step = (job or "").strip(), (step or "").strip()
+        binding = self._runner_job
+        if binding is not None:
             if job:
-                self._runner_job.require_job(job)
+                binding.require_job(job.strip())
+            if step and step.strip().casefold() != binding.step.casefold():
+                raise RuntimeError("指定 Step 与本次绑定的目标不一致，请刷新。")
+            return binding.context()
+        job = (job or os.getenv("JOB") or os.getenv("job") or "").strip()
+        step = (step or os.getenv("STEP") or os.getenv("step") or "").strip()
         if not job or not step:
             active_job, active_step = self.get_active_context()
             job, step = job or active_job.strip(), step or active_step.strip()
@@ -311,11 +313,13 @@ class _GenesisEditor:
 
             binding.require_job(job)
             validate_name(step)
-            if binding.cleanup:
-                # 异步收尾只允许继续核实同一页，不能通过重新打开目标掩盖切页。
+            if binding.mode == "readonly_entity":
+                raise RuntimeError("只读实体查询禁止打开编辑页。")
+            # 多数服务在写回前会再次请求打开同页。复核本组即可，避免重复弹窗。
+            if binding.mode == "strict_existing" or (binding.grouped and binding.step.casefold() == step.casefold()):
                 binding.verify(self, step)
                 return
-            require_group = require_group or binding.grouped
+            require_group = True
         try:
             answer = self.checked_com("open_entity", name=step, type="step", iconic="no", job=job)
             group = "" if require_group and not isinstance(answer, str) else answer.strip()
@@ -325,11 +329,12 @@ class _GenesisEditor:
                 status, answer = self.aux("set_group", group=group)
                 if status != "0":
                     raise RuntimeError(f"Genesis AUX set_group 失败，状态码 {status}：{answer}")
-            if binding is not None and binding.grouped:
+            if binding is not None:
                 binding.step = step
+                binding.grouped = True
                 binding.verify(self, step)
         except (OSError, RuntimeError, ValueError, EOFError) as exc:
-            if binding is not None and binding.grouped:
+            if binding is not None:
                 binding.lost = True
             if not require_group:
                 raise

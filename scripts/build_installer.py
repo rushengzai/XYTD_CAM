@@ -112,7 +112,7 @@ core = (
     'makedwg_groups',
     'frame_entities', 'frame_geometry', 'frame_inspection', 'genesis_editor', 'genesis_instance', 'genesis_log',
     'genesis_text', 'genesis_transport', 'genesis_windows', 'editor_binding', 'open_jobs', 'job_scope', 'runner_job',
-    'active_editor',
+    'active_editor', 'genesis_context',
     'access_code', 'chklist_utils', 'export_sorter', 'rpc_codec', 'rpc_bridge', 'rpc_proxy',
     'step_naming', 'makedwg_frame', 'makedwg_layout',
         'makedwg_rules', 'smt_bom', 'smt_excel', 'smt_xls',
