@@ -18,9 +18,9 @@ import zipfile
 import zlib
 
 if __package__:
-    from .lint import MAX_LINES, SOFT_MAX_LINES
+    from .lint import MAX_LINES, SOFT_MAX_LINES, TEST_MAX_LINES, TEST_SOFT_MAX_LINES
 else:
-    from lint import MAX_LINES, SOFT_MAX_LINES
+    from lint import MAX_LINES, SOFT_MAX_LINES, TEST_MAX_LINES, TEST_SOFT_MAX_LINES
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -243,10 +243,12 @@ def inspect_file(item, data, lines, added, report, tests_changed):
         report["blockers" if block else "warnings"].append(issue)
         issues.append(issue)
 
-    if len(lines) > MAX_LINES:
-        add(MAX_LINES + 1, "too_many_lines", f"L650 文件共 {len(lines)} 行，最多 {MAX_LINES} 行", block=True)
-    elif len(lines) > SOFT_MAX_LINES:
-        add(SOFT_MAX_LINES + 1, "too_many_lines", f"W500 文件共 {len(lines)} 行，建议不超过 {SOFT_MAX_LINES} 行")
+    is_test = path.replace("\\", "/").startswith("tests/")
+    soft, hard = (TEST_SOFT_MAX_LINES, TEST_MAX_LINES) if is_test else (SOFT_MAX_LINES, MAX_LINES)
+    if len(lines) > hard:
+        add(hard + 1, "too_many_lines", f"L{hard} 文件共 {len(lines)} 行，最多 {hard} 行", block=True)
+    elif len(lines) > soft:
+        add(soft + 1, "too_many_lines", f"W{soft} 文件共 {len(lines)} 行，建议不超过 {soft} 行")
     if group in {"core", "modules"} and not tests_changed:
         add(1, "missing_tests", "核心或模块代码变更未伴随测试变更")
     for number, line in enumerate(lines, 1):

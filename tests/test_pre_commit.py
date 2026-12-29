@@ -1,4 +1,4 @@
-"""在 Git 实际使用的 sh 中隔离测试解释器选择，不运行真实提交。"""
+"""在 Git 实际使用的 sh 中隔离测试解释器选择和暂存区检查，不运行真实提交。"""
 
 import os
 from pathlib import Path
@@ -7,6 +7,7 @@ import subprocess
 import sys
 import unittest
 
+from tests import test_lint
 from tests.temp_paths import temp_dir
 
 
@@ -83,3 +84,19 @@ class PreCommitTests(unittest.TestCase):
                     self.assertNotIn(b"lint.py", result.stdout)
                     if use_venv:
                         self.assertNotIn(b"py -3.", result.stdout)
+
+
+class PreCommitFunctionLimitTests(test_lint.GitHookTestCase):
+    def test_long_function_blocks_only_outside_tests(self):
+        data = b"def probe():\n" + b"    pass\n" * 180
+        (self.root / "tests").mkdir()
+        (self.root / "tests/probe.py").write_bytes(data)
+        self.git("add", "tests/probe.py")
+        result = self.git("hook", "run", "pre-commit")
+        self.assertIn(b"tests/probe.py:1: W901", result.stderr)
+        self.assertNotIn(b"L180", result.stderr)
+
+        self.git("mv", "tests/probe.py", "probe.py")
+        result = self.git("hook", "run", "pre-commit", check=False)
+        self.assertNotEqual(0, result.returncode)
+        self.assertIn(b"probe.py:1: L180", result.stderr)

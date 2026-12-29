@@ -189,18 +189,26 @@ class BranchAuditTests(unittest.TestCase):
         self.assertFalse(result["ok"])
         self.assertEqual(archive.read_bytes(), before)
 
-    def test_line_limit_blocks_only_above_650(self):
-        write(self.source, {"scripts/soft.py": "#\n" * 650, "scripts/hard.py": "#\n" * 651})
+    def test_line_limits_for_scripts_and_tests(self):
+        write(self.source, {"scripts/soft.py": "#\n" * 1000, "scripts/hard.py": "#\n" * 1001,
+                            "tests/limit.py": "#\n" * 1000, "tests/soft.py": "#\n" * 1001,
+                            "tests/upper.py": "#\n" * 1500, "tests/hard.py": "#\n" * 1501})
         result = self.run_audit(expected=1)
         self.assertFalse(result["ok"])
-        self.assertEqual([(item["path"], item["line"]) for item in result["blockers"]],
-                         [("scripts/hard.py", 651)])
-        self.assertEqual([(item["path"], item["line"]) for item in result["warnings"]],
-                         [("scripts/soft.py", 501)])
+        self.assertEqual(result["safe_items"], ["tests/limit.py"])
+        self.assertEqual([(i["path"], i["line"], i["message"]) for i in result["blockers"]], [
+            ("scripts/hard.py", 1001, "L1000 文件共 1001 行，最多 1000 行"),
+            ("tests/hard.py", 1501, "L1500 文件共 1501 行，最多 1500 行"),
+        ])
+        self.assertEqual([(i["path"], i["line"], i["message"]) for i in result["warnings"]], [
+            ("scripts/soft.py", 801, "W800 文件共 1000 行，建议不超过 800 行"),
+            ("tests/soft.py", 1001, "W1000 文件共 1001 行，建议不超过 1000 行"),
+            ("tests/upper.py", 1001, "W1000 文件共 1500 行，建议不超过 1000 行"),
+        ])
 
-    def test_warnings_only_and_boundary_of_500_lines(self):
-        files = {CORE: "pass\n", MODULE: "pass\n", "scripts/limit.py": "#\n" * 500,
-                 "scripts/large.py": "#\n" * 501, "scripts/tabs.py": "pass\t\n",
+    def test_warnings_only_and_boundary_of_800_lines(self):
+        files = {CORE: "pass\n", MODULE: "pass\n", "scripts/limit.py": "#\n" * 800,
+                 "scripts/large.py": "#\n" * 801, "scripts/tabs.py": "pass\t\n",
                  "scripts/local.py": "p = r'C:\\" + "Users\\mock_account\\example'\n",
                  "specs/space.md": "尾空格 \n"}
         write(self.source, files)

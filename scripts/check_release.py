@@ -360,7 +360,7 @@ FAST_CORE = {
 }
 # 相对耗时权重，长测先分配，普通模块每个计 1。
 WEIGHTS = {
-    "test_ui_smoke": 45, "test_poc_runner_channel": 11, "test_drl_station_suite": 28,
+    "test_ui_smoke": 45, "test_drl_station_suite": 28,
     "test_check_ui_layout": 21, "test_drl_machine_check": 17, "test_copper_window": 16,
     "test_output_drl": 15, "test_standalone_layout": 14, "test_tool_display": 13,
     "test_check_release_dist": 12, "test_drl_machine_install": 12, "test_check_release": 11,

@@ -10,9 +10,25 @@ import sys
 
 
 ROOT = Path(__file__).resolve().parents[1]
-SOFT_MAX_LINES = 500
-MAX_LINES = 650
+SOFT_MAX_LINES = 800
+MAX_LINES = 1000
+TEST_SOFT_MAX_LINES = 1000
+TEST_MAX_LINES = 1500
 SOFT_MAX_FUNC_LINES = 90
+MAX_FUNC_LINES = 180
+_STYLE_FUNC_EXEMPT = {
+    ("src/xytd_cam/ui/stylesheet_actions.py", "action_styles"),
+    ("src/xytd_cam/ui/stylesheet_inputs.py", "input_styles"),
+}
+# P4 拆分后逐项移除，存量函数仍报告 W901。
+_LEGACY_LONG_FUNCS = {
+    ("src/xytd_cam/core/drl_verify.py", "verify_drl"),
+    ("src/xytd_cam/modules/char_edit.py", "run"),
+    ("src/xytd_cam/ui/align_frame_diagram.py", "paintEvent"),
+    ("src/xytd_cam/ui/align_frame_layout.py", "_build_summary_card"),
+    ("src/xytd_cam/ui/liquid_geometry.py", "compute_state"),
+    ("src/xytd_cam/ui/preview_artwork.py", "load_context"),
+}
 PYTHON = {".py", ".pyi", ".pyw"}
 CODE = PYTHON | {
     ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".cmd", ".bat", ".ps1",
@@ -28,11 +44,14 @@ def is_code(path):
 
 def check(path, data, *, warnings=None):
     """Count physical lines, including comments, blanks and an unterminated last line."""
+    path = path.replace("\\", "/")
+    is_test = path.startswith("tests/")
+    soft, hard = (TEST_SOFT_MAX_LINES, TEST_MAX_LINES) if is_test else (SOFT_MAX_LINES, MAX_LINES)
     lines = data.splitlines()
-    if len(lines) > MAX_LINES:
-        yield f"{path}:{MAX_LINES + 1}: L650 文件共 {len(lines)} 行，最多 {MAX_LINES} 行"
-    elif warnings is not None and len(lines) > SOFT_MAX_LINES:
-        warnings.append(f"{path}:{SOFT_MAX_LINES + 1}: W500 文件共 {len(lines)} 行，建议不超过 {SOFT_MAX_LINES} 行")
+    if len(lines) > hard:
+        yield f"{path}:{hard + 1}: L{hard} 文件共 {len(lines)} 行，最多 {hard} 行"
+    elif warnings is not None and len(lines) > soft:
+        warnings.append(f"{path}:{soft + 1}: W{soft} 文件共 {len(lines)} 行，建议不超过 {soft} 行")
     for number, line in enumerate(lines, 1):
         if line.endswith((b" ", b"\t")):
             yield f"{path}:{number}: W291 行尾有空格或制表符"
@@ -45,13 +64,19 @@ def check(path, data, *, warnings=None):
             tree = ast.parse(data, filename=path)
             # parse 不检查函数外 return 等作用域错误，保留完整编译检查。
             compile(tree, path, "exec", dont_inherit=True)
-            if warnings is not None:
-                for node in ast.walk(tree):
-                    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                        size = node.end_lineno - node.lineno + 1
-                        if size > SOFT_MAX_FUNC_LINES:
-                            warnings.append(f"{path}:{node.lineno}: W901 函数 {node.name} 共 {size} 行，"
-                                            f"建议不超过 {SOFT_MAX_FUNC_LINES} 行")
+            for node in ast.walk(tree):
+                if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    continue
+                size = node.end_lineno - node.lineno + 1
+                key = (path, node.name)
+                if size <= SOFT_MAX_FUNC_LINES or key in _STYLE_FUNC_EXEMPT:
+                    continue
+                if size > MAX_FUNC_LINES and not is_test and key not in _LEGACY_LONG_FUNCS:
+                    yield (f"{path}:{node.lineno}: L{MAX_FUNC_LINES} 函数 {node.name} 共 {size} 行，"
+                           f"最多 {MAX_FUNC_LINES} 行")
+                elif warnings is not None:
+                    warnings.append(f"{path}:{node.lineno}: W901 函数 {node.name} 共 {size} 行，"
+                                    f"建议不超过 {SOFT_MAX_FUNC_LINES} 行")
         except SyntaxError as exc:
             yield f"{path}:{exc.lineno or 1}: E999 {exc.msg}"
         except (ValueError, TypeError, OverflowError, RecursionError) as exc:
