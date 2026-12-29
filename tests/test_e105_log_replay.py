@@ -30,8 +30,9 @@ CASES = {
     "10_vm_real_e105_open_pnl_new_group_and_rpc.log": ("pnl", "6", JOB),
     "11_vm_real_e105_cross_job_switch_back_existing_group.log": ("edit", "4", OTHER),
     "12_vm_real_e105_close_dual_jobs_empty_state.log": ("", None, ""),
+    "13_vm_real_e105_script_copy_edit_and_zoom_home_promote.log": ("edit", "9"),
 }
-VM_CASES = [name for name in CASES if name[:2] >= "07"]
+VM_CASES = [name for name in CASES if "07" <= name[:2] <= "12"]
 SIX = (("5", (OTHER, "set")), ("4", (OTHER, "edit")), ("3", (OTHER, "orig")),
        ("2", (JOB, "set")), ("1", (JOB, "edit")), ("0", (JOB, "orig")))
 REOPENED = (SIX[4], *SIX[:4], SIX[5])
@@ -190,3 +191,13 @@ class E105LogReplayTests(unittest.TestCase):
         self.assertEqual(initial.groups, (("0", (JOB, "orig")),))
         final = self.replay(text, "edit", "3")
         self.assertEqual(final.groups, (("3", (JOB, "edit")), *initial.groups))
+
+    def test_vm_script_copy_edit_stays_log_open_until_zoom_home_promotes(self):
+        text = (LOGS / "13_vm_real_e105_script_copy_edit_and_zoom_home_promote.log").read_text(encoding="ascii")
+        lines = text.splitlines()
+        before_zoom = "\n".join(lines[:-4])
+        pending = self.replay(before_zoom, "edit", None)
+        self.assertFalse(pending.groups)
+        promoted = self.replay(text, "edit", "9")
+        self.assertEqual(promoted.groups, (("9", (JOB, "edit")),))
+        self.gateway.probe_editor.assert_not_called()

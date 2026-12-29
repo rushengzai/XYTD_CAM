@@ -1,0 +1,24 @@
+***********COMMAND    29Dec2026.225918.300 GFX 42 1 03.05(187654)(05) Windows
+script_run,name=runner_entry.csh,params=--rpc req.json res.json (-1)
+***********COMMAND    29Dec2026.225918.376 GFX 42 1 03.05(187654)(05) Windows
+info,out_file=info_csh.txt,write_mode=replace,units=mm,args= -t job -e demo_board -d STEPS_LIST (9)
+***********COMMAND    29Dec2026.225918.376 GFX 42 1 03.05(187654)(05) Windows
+open_entity,job=demo_board,type=step,name=edit,iconic=no (9)
+***********COMMAND    29Dec2026.225918.392 GFX 42 1 03.05(187654)(05) Windows
+set_group,group=9 (-1)
+***********COMMAND    29Dec2026.225918.392 GFX 42 1 03.05(187654)(05) Windows
+display_get_conf,file=disp_conf.txt (9)
+***********COMMAND    29Dec2026.225918.420 GFX 42 1 03.05(187654)(05) Windows
+disp_on (-1)
+***********COMMAND    29Dec2026.225918.420 GFX 42 1 03.05(187654)(05) Windows
+origin_on (-1)
+***********COMMAND    29Dec2026.225921.456 GFX 42 1 03.05(187654)(05) Windows
+open_entity,job=demo_board,type=step,name=edit,iconic=no (-1)
+***********COMMAND    29Dec2026.225922.540 GFX 42 1 03.05(187654)(05) Windows
+list_open_jobs,file=reply.txt (-1)
+***********COMMAND    29Dec2026.225922.587 GFX 42 1 03.05(187654)(05) Windows
+info,out_file=reply.txt,write_mode=replace,units=mm,args= -t job -e demo_board -d STEPS_LIST (-1)
+***********COMMAND    29Dec2026.225922.805 GFX 42 1 03.05(187654)(05) Windows
+zoom_home (9)
+***********COMMAND    29Dec2026.225922.805 GFX 42 1 03.05(187654)(05) Windows
+set_group,group=9 (-1)
