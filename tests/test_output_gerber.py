@@ -18,7 +18,7 @@ from xytd_cam.modules.output_gerber import (
     OutputGerberService, build_gerber_output_suffix, default_job_gerber_dir, format_netlist_mismatch_lines,
     is_scale_active, parse_netlist_compare_report,
 )
-from xytd_cam.ui.contracts import (
+from xytd_cam.contracts import (
     GerberLayerOption, LayerMeta, NetlistCompareReport, NetlistMismatchGroup, OutputGerberRequest, OutputGerberResult,
 )
 from tests.temp_paths import temp_dir

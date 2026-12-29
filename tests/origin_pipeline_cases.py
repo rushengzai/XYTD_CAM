@@ -3,7 +3,7 @@
 from dataclasses import replace
 from xytd_cam.modules.origin_contours import bounds, read_edges
 from xytd_cam.modules.origin_geometry import OriginGeometryService
-from xytd_cam.ui.contracts import OriginRequest
+from xytd_cam.contracts import OriginRequest
 
 if __package__:
     from .origin_geometry_fake import Fake, rectangle, _STEPPED_OUTLINE, SurfaceClient

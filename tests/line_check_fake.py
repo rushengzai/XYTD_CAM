@@ -7,7 +7,7 @@ if __package__:
     from .fakes import ChecklistFake
 else:
     from fakes import ChecklistFake
-from xytd_cam.ui.contracts import LayerMeta
+from xytd_cam.contracts import LayerMeta
 
 
 _SIGNAL = "signal"

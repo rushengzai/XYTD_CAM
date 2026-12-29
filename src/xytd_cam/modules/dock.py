@@ -8,8 +8,7 @@ from typing import Optional, Tuple
 
 from xytd_cam.core.gateway_client import GatewayClient
 from xytd_cam.core.rpc_bridge import GenesisRpcBridge, create_rpc_service, find_executable
-from xytd_cam.ui.contracts import DockToolItem, GenesisConnectionStatus
-from xytd_cam.ui.tokens import module_version
+from xytd_cam.contracts import DockToolItem, GenesisConnectionStatus, module_version
 
 # 侧栏分组显示顺序的单一真源：按现场制程流程排列。
 GROUP_ORDER = ("原稿处理", "单片处理", "钻孔处理", "SET 处理", "PNL 处理", "资料导出")

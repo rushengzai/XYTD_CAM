@@ -15,7 +15,7 @@ else:
 
 from xytd_cam.core.genesis_client import GenesisClient
 from xytd_cam.modules.fengbian import FengbianService
-from xytd_cam.ui.contracts import FengbianRequest
+from xytd_cam.contracts import FengbianRequest
 from tests.temp_paths import test_tmp_dir
 
 

@@ -14,7 +14,7 @@ from PyQt5.QtTest import QTest
 from PyQt5.QtWidgets import QMessageBox
 
 from xytd_cam.ui.base_dialog import StatusBanner
-from xytd_cam.ui.contracts import (
+from xytd_cam.contracts import (
     LayerMeta,
     LineCheckContext,
     MakeDwgContext,

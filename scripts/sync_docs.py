@@ -15,7 +15,7 @@ else:
     from doc_links import link_errors, prose_lines
 
 ROOT = Path(__file__).resolve().parents[1]
-TOKENS = "src/xytd_cam/ui/tokens.py"
+TOKENS = "src/xytd_cam/contracts/tools.py"
 DOCK = "src/xytd_cam/modules/dock.py"
 README = "README.md"
 COMPONENTS = ("组件", "版本", "构建产物")

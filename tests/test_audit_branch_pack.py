@@ -61,6 +61,13 @@ class BranchAuditTests(unittest.TestCase):
                 archive.writestr(prefix + name if prefix else name, data)
         return self.archive
 
+    def test_version_lookup_across_contract_migration(self):
+        write(self.base, {TOKENS: "APP_VERSION = 'V1.0'\n"})
+        write(self.source, {TOKENS: "from xytd_cam.contracts import APP_VERSION\n",
+                            "src/xytd_cam/contracts/tools.py": "APP_VERSION = 'V1.1'\n"})
+        result = audit.audit(self.base, self.source)
+        self.assertEqual((result["baseline_version"], result["source_version"]), ("V1.0", "V1.1"))
+
     def test_real_cli_utf8_json_markdown_and_report_only(self):
         write(self.base, {TOKENS: "APP_VERSION = 'V1.0'\n"})
         write(self.source, {TOKENS: 'APP_VERSION = "V1.1"\n', "scripts/error.py": "def x(:\n",

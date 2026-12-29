@@ -12,7 +12,7 @@ from PyQt5.QtCore import QEvent, QPoint, QPointF, QRect, Qt, pyqtSignal
 from PyQt5.QtGui import QColor, QKeyEvent, QMouseEvent
 from PyQt5.QtWidgets import QApplication, QDialog
 
-from xytd_cam.ui.contracts import DockLaunchResult, DockToolItem, GenesisConnectionStatus
+from xytd_cam.contracts import DockLaunchResult, DockToolItem, GenesisConnectionStatus
 from xytd_cam.ui.dock_window import DockWindow, _ToolCardButton
 from xytd_cam.ui.liquid_theme import get_theme_manager
 from xytd_cam.ui.preview import _PreviewDockService

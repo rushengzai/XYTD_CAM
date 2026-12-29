@@ -27,7 +27,7 @@ from xytd_cam.core.step_naming import ROLE_PNL, is_step_role, load_step_naming_c
 from xytd_cam.modules.delete_dup_hole import DeleteDupHoleService, drill_layers, require_drill_page
 from xytd_cam.modules.export_format import is_scale_active
 from xytd_cam.modules.output_drl_format import build_drill_filename, format_drill_scale
-from xytd_cam.ui.contracts import (
+from xytd_cam.contracts import (
     DeleteDupHoleRequest, LayerMeta, OutputDrlContext, OutputDrlRequest, OutputDrlResult,
 )
 from xytd_cam.modules.output_drl_checks import (

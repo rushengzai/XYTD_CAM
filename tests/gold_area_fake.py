@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from unittest.mock import Mock
 from xytd_cam.core.genesis_client import GenesisClient
-from xytd_cam.ui.contracts import LayerMeta
+from xytd_cam.contracts import LayerMeta
 
 
 _ALL_LAYERS = (

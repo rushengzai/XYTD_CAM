@@ -6,7 +6,7 @@ import logging
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Sequence, Tuple
 
-from xytd_cam.ui.contracts import SlotTool
+from xytd_cam.contracts import SlotTool
 
 SLOT_SHAPE = "slot"
 

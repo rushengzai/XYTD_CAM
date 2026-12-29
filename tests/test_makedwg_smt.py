@@ -24,7 +24,7 @@ from xytd_cam.core.makedwg_frame import (
 from xytd_cam.modules.makedwg import MakeDwgService
 from xytd_cam.core.smt_excel import Sheet
 from xytd_cam.ui.smt_bom_dialog import SmtBomDialog
-from xytd_cam.ui.contracts import (
+from xytd_cam.contracts import (
     LayerMeta, MakeDwgContext, MakeDwgExportRequest, MakeDwgFrameConfig, MakeDwgRequest, SmtBom, TOOL_SPECS,
 )
 from xytd_cam.ui.liquid_theme import get_theme_manager

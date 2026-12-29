@@ -10,7 +10,7 @@ from xytd_cam.core.gateway_client import GatewayClient
 from xytd_cam.core.rpc_bridge import GenesisRpcBridge, RpcError, RpcServiceProxy, create_rpc_service
 from xytd_cam.core.rpc_codec import decode_request, encode_response
 from xytd_cam.modules import dock
-from xytd_cam.ui.contracts import (
+from xytd_cam.contracts import (
     EndholeRequest, GoldAreaRequest, LayerMeta, MakeDwgContext, MakeDwgExportRequest, MakeDwgRequest,
     OutputDrlContext, OutputDrlRequest, SlotAddOneRequest,
 )

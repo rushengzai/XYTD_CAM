@@ -10,7 +10,7 @@ from copy import deepcopy
 from typing import Callable, Dict, List, Optional, Sequence, Set, Tuple
 
 from xytd_cam.core.genesis_client import GenesisClient, GenesisCommunicationError, Info
-from xytd_cam.ui.contracts import LayerMeta
+from xytd_cam.contracts import LayerMeta
 
 
 class CopperGenesisFake(GenesisClient):

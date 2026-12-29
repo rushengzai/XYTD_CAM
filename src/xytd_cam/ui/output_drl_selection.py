@@ -6,7 +6,7 @@ from dataclasses import replace
 
 from xytd_cam.core.drl_selection import board_drill_names
 
-from .contracts import LayerMeta
+from xytd_cam.contracts import LayerMeta
 
 
 def _display_group(layer: LayerMeta) -> int:

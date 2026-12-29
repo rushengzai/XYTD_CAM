@@ -7,7 +7,7 @@ from typing import List, Optional, Tuple
 from PyQt5.QtCore import QEvent, Qt
 from PyQt5.QtGui import QCursor
 from PyQt5.QtWidgets import QFrame, QHBoxLayout, QLabel, QVBoxLayout, QWidget
-from .contracts import DockToolItem
+from xytd_cam.contracts import DockToolItem
 from .tokens import COLORS, FONTS, SPACING
 
 from .dock_controls import _ChevronIcon, _CollapsibleSection, _GroupHeaderButton, _ToolCardButton

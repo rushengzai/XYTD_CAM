@@ -10,7 +10,7 @@ from PyQt5.QtWidgets import (
 )
 from .choice_controls import SegmentedControl
 from .compact_tool_body import CanvasScrollArea
-from .contracts import DockToolItem
+from xytd_cam.contracts import DockToolItem
 from .dialog_layout import _ElidedStatusLabel, _HeaderCard
 from .liquid_theme import get_theme_manager
 from .tokens import APP_VERSION, BRAND_SHORT, COLORS, FONTS, MOTION, RADII, SPACING, THEME_DARK

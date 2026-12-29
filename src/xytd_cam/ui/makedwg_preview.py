@@ -13,7 +13,7 @@ from PyQt5.QtWidgets import (
 from xytd_cam.core.makedwg_frame import load_makedwg_frame_config
 from .base_dialog import BaseToolDialog
 from .makedwg_rules_dialog import table_theme
-from .contracts import MakeDwgLayoutPreview, MakeDwgRequest
+from xytd_cam.contracts import MakeDwgLayoutPreview, MakeDwgRequest
 from .tokens import COLORS, FONTS, RADII, SPACING, module_version
 from .window_utils import ensure_qt_app
 

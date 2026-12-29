@@ -13,7 +13,7 @@ from PyQt5.QtCore import QPoint, QTimer
 from PyQt5.QtWidgets import QApplication
 from xytd_cam.core.diagnostics import record
 from xytd_cam.core.step_naming import SerialPrefsWriter
-from .contracts import DockLaunchResult, GenesisConnectionStatus
+from xytd_cam.contracts import DockLaunchResult, GenesisConnectionStatus
 from .diagnostic_actions import new_task
 from .dock_ball import BALL_DIAMETER, clamp_dock_position
 from .dock_controls import _StatusDot

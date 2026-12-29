@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from unittest import mock
 from xytd_cam.ui.export_widgets import OutputDirCard
-from xytd_cam.ui.contracts import (
+from xytd_cam.contracts import (
     GerberLayerOption, LayerMeta, NetlistCompareReport, NetlistMismatchGroup, OutputDxfRequest,
     OutputGerberContext, OutputGerberRequest, OutputGerberResult,
 )

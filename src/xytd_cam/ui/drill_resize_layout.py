@@ -11,7 +11,7 @@ from PyQt5.QtWidgets import (
 )
 
 from .base_dialog import LayerSelectCard, StatusBanner, make_help_badge, repolish
-from .contracts import DrillAnalysisRequest, SlotTool
+from xytd_cam.contracts import DrillAnalysisRequest, SlotTool
 from .drill_widgets import DrillConfirmMixin
 from .tokens import SPACING
 from .window_utils import install_smooth_scroll

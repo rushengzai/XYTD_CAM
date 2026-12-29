@@ -14,7 +14,7 @@ from xytd_cam.core.export_sorter import (
     default_job_export_dir, run_staged_export, sort_exported_files, validate_export_names,
 )
 from xytd_cam.core.genesis_client import ExportService
-from xytd_cam.ui.contracts import OutputTgzContext, OutputTgzRequest, OutputTgzResult
+from xytd_cam.contracts import OutputTgzContext, OutputTgzRequest, OutputTgzResult
 
 logger = logging.getLogger(__name__)
 

@@ -6,7 +6,7 @@ import math
 from decimal import Decimal
 from typing import Iterable, Tuple
 
-from xytd_cam.ui.contracts import EndholePlacement
+from xytd_cam.contracts import EndholePlacement
 
 
 def format_endhole_coordinate(value: float) -> str:

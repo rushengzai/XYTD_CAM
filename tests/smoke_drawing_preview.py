@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import replace
 from unittest import mock
 from unittest.mock import patch
-from xytd_cam.ui.contracts import LayerMeta
+from xytd_cam.contracts import LayerMeta
 from xytd_cam.ui.makedwg_smt_window import MakeDwgSmtWindow
 from xytd_cam.ui.makedwg_window import MakeDwgLayoutPreviewDialog, MakeDwgWindow
 from xytd_cam.ui.preview import _PreviewMockService

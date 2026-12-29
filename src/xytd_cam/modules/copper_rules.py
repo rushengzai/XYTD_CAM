@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Dict, Iterator, Sequence, Tuple, TypedDict
 
-from xytd_cam.ui.contracts import COPPER_TOOLS, DEFAULT_SUFFIX, LayerMeta
+from xytd_cam.contracts import COPPER_TOOLS, DEFAULT_SUFFIX, LayerMeta
 
 
 MODE_WHOLE = "whole"

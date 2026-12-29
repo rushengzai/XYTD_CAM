@@ -16,7 +16,7 @@ if not __package__ and not getattr(sys, "frozen", False):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from xytd_cam.modules.installer import InstallerService
-from xytd_cam.ui.contracts import InstallRequest
+from xytd_cam.contracts import InstallRequest
 
 
 class _InstallerArguments(argparse.ArgumentParser):

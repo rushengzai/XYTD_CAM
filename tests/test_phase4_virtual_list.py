@@ -14,7 +14,7 @@ from PyQt5.QtCore import QPoint, Qt
 from PyQt5.QtTest import QTest
 from PyQt5.QtWidgets import QApplication, QWidget
 
-from xytd_cam.ui.contracts import (
+from xytd_cam.contracts import (
     GerberLayerOption,
     LayerMeta,
     OutputDrlContext,

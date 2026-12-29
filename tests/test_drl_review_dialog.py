@@ -16,7 +16,7 @@ from PyQt5.QtWidgets import QApplication, QPlainTextEdit
 
 from xytd_cam.ui import liquid_theme
 from xytd_cam.ui.base_dialog import _ErrorDialog
-from xytd_cam.ui.contracts import LayerMeta, OutputDrlContext, OutputDrlResult
+from xytd_cam.contracts import LayerMeta, OutputDrlContext, OutputDrlResult
 from xytd_cam.ui.diagnostic_center import DiagnosticCenter
 from xytd_cam.ui.drl_review_dialog import DrlReviewDialog
 from xytd_cam.ui.output_drl_window import OutputDrlWindow

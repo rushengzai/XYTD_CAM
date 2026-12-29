@@ -16,7 +16,7 @@ from PyQt5.QtWidgets import (
 )
 
 from .base_dialog import BaseToolDialog, StatusBanner, ToggleOptionRow
-from .contracts import (
+from xytd_cam.contracts import (
     OutputTgzContext,
     OutputTgzRequest,
     OutputTgzResult,

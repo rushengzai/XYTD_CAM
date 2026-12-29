@@ -20,7 +20,7 @@ from PyQt5.QtWidgets import (
 )
 
 from .base_dialog import BaseToolDialog, SegmentedControl, StatusBanner, make_help_badge
-from .contracts import CharEditContext, CharEditRequest, CharEditResult
+from xytd_cam.contracts import CharEditContext, CharEditRequest, CharEditResult
 from .liquid_theme import load_dock_prefs, save_dock_prefs
 from .tokens import MOTION, SPACING, module_version
 from .window_utils import CollapsibleReveal, bring_to_front, ensure_qt_app

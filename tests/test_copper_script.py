@@ -8,7 +8,7 @@ from unittest.mock import patch
 from tests.copper_fakes import CopperGenesisFake
 from xytd_cam.modules.copper_common import get_select_count
 from xytd_cam.modules.copper_script import COPPER_TOOLS, CopperScriptService
-from xytd_cam.ui.contracts import CopperRequest, LayerMeta
+from xytd_cam.contracts import CopperRequest, LayerMeta
 
 
 class CopperScriptServiceTests(unittest.TestCase):

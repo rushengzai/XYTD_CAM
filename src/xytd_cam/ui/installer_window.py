@@ -15,7 +15,7 @@ from xytd_cam.core.step_naming import PRESET_NET_PCS, PRESET_ORIG_EDIT, normaliz
 
 from .base_dialog import BaseToolDialog
 from .compact_tool_body import StandaloneWindowFit
-from .contracts import (
+from xytd_cam.contracts import (
     InstallRequest,
     InstallResult,
     InstallerContext,

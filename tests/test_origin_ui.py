@@ -8,7 +8,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PyQt5.QtCore import QEvent
 from PyQt5.QtWidgets import QApplication
 
-from xytd_cam.ui.contracts import LayerMeta, OriginContext, OriginResult
+from xytd_cam.contracts import LayerMeta, OriginContext, OriginResult
 from xytd_cam.ui.origin_window import OriginWindow, _OUTLINES, _TITLES
 from xytd_cam.ui.tokens import build_app_stylesheet, get_active_theme, set_active_theme
 

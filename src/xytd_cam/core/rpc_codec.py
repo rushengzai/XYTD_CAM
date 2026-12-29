@@ -4,7 +4,7 @@ import json
 from dataclasses import MISSING, fields, is_dataclass
 from typing import Any, Dict, Mapping, Optional, Sequence, Tuple, Union, get_args, get_origin, get_type_hints
 
-from xytd_cam.ui import contracts
+from xytd_cam import contracts
 
 RPC_PROTOCOL_VERSION = 1
 
@@ -12,7 +12,7 @@ _HINTS_CACHE = {}
 _LOCAL_TYPES = ("_", "Dock", "GenesisConnection", "Install", "Recorder")
 _DATACLASSES = {
     name: cls for name, cls in vars(contracts).items()
-    if isinstance(cls, type) and cls.__module__ == contracts.__name__
+    if isinstance(cls, type) and cls.__module__.startswith("xytd_cam.contracts")
     and is_dataclass(cls) and not name.startswith(_LOCAL_TYPES)
 }
 _SCALARS = (type(None), bool, int, float, str)
@@ -67,7 +67,7 @@ def _decode_dataclass(data: dict) -> object:
     if name == "LineCheckResult" and type(payload.get("report_path")) is str:
         payload = {key: value for key, value in payload.items() if key != "report_path"}
     if cls not in _HINTS_CACHE:
-        _HINTS_CACHE[cls] = get_type_hints(cls, vars(contracts))
+        _HINTS_CACHE[cls] = get_type_hints(cls)
     hints = _HINTS_CACHE[cls]
     if payload.keys() - hints.keys():
         raise ValueError(f"{name} 含有未知 RPC 字段。")

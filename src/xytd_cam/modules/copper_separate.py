@@ -18,7 +18,7 @@ from xytd_cam.modules.origin_contours import Edge
 from xytd_cam.modules.origin_snapshots import (
     LayerDigest, LayerSnapshot, _geometry_polarity, layer_snapshot_from_lines, snapshot_digest,
 )
-from xytd_cam.ui.contracts import CopperRequest, LayerMeta
+from xytd_cam.contracts import CopperRequest, LayerMeta
 
 FILL_TO_OUTLINE_CHECKLIST = "valor_dfm_fill_to_outline"
 

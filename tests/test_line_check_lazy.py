@@ -16,7 +16,7 @@ class LazyImportTests(unittest.TestCase):
         script = "\n".join((
             "import sys",
             "import xytd_cam.modules.line_check as lc",
-            "from xytd_cam.ui.contracts import LayerMeta",
+            "from xytd_cam.contracts import LayerMeta",
             "def _assert_clean():",
             "    loaded = [",
             "        name for name in sys.modules",

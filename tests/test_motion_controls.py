@@ -14,7 +14,7 @@ from PyQt5.QtTest import QTest
 from PyQt5.QtWidgets import QApplication
 
 from xytd_cam.ui.choice_controls import AnimatedSwitch, SegmentedControl, ToggleOptionRow
-from xytd_cam.ui.contracts import SlotLayerInfo
+from xytd_cam.contracts import SlotLayerInfo
 from xytd_cam.ui.drill_widgets import DrillLayerCheckBox, DrillLayerRow
 from xytd_cam.ui.layer_controls import LayerSelectRow, _HelpBadge, paint_animated_checkbox
 from xytd_cam.ui.tokens import (

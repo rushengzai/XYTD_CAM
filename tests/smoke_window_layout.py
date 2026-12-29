@@ -10,7 +10,7 @@ from xytd_cam.ui.endhole_window import EndholeWindow
 from xytd_cam.ui.fengbian_window import FengbianWindow
 from PyQt5.QtCore import Qt
 from PyQt5.QtWidgets import QMessageBox
-from xytd_cam.ui.contracts import COPPER_TOOLS
+from xytd_cam.contracts import COPPER_TOOLS
 from xytd_cam.ui.line_check_window import LineCheckWindow
 from xytd_cam.ui.gold_area_window import GoldAreaWindow
 from xytd_cam.ui.slot_add_one_window import SlotAddOneWindow
@@ -354,7 +354,7 @@ class _SmokeWindowLayout:
     def test_copper_partial_continuous_selection_bar_flow_and_validation(self):
         from unittest.mock import Mock, patch
         from xytd_cam.modules.copper_common import MODE_PARTIAL
-        from xytd_cam.ui.contracts import CopperContext, CopperResult, LayerMeta
+        from xytd_cam.contracts import CopperContext, CopperResult, LayerMeta
         from xytd_cam.ui.copper_script_window import CopperScriptWindow
 
         service = Mock()
@@ -400,7 +400,7 @@ class _SmokeWindowLayout:
     def test_windows_keep_size_and_result_banner_after_success_and_refresh(self):
         from unittest.mock import patch
         from PyQt5.QtWidgets import QApplication
-        from xytd_cam.ui.contracts import InstallResult, OutputTgzContext, OutputTgzResult
+        from xytd_cam.contracts import InstallResult, OutputTgzContext, OutputTgzResult
 
         class _TgzSvc:
             def load_context(self):

@@ -16,7 +16,7 @@ from PyQt5.QtCore import QEvent, QPoint
 from PyQt5.QtTest import QSignalSpy
 
 from xytd_cam.core.step_naming import SerialPrefsWriter, load_dock_prefs
-from xytd_cam.ui.contracts import LineCheckContext
+from xytd_cam.contracts import LineCheckContext
 from xytd_cam.ui.dock_window import DockWindow
 from xytd_cam.ui.liquid_theme import get_theme_manager, save_dock_prefs
 from xytd_cam.ui.preview import _PreviewDockService

@@ -1,6 +1,6 @@
 import json
 import unittest
-from dataclasses import make_dataclass
+from dataclasses import dataclass
 from unittest.mock import Mock
 
 from xytd_cam.core.rpc_bridge import create_rpc_service
@@ -8,10 +8,22 @@ from xytd_cam.core.rpc_codec import (
     RPC_PROTOCOL_VERSION, _DATACLASSES, decode_request, decode_response, decode_value,
     encode_request, encode_response, encode_value,
 )
-from xytd_cam.ui import contracts as dto
+from xytd_cam import contracts as dto
 
 
 class RpcCodecTests(unittest.TestCase):
+    def test_contract_registration_preserves_unqualified_wire_names(self):
+        for name, cls in _DATACLASSES.items():
+            with self.subTest(name=name):
+                self.assertIs(getattr(dto, name), cls)
+                self.assertTrue(cls.__module__.startswith("xytd_cam.contracts."))
+                self.assertTrue(cls.__dataclass_params__.frozen)
+        wire = {"__dc__": "LayerMeta", "fields": {
+            "name": "ct", "context": "misc", "layer_type": "document", "side": "none",
+        }}
+        self.assertEqual(encode_value(dto.LayerMeta("ct")), wire)
+        self.assertEqual(decode_value(wire), dto.LayerMeta("ct"))
+
     def test_line_check_optional_spacing_limit(self):
         for cls, args in ((dto.LineCheckRequest, ("job", "edit")),
                           (dto.LineCheckResult, (True,)),
@@ -36,7 +48,7 @@ class RpcCodecTests(unittest.TestCase):
             data["fields"]["name"] = 42
             with self.assertRaises(ValueError):
                 decode_value(data)
-            resolve.assert_called_once_with(dto.LayerMeta, vars(dto))
+            resolve.assert_called_once_with(dto.LayerMeta)
 
     def test_all_tool_dataclasses_survive_json_round_trip(self):
         layer = dto.LayerMeta("ct", "board", "solder_mask", "top")
@@ -245,8 +257,11 @@ class RpcCodecTests(unittest.TestCase):
         self.assertEqual(decode_value(json.loads(json.dumps(encode_value(value)))), value)
 
     def test_only_registered_class_identities_are_accepted(self):
-        impostor = make_dataclass("LayerMeta", [("name", str)], frozen=True)
-        for value in (impostor("ct"), dto.DockToolItem("test", "工具", "分组"), object()):
+        @dataclass(frozen=True)
+        class LayerMeta:
+            name: str
+
+        for value in (LayerMeta("ct"), dto.DockToolItem("test", "工具", "分组"), object()):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 encode_value(value)
         for name in ("DockToolItem", "os.system", ["LayerMeta"]):

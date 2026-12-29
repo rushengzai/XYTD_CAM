@@ -27,7 +27,7 @@ from .base_dialog import (
     repolish,
     tool_progress,
 )
-from .contracts import (
+from xytd_cam.contracts import (
     LayerMeta,
     MakeDwgContext,
     MakeDwgExportRequest,

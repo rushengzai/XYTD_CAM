@@ -22,9 +22,18 @@ class UiImportTests(unittest.TestCase):
             )
         self.assertEqual(proc.returncode, 0, proc.stderr)
 
+    def test_contracts_do_not_load_ui_qt_or_services(self):
+        self.probe("""
+from xytd_cam.contracts import TOOL_SPECS
+assert TOOL_SPECS
+blocked = {"xytd_cam.ui", "xytd_cam.modules", "PyQt5", "PyQt6", "PySide2", "PySide6"}
+loaded = blocked.intersection(sys.modules)
+assert not loaded, loaded
+""")
+
     def test_resolving_window_factories_does_not_load_services_or_genesis_client(self):
         self.probe("""
-from xytd_cam.ui.contracts import TOOL_SPECS
+from xytd_cam.contracts import TOOL_SPECS
 from xytd_cam.ui.dock_window import _default_window_factory, _WINDOW_FACTORY_SPECS
 assert set(_WINDOW_FACTORY_SPECS) == set(TOOL_SPECS) - {"select_pad"}
 assert _default_window_factory("select_pad") is None
@@ -39,7 +48,7 @@ for tool, (_, expected) in _WINDOW_FACTORY_SPECS.items():
     def test_preview_helpers_do_not_load_windows_qt_or_host_services(self):
         self.probe("""
 from xytd_cam.ui import preview
-from xytd_cam.ui.contracts import TOOL_SPECS, CharEditRequest
+from xytd_cam.contracts import TOOL_SPECS, CharEditRequest
 ctx = preview._PreviewCopperScriptService("copper_to_mesh").load_context()
 assert ctx.work_layer == "gtl" and "gbl" in ctx.copper_layers
 result = preview._PreviewCharEditService().run(CharEditRequest("job", "edit"))

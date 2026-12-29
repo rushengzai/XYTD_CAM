@@ -8,7 +8,7 @@ from typing import Tuple
 from xytd_cam.core.makedwg_layout import smt_output_layers
 from xytd_cam.modules.dock import GROUP_ORDER, TOOLS
 
-from .contracts import (
+from xytd_cam.contracts import (
     COPPER_TOOLS, DockToolItem, GEOMETRY_TOOLS, OPERATION_TOOLS, FENGBIAN_TITLES,
     GenesisConnectionStatus, LayerMeta, MakeDwgContext, MakeDwgExportRequest, MakeDwgExportResult,
     MakeDwgLayoutPreview, MakeDwgRequest, MakeDwgResult,

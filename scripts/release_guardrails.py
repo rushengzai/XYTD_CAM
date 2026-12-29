@@ -4,7 +4,80 @@ from __future__ import annotations
 
 import ast
 import re
+from pathlib import Path
 from typing import Iterator, Optional, Tuple
+
+if __package__:
+    from .release_imports import _QT_BINDINGS, import_names
+else:
+    from release_imports import _QT_BINDINGS, import_names
+
+
+def _scan_layers(root: Path, layers, inspect_file) -> list[str]:
+    failures = []
+    for layer in layers:
+        for path in sorted((root / "src" / "xytd_cam" / layer).rglob("*.py")):
+            relative = path.relative_to(root).as_posix()
+            package = ".".join(path.parent.relative_to(root / "src").parts)
+            try:
+                tree = ast.parse(path.read_bytes(), filename=relative)
+                for line, reason in sorted(inspect_file(tree, layer, package)):
+                    failures.append(f"{relative}:{line} {reason}")
+            except (OSError, ValueError, SyntaxError) as exc:
+                failures.append(f"{relative} 解析失败：{exc}")
+    return failures
+
+
+def _layer_violations(tree, layer, package):
+    forbidden = {*_QT_BINDINGS, "xytd_cam.ui"}
+    if layer in ("core", "contracts"):
+        forbidden.add("xytd_cam.modules")
+    for node in ast.walk(tree):
+        if not isinstance(node, (ast.Import, ast.ImportFrom)):
+            continue
+        try:
+            for index, name in enumerate(import_names(node, package)):
+                if any(name == prefix or name.startswith(prefix + ".") for prefix in forbidden):
+                    yield node.lineno, (f"{layer} 禁止导入 {name}，界面依赖请放 src/xytd_cam/ui/，"
+                                        "共享 DTO 请放 src/xytd_cam/contracts/")
+                    if index == 0 and isinstance(node, ast.ImportFrom):
+                        break  # 已报告来源包，无需重复列举包内符号。
+        except ImportError as exc:
+            yield node.lineno, f"无法解析相对导入 {ast.unparse(node)}：{exc}"
+
+
+def layer_boundary_failures(root: Path) -> list[str]:
+    """包括函数内部及 TYPE_CHECKING 分支，不允许借条件导入跨层。"""
+    return _scan_layers(root, ("core", "modules", "contracts"), _layer_violations)
+
+
+def _contract_violations(tree, _layer, _package):
+    aliases = {item.asname: item.name for node in ast.walk(tree) if isinstance(node, ast.ImportFrom)
+               for item in node.names if item.asname}
+
+    def symbol(node):
+        if isinstance(node, ast.Name):
+            return aliases.get(node.id, node.id)
+        return getattr(node, "attr", "")
+
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == "_record":
+            yield node.lineno, "禁止定义 _record，请显式声明 @dataclass(frozen=True)"
+        elif isinstance(node, ast.Call) and symbol(node.func) in ("make_dataclass", "_record"):
+            yield node.lineno, f"禁止调用 {symbol(node.func)}，请显式声明 @dataclass(frozen=True)"
+        elif isinstance(node, ast.ClassDef):
+            # 工具注册项保留 NamedTuple 的解包接口。
+            if node.name == "ToolSpec" and any(symbol(base) == "NamedTuple" for base in node.bases):
+                continue
+            if not any(isinstance(dec, ast.Call) and symbol(dec.func) == "dataclass"
+                       and any(kw.arg == "frozen" and isinstance(kw.value, ast.Constant)
+                               and kw.value.value is True for kw in dec.keywords)
+                       for dec in node.decorator_list):
+                yield node.lineno, f"{node.name} 须显式声明 @dataclass(frozen=True)"
+
+
+def contracts_dataclass_failures(root: Path) -> list[str]:
+    return _scan_layers(root, ("contracts",), _contract_violations)
 
 
 def _info_args_text(node: Optional[ast.AST]) -> str:

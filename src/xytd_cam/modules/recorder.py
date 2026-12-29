@@ -14,7 +14,7 @@ from itertools import count
 from pathlib import Path
 from typing import BinaryIO, Dict, Iterator, List, Optional, Sequence, Tuple
 
-from xytd_cam.ui.contracts import (
+from xytd_cam.contracts import (
     RecorderContext, RecorderExportRequest, RecorderExportResult, RecorderNote,
     RecorderSnapshot,
 )

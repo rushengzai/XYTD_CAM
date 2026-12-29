@@ -9,7 +9,7 @@ from xytd_cam.core.makedwg_frame import load_makedwg_frame_config, load_makedwg_
 from xytd_cam.core.makedwg_rules import Override, resolve_units, Unit
 from xytd_cam.core.makedwg_layout import relabel
 from .base_dialog import progress_key, repolish
-from .contracts import MakeDwgContext, MakeDwgFrameConfig, MakeDwgLabel, SmtBom
+from xytd_cam.contracts import MakeDwgContext, MakeDwgFrameConfig, MakeDwgLabel, SmtBom
 from .makedwg_preview import _LayoutOptions
 
 

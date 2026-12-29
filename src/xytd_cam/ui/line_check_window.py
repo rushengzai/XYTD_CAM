@@ -14,7 +14,7 @@ from PyQt5.QtGui import QKeySequence
 from PyQt5.QtWidgets import QApplication, QShortcut, QWidget
 
 from .base_dialog import BaseToolDialog
-from .contracts import (
+from xytd_cam.contracts import (
     LineCheckContext, LineCheckLocateRequest, LineCheckLocateResult, LineCheckRequest, LineCheckResult, LineFinding,
 )
 from .line_check_layout import _LineCheckLayout, _LineLayerRow

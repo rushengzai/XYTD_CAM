@@ -28,6 +28,7 @@ if __package__:
     from .release_guardrails import (
         _call_guardrail_failures, _E105_FIELDS, _info_args_text, _is_layer_scope, _ISOLATED_WRITE_COMMANDS,
         _ORIGIN_SOURCES, _protocol_failures, _walk_guardrail_nodes,
+        contracts_dataclass_failures, layer_boundary_failures,
     )
 else:
     import release_evidence, sync_docs
@@ -39,6 +40,7 @@ else:
     from release_guardrails import (
         _call_guardrail_failures, _E105_FIELDS, _info_args_text, _is_layer_scope, _ISOLATED_WRITE_COMMANDS,
         _ORIGIN_SOURCES, _protocol_failures, _walk_guardrail_nodes,
+        contracts_dataclass_failures, layer_boundary_failures,
     )
 
 
@@ -196,7 +198,7 @@ def _read_hiddenimports(path: Path) -> Dict[str, Set[str]]:
     assignments = _assignments(suite)
     check_runner_analysis(suite, assignments)
     hiddenimports = {}
-    for group in ("ui", "modules", "core", "runner_ui"):
+    for group in ("contracts", "ui", "modules", "core", "runner_ui"):
         value = assignments.get(group)
         if not isinstance(value, ast.Tuple):
             raise ValueError(f"{group} 须赋值为字符串元组字面量")
@@ -220,15 +222,20 @@ def check_hiddenimports_sync(root: Path) -> CheckResult:
 
     package = root / "src" / "xytd_cam"
     exclusions = {
-        "ui": {"__init__", "contracts", "preview", "installer_window", "recorder_window"},
+        "contracts": set(),
+        "ui": {"preview", "installer_window", "recorder_window"},
         # 安装权限模块由 installer 静态导入，仅随 Setup 打包。
-        "modules": {"__init__", "installer", "installer_permissions", "recorder"},
-        "core": {"__init__", "genesis_client", "gateway_client", "logging_utils"},
+        "modules": {"installer", "installer_permissions", "recorder"},
+        "core": {"genesis_client", "gateway_client", "logging_utils"},
     }
     failures = []
     runner = hiddenimports.pop("runner_ui")
     for group, listed in hiddenimports.items():
-        existing = {path.stem for path in (package / group).glob("*.py") if path.is_file()}
+        directory = package / group
+        existing = {
+            ".".join(path.relative_to(directory).with_suffix("").parts)
+            for path in directory.rglob("*.py") if path.is_file() and path.name != "__init__.py"
+        }
         if group == "ui":
             for label, names in (("缺失项", RUNNER_UI - runner), ("未允许项", runner - RUNNER_UI),
                                  ("无对应源码", runner - existing)):
@@ -261,7 +268,7 @@ def check_rpc_contracts_sync(root: Path) -> CheckResult:
 import sys
 from xytd_cam.core.rpc_bridge import create_rpc_service
 from xytd_cam.modules.dock import TOOLS
-from xytd_cam.ui.contracts import TOOL_SPECS
+from xytd_cam.contracts import TOOL_SPECS
 
 failures = []
 ids = {item.tool_id for item in TOOLS}
@@ -293,6 +300,16 @@ if failures:
             f"请核对 Runner、RPC 代理与服务契约（退出码 {proc.returncode}）\n{detail}",
         )
     return CheckResult("rpc_contracts_sync", True, "Runner、RPC 代理与服务契约一致")
+
+
+def check_layer_boundaries(root: Path) -> CheckResult:
+    failures = layer_boundary_failures(root)
+    return CheckResult("layer_boundaries", not failures, "\n".join(failures) or "核心、业务与契约层依赖方向正确")
+
+
+def check_contracts_dataclass(root: Path) -> CheckResult:
+    failures = contracts_dataclass_failures(root)
+    return CheckResult("contracts_dataclass", not failures, "\n".join(failures) or "共享 DTO 均为显式冻结数据类")
 
 
 def check_code_guardrails(root: Path) -> CheckResult:
@@ -526,7 +543,8 @@ def run_checks(root: Path, *, check_dist: bool = False, strict_git: bool = False
     def static_checks():
         return [check_forbidden_terms(root), check_version_sync(root), check_import_cycles(root),
                 check_runner_no_qt(root), check_hiddenimports_sync(root), check_readme_links(root),
-                check_rpc_contracts_sync(root), check_code_guardrails(root)]
+                check_rpc_contracts_sync(root), check_code_guardrails(root),
+                check_layer_boundaries(root), check_contracts_dataclass(root)]
 
     if fast and not skip_tests:
         # 日常检查允许只读静态扫描与普通单测重叠，结果仍按原顺序展示。

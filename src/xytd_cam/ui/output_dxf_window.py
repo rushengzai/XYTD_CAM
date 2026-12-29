@@ -11,7 +11,7 @@ from PyQt5.QtWidgets import QApplication, QPushButton, QWidget
 from xytd_cam.modules.export_format import build_dxf_output_suffix, is_scale_active
 
 from .base_dialog import BaseToolDialog, is_bottom_layer, is_solder_mask_layer, repolish
-from .contracts import (
+from xytd_cam.contracts import (
     DxfLayerOption,
     LayerMeta,
     OutputDxfContext,

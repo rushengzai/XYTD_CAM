@@ -30,7 +30,7 @@ from xytd_cam.modules.origin_snapshots import (
     snapshot_digest,
     snapshot_digest_chain,
 )
-from xytd_cam.ui.contracts import CharEditRequest, MakeDwgRequest
+from xytd_cam.contracts import CharEditRequest, MakeDwgRequest
 from tests.temp_paths import temp_dir
 
 if __package__:

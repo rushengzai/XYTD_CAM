@@ -17,7 +17,7 @@ from PyQt5.QtWidgets import (
 from xytd_cam.core.step_naming import ROLE_PNL, ROLE_SET, primary_step_name
 
 from .base_dialog import BaseToolDialog, StatusBanner, repolish
-from .contracts import FengbianContext, FengbianLayerStatus, FengbianRequest, FengbianResult
+from xytd_cam.contracts import FengbianContext, FengbianLayerStatus, FengbianRequest, FengbianResult
 from .dialog_prompts import make_help_badge
 from .fengbian_controls import FengbianLayerRow, FengbianToolbar
 from .window_effects import install_smooth_scroll

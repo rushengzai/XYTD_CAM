@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from typing import Iterator, List, NamedTuple, Optional, Sequence, Set, Tuple
 from xytd_cam.core.chklist_utils import parse_category_catalog
 from xytd_cam.modules.origin_common import copper_layers
-from xytd_cam.ui.contracts import LayerMeta
+from xytd_cam.contracts import LayerMeta
 
 
 logger = logging.getLogger("xytd_cam.modules.line_check")

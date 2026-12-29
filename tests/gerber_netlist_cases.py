@@ -7,7 +7,7 @@ from dataclasses import replace
 from pathlib import Path
 from unittest.mock import call, patch
 from xytd_cam.modules.output_gerber import parse_netlist_compare_report
-from xytd_cam.ui.contracts import GerberLayerOption, NetlistCompareReport, OutputGerberResult
+from xytd_cam.contracts import GerberLayerOption, NetlistCompareReport, OutputGerberResult
 
 
 CLEAN_REPORT = """MISMATCH SUMMARY REPORT

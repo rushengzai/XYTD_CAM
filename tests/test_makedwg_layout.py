@@ -7,7 +7,7 @@ from test_makedwg import FakeGenesis, bounds
 from xytd_cam.core import makedwg_layout as layout
 from xytd_cam.core.makedwg_rules import default_rules, resolve_units
 from xytd_cam.modules.makedwg import MakeDwgService
-from xytd_cam.ui.contracts import LayerMeta, MakeDwgRequest
+from xytd_cam.contracts import LayerMeta, MakeDwgRequest
 
 
 class MakeDwgLayoutTests(unittest.TestCase):

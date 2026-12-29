@@ -8,7 +8,7 @@ from ctypes import wintypes
 from dataclasses import dataclass
 from typing import Iterator, Optional, Sequence, Tuple
 from xytd_cam.core.smt_bom import TablePlan
-from xytd_cam.ui.contracts import MakeDwgFrameConfig
+from xytd_cam.contracts import MakeDwgFrameConfig
 
 from .frame_geometry import (
     _BADGES, _BOM_LINE, _BOM_TEXT, _BORDER, _BOTTOM, Bounds, _CHANGE_BOX, _CHANGE_X, _CHANGE_Y,

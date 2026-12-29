@@ -9,7 +9,7 @@ else:
 
 from xytd_cam.core.step_naming import PRESET_CUSTOM, StepNamingConfig
 from xytd_cam.modules.fengbian import FengbianService
-from xytd_cam.ui.contracts import FengbianRequest, FengbianResult
+from xytd_cam.contracts import FengbianRequest, FengbianResult
 
 
 def _sr_fill_command(margin: float) -> str:

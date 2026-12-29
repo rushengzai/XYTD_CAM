@@ -11,7 +11,7 @@ from xytd_cam.modules.copper_separate import (
     build_fill_to_outline_params,
     run_separate_action,
 )
-from xytd_cam.ui.contracts import CopperRequest, LayerMeta
+from xytd_cam.contracts import CopperRequest, LayerMeta
 
 if __package__:
     from .copper_linear_cases import _CopperLinearCases, _make_request

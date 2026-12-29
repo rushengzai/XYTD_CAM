@@ -15,7 +15,7 @@ from PyQt5.QtWidgets import QCheckBox, QDoubleSpinBox, QFrame, QLineEdit, QMessa
 
 from xytd_cam.modules.copper_common import TOOL_DEFS
 from xytd_cam.ui.base_dialog import LayerSelectCard, SegmentedControl, ToggleOptionRow
-from xytd_cam.ui.contracts import COPPER_TOOLS, CopperContext, CopperRequest, CopperResult, LayerMeta
+from xytd_cam.contracts import COPPER_TOOLS, CopperContext, CopperRequest, CopperResult, LayerMeta
 from xytd_cam.ui.copper_script_window import COPPER_WINDOW_DEFS, CopperScriptWindow
 from xytd_cam.ui.liquid_theme import get_theme_manager
 from xytd_cam.ui.tokens import THEME_DARK, THEME_LIGHT, get_active_theme

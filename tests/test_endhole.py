@@ -12,7 +12,7 @@ else:
 from xytd_cam.core.genesis_client import GenesisClient
 from xytd_cam.core.rpc_bridge import create_rpc_service
 from xytd_cam.modules.endhole import EndholeService, calculate_placements, format_endhole_coordinate
-from xytd_cam.ui.contracts import EndholePlacement, EndholeRequest
+from xytd_cam.contracts import EndholePlacement, EndholeRequest
 
 
 class FakeGenesis(PanelFake):

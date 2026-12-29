@@ -5,7 +5,7 @@ import unittest
 from tests.copper_fakes import CopperGenesisFake
 from xytd_cam.modules.copper_separate import _changed_linear_symbol, run_separate_action
 from xytd_cam.modules.origin_snapshots import layer_snapshot
-from xytd_cam.ui.contracts import CopperRequest
+from xytd_cam.contracts import CopperRequest
 
 
 class TestLinearOutput(unittest.TestCase):

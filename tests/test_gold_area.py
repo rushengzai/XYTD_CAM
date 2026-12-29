@@ -17,7 +17,7 @@ from xytd_cam.modules.gold_area import (
     format_area_pair,
     parse_area_answer,
 )
-from xytd_cam.ui.contracts import GoldAreaContext, GoldAreaRequest, LayerMeta
+from xytd_cam.contracts import GoldAreaContext, GoldAreaRequest, LayerMeta
 
 if __package__:
     from .gold_area_fake import _ALL_LAYERS, FakeGenesis

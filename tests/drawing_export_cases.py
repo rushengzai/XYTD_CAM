@@ -10,7 +10,7 @@ from xytd_cam.core.makedwg_frame import (
     inspect_makedwg_dxf, save_makedwg_frame_config,
 )
 from xytd_cam.modules.makedwg import MakeDwgService
-from xytd_cam.ui.contracts import MakeDwgExportRequest, MakeDwgFrameConfig, MakeDwgRequest
+from xytd_cam.contracts import MakeDwgExportRequest, MakeDwgFrameConfig, MakeDwgRequest
 from tests.temp_paths import temp_dir
 
 

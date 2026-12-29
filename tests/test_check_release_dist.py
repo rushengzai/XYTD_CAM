@@ -1,3 +1,4 @@
+import ast
 import io
 import json
 import struct
@@ -84,9 +85,9 @@ class Candidate:
         self.pack()
         self.capture()
         src = self.root / "src/xytd_cam"
-        (src / "ui").mkdir(parents=True)
+        (src / "contracts").mkdir(parents=True)
         (src / "modules").mkdir()
-        (src / "ui/tokens.py").write_text(
+        (src / "contracts/tools.py").write_text(
             "APP_VERSION='V9.9'\nRECORDER_VERSION='V1.9'\nMODULE_VERSIONS={'active':'V1.0'}\n", "utf-8")
         (src / "modules/dock.py").write_text(
             "from types import SimpleNamespace as Item\n"
@@ -130,6 +131,17 @@ class Candidate:
 
 
 class CheckReleaseDistTests(unittest.TestCase):
+    def test_both_suite_executables_include_shared_contracts(self):
+        suite = ast.parse(build_installer._SUITE_SPEC)
+        analyses = {
+            stmt.targets[0].id: stmt.value for stmt in suite.body
+            if isinstance(stmt, ast.Assign) and isinstance(stmt.targets[0], ast.Name)
+        }
+        for target in ("a_dock", "a_runner"):
+            with self.subTest(target=target):
+                hidden = next(kw.value for kw in analyses[target].keywords if kw.arg == "hiddenimports")
+                self.assertIn("['xytd_cam.contracts.' + name for name in contracts]", ast.unparse(hidden))
+
     def sample(self):
         folder = temp_dir()
         self.addCleanup(folder.cleanup)

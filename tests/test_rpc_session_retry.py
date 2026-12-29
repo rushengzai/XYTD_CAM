@@ -9,7 +9,7 @@ from xytd_cam.core import rpc_bridge
 from xytd_cam.core.gateway_client import GatewayClient
 from xytd_cam.core.rpc_bridge import GenesisRpcBridge, RpcError
 from xytd_cam.core.rpc_codec import decode_request, encode_response
-from xytd_cam.ui.contracts import MakeDwgContext
+from xytd_cam.contracts import MakeDwgContext
 from tests.temp_paths import temp_dir
 from tests.rpc_transport_cases import rpc_paths, scoped_context, simulated_instance
 

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Tuple
 
-from xytd_cam.ui.contracts import NetlistCompareReport
+from xytd_cam.contracts import NetlistCompareReport
 
 SCALE_EPSILON = 1e-9
 

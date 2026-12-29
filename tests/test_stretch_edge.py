@@ -7,7 +7,7 @@ from xytd_cam.modules.stretch_edge import (
     _clip_range, extract_closed_boxes, parse_odb_profile, parse_reference_features, parse_selected_lines,
     plan_stretch_boxes,
 )
-from xytd_cam.ui.contracts import LayerMeta, StretchEdgeContext, StretchEdgeRequest, StretchEdgeResult
+from xytd_cam.contracts import LayerMeta, StretchEdgeContext, StretchEdgeRequest, StretchEdgeResult
 from tests.temp_paths import temp_dir
 
 

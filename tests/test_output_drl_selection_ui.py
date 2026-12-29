@@ -6,7 +6,7 @@ from threading import Event
 from unittest import TestCase
 from unittest.mock import Mock, patch
 
-from xytd_cam.ui.contracts import LayerMeta, OutputDrlContext, OutputDrlResult
+from xytd_cam.contracts import LayerMeta, OutputDrlContext, OutputDrlResult
 from xytd_cam.ui.output_drl_window import OutputDrlWindow
 from xytd_cam.ui.window_utils import ensure_qt_app
 from tests.temp_paths import temp_dir

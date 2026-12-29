@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import replace
 from unittest import mock
 from unittest.mock import patch
-from xytd_cam.ui.contracts import EndholeContext, EndholeResult, LayerMeta
+from xytd_cam.contracts import EndholeContext, EndholeResult, LayerMeta
 from xytd_cam.ui.endhole_window import EndholeWindow
 from PyQt5.QtWidgets import QLabel
 from xytd_cam.ui.preview import _PreviewEndholeService

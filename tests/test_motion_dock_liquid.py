@@ -15,7 +15,7 @@ from PyQt5.QtTest import QSignalSpy
 from PyQt5.QtWidgets import QApplication, QLabel, QWidget
 
 from xytd_cam.ui import liquid_theme, window_effects
-from xytd_cam.ui.contracts import DockToolItem, GenesisConnectionStatus
+from xytd_cam.contracts import DockToolItem, GenesisConnectionStatus
 from xytd_cam.ui.dock_controls import _CollapsibleSection, _StatusDot, _ToolCardButton
 from xytd_cam.ui.dock_window import DockWindow
 from xytd_cam.ui.liquid_geometry import LiquidFrameState, LiquidGeometryEngine, LiquidRevealConfig

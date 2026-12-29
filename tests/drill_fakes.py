@@ -10,7 +10,7 @@ from xytd_cam.core.genesis_client import GenesisClient
 from xytd_cam.modules import drill_analysis as da
 from xytd_cam.modules.drill_analysis import CHECKLIST as DRILL_CHECKLIST
 from xytd_cam.modules.drill_resize import DrillResizeService
-from xytd_cam.ui.contracts import DrillResizeRequest, LayerMeta
+from xytd_cam.contracts import DrillResizeRequest, LayerMeta
 from tests.temp_paths import temp_dir
 
 if __package__:

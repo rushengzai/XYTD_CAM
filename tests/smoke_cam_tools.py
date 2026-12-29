@@ -12,7 +12,7 @@ from xytd_cam.core.logging_utils import setup_logging
 from xytd_cam.ui.add_mark_smt_window import AddMarkSmtWindow
 from xytd_cam.ui.align_frame_window import AlignFrameWindow, format_spec_preview
 from xytd_cam.ui.base_dialog import BaseToolDialog, build_error_dialog, resolve_log_dir
-from xytd_cam.ui.contracts import (
+from xytd_cam.contracts import (
     GoldAreaContext, GoldAreaRequest, GoldAreaResult, LayerMeta,
 )
 from PyQt5.QtWidgets import QLabel

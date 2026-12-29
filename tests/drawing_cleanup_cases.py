@@ -5,7 +5,7 @@ from pathlib import Path
 from unittest.mock import patch
 from test_makedwg_frame import genesis_dxf
 from xytd_cam.modules.makedwg import MakeDwgService
-from xytd_cam.ui.contracts import MakeDwgExportRequest, MakeDwgRequest
+from xytd_cam.contracts import MakeDwgExportRequest, MakeDwgRequest
 
 if __package__:
     from .drawing_fake import bounds

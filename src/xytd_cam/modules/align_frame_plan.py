@@ -11,7 +11,7 @@ from xytd_cam.modules._align_frame_geometry import (
     _SPEC_RE, replace_spec_text, matches_moved_right, matches_moved_top, unchanged_horizontals,
     frame_edges, has_x_cut_crossing_line, HorizontalLine, LayerGeometry, middle_groups, VerticalLine,
 )
-from xytd_cam.ui.contracts import AlignFrameContext, AlignFrameResult, LayerMeta
+from xytd_cam.contracts import AlignFrameContext, AlignFrameResult, LayerMeta
 
 
 _LAYER = "mk"

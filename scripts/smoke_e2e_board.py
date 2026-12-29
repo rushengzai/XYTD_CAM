@@ -19,7 +19,7 @@ from xytd_cam.core.job_scope import _READONLY_LOAD_TOOLS
 from xytd_cam.core.rpc_bridge import create_rpc_service
 from xytd_cam.core.rpc_codec import decode_request, encode_request
 from xytd_cam.core.runner_job import bind_runner_job
-from xytd_cam.ui.contracts import (
+from xytd_cam.contracts import (
     TOOL_SPECS, DxfLayerOption, GerberLayerOption, LayerMeta, OriginRequest,
     OutputDxfRequest, OutputGerberRequest,
 )

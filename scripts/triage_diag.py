@@ -298,7 +298,7 @@ def locate(root, tool, error, stack, skipped):
                 tool = matches.pop()
 
     modules = {tool} if tool else set()
-    contracts = sources.get("src/xytd_cam/ui/contracts.py")
+    contracts = sources.get("src/xytd_cam/contracts/tools.py")
     if contracts and tool:
         module = match(rf"""["']{re.escape(tool)}["']\s*:\s*ToolSpec\(\s*["']xytd_cam\.modules\.(\w+)""",
                        read(contracts))

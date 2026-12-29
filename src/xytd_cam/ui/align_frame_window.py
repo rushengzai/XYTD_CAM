@@ -15,7 +15,7 @@ from PyQt5.QtWidgets import (
 )
 
 from .base_dialog import BaseToolDialog, StatusBanner, repolish
-from .contracts import (
+from xytd_cam.contracts import (
     AlignFrameContext,
     AlignFrameLine,
     AlignFrameRequest,

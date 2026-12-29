@@ -12,7 +12,7 @@ from unittest.mock import patch
 from xytd_cam.core.genesis_client import GenesisClient, GenesisCommunicationError
 from xytd_cam.core.step_naming import StepNamingConfig
 from xytd_cam.modules.origin_operations import OriginOperationsService
-from xytd_cam.ui.contracts import LayerMeta, OriginRequest
+from xytd_cam.contracts import LayerMeta, OriginRequest
 from tests.temp_paths import temp_dir
 
 

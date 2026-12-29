@@ -34,7 +34,7 @@ from xytd_cam.core.step_naming import (
 )
 from xytd_cam.modules.delete_dup_hole import drill_layers
 from xytd_cam.modules.output_drl_format import format_drill_scale
-from xytd_cam.ui.contracts import LayerMeta, OutputDrlRequest
+from xytd_cam.contracts import LayerMeta, OutputDrlRequest
 
 
 logger = logging.getLogger("xytd_cam.modules.output_drl")

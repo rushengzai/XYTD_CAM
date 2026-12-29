@@ -25,7 +25,7 @@ from xytd_cam.modules.copper_common import (
 from xytd_cam.modules.copper_rules import (
     CHAMFER_RADIUS_MAX, FILL_GAP_SIZE_MAX, TEARDROP_HOLE_SPACING_MAX, TEARDROP_SPACING_MAX,
 )
-from xytd_cam.ui.contracts import CopperRequest, LayerMeta
+from xytd_cam.contracts import CopperRequest, LayerMeta
 
 logger = logging.getLogger(__name__)
 

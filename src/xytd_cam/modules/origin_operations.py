@@ -11,7 +11,7 @@ from xytd_cam.core.step_naming import ROLE_EDIT, resolve_step_by_role
 from xytd_cam.modules.origin_common import (
     copper_layers, fingerprint, load_origin_context, plus_layers, require_active, validate_origin,
 )
-from xytd_cam.ui.contracts import OriginRequest, OriginResult
+from xytd_cam.contracts import OriginRequest, OriginResult
 from .origin_translation import _profile_matches, _TOL, layer_snapshot as _layer_snapshot
 from .origin_profile_temp import read_profile_edges
 

@@ -8,7 +8,7 @@ import re
 from typing import List, NamedTuple, Optional, Tuple
 
 from xytd_cam.modules.origin_common import require_active, temporary_name
-from xytd_cam.ui.contracts import LineCheckPlace
+from xytd_cam.contracts import LineCheckPlace
 
 logger = logging.getLogger("xytd_cam.modules.line_ruler")
 

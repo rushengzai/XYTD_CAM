@@ -45,7 +45,7 @@ def setUpModule():
 class ChklistUtilsAndIsolationTests(unittest.TestCase):
     def test_locate_ruler_and_point_fallback(self):
         from xytd_cam.modules.drill_resize import DrillResizeService
-        from xytd_cam.ui.contracts import DrillAnalysisRequest, LayerMeta
+        from xytd_cam.contracts import DrillAnalysisRequest, LayerMeta
 
         client = CheckedGenesis()
         service = DrillResizeService(client)

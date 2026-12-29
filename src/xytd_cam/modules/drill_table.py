@@ -14,7 +14,7 @@ from xytd_cam.core.genesis_client import GenesisClient, GenesisCommunicationErro
 from xytd_cam.modules.drill_tool_rules import (
     SLOT_SHAPE, effective_drill_size, format_mm, verify_slot_table, verify_tool_table,
 )
-from xytd_cam.ui.contracts import SlotTool
+from xytd_cam.contracts import SlotTool
 
 # tools_tab_add 的 type 只认 plate / nplate / via，统一引用协议真相源
 _TYPE_PARAM = TOOLS_TAB_TYPE_PARAM

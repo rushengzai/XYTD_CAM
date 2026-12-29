@@ -4,7 +4,7 @@ from contextlib import contextmanager, nullcontext
 from dataclasses import replace
 from xytd_cam.core.genesis_client import GenesisClient
 from xytd_cam.modules.origin_contours import bounds, read_edges
-from xytd_cam.ui.contracts import LayerMeta
+from xytd_cam.contracts import LayerMeta
 
 
 def rectangle(x=1, y=2, size=4):

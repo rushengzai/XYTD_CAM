@@ -14,7 +14,7 @@ from xytd_cam.modules.copper_smooth import (
     run_smooth_action,
     smooth_parameters,
 )
-from xytd_cam.ui.contracts import CopperRequest, LayerMeta
+from xytd_cam.contracts import CopperRequest, LayerMeta
 
 
 def _req(layers=("gtl",), *, smooth_mode: str = "small") -> CopperRequest:

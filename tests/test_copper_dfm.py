@@ -20,7 +20,7 @@ from xytd_cam.modules.copper_dfm import (
     build_teardrop_params,
     run_dfm_action,
 )
-from xytd_cam.ui.contracts import CopperRequest, LayerMeta
+from xytd_cam.contracts import CopperRequest, LayerMeta
 
 if __package__:
     from .copper_dfm_params_cases import _CopperDfmParamsCases

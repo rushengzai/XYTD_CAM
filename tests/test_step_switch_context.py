@@ -19,7 +19,7 @@ from xytd_cam.core.rpc_codec import decode_request
 from xytd_cam.modules.align_frame import AlignFrameService
 from xytd_cam.modules.makedwg import MakeDwgService
 from xytd_cam.modules.origin_operations import OriginOperationsService
-from xytd_cam.ui.contracts import (
+from xytd_cam.contracts import (
     AlignFrameContext, AlignFrameRequest, AlignFrameResult, FengbianRequest, FengbianResult,
     LineCheckRequest, LineCheckResult, MakeDwgRequest, OriginRequest, OriginResult,
 )

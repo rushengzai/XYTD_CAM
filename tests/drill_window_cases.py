@@ -6,7 +6,7 @@ import os
 import unittest
 from unittest.mock import patch
 
-from xytd_cam.ui.contracts import (
+from xytd_cam.contracts import (
     DrillAnalysisResult, DrillClearance, DrillResizeContext, DrillResizeLayerInfo, DrillResizePick,
     DrillResizeResult, SlotTool,
 )
@@ -56,7 +56,7 @@ class DrillWindowsUiTests(unittest.TestCase):
     def test_drill_layer_mouse_targets_separate_preview_from_selection(self):
         from PyQt5.QtCore import Qt
         from PyQt5.QtTest import QTest
-        from xytd_cam.ui.contracts import SlotAddOneContext, SlotLayerInfo
+        from xytd_cam.contracts import SlotAddOneContext, SlotLayerInfo
         from xytd_cam.ui.drill_resize_window import DrillResizeWindow
         from xytd_cam.ui.preview import _PreviewDrillResizeService
         from xytd_cam.ui.slot_add_one_window import SlotAddOneWindow
@@ -102,7 +102,7 @@ class DrillWindowsUiTests(unittest.TestCase):
         self.assertEqual(slot_win._preview_layer, "1.txt")
 
     def test_drill_layer_badges_and_enablement_survive_busy_state(self):
-        from xytd_cam.ui.contracts import SlotLayerInfo
+        from xytd_cam.contracts import SlotLayerInfo
         from xytd_cam.ui.drill_resize_window import _ResizeLayerRow
         from xytd_cam.ui.slot_add_one_window import _SlotLayerRow
         from xytd_cam.ui.window_utils import ensure_qt_app

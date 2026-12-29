@@ -11,7 +11,7 @@ from typing import Iterator, List, Optional, Tuple, TYPE_CHECKING
 from uuid import uuid4
 from xytd_cam.core.chklist_utils import category_rows as _category_rows, parse_category_catalog
 from xytd_cam.modules.origin_common import live_editor, require_active
-from xytd_cam.ui.contracts import (
+from xytd_cam.contracts import (
     line_check_level, LineCheckLocateRequest, LineCheckPlace, LineCheckRequest, LineCheckResult)
 from .line_measurements import (
     build_params, catalog_category, CHECKLIST, _ChecklistRun, _clip, DEFAULT_SPACING_UM, ERF,

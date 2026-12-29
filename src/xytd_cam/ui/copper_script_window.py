@@ -9,7 +9,7 @@ from PyQt5.QtWidgets import QFrame, QLabel, QLineEdit, QPushButton, QWidget
 from xytd_cam.modules.copper_rules import MODE_PARTIAL, MODE_WHOLE, pool_label, separation_suffix
 from .base_dialog import LayerSelectionDialog, SegmentedControl, ToggleOptionRow, repolish
 from .char_controls import _SelectionBar, _SelectionBarMixin
-from .contracts import (
+from xytd_cam.contracts import (
     DEFAULT_CHAMFER_RADIUS, DEFAULT_GAP_SIZE, DEFAULT_GRID_SPACING, DEFAULT_GRID_WIDTH,
     DEFAULT_HOLE_THRESHOLD, DEFAULT_SMOOTH_MODE, DEFAULT_SUFFIX, DEFAULT_TEARDROP_COPPER,
     DEFAULT_TEARDROP_HOLE, CopperContext, CopperRequest, CopperResult, LayerMeta,

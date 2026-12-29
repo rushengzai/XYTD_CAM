@@ -7,7 +7,7 @@ from unittest.mock import call, Mock, patch
 from xytd_cam.core.makedwg_frame import build_reference_frame_segments, compute_frame_placement
 from xytd_cam.modules.makedwg import build_adaptive_layout_plan, build_layout_preview, MakeDwgService
 from xytd_cam.modules.makedwg_drawing import _preview_outline
-from xytd_cam.ui.contracts import LayerMeta, MakeDwgFrameConfig, MakeDwgRequest, MakeDwgResult, TOOL_SPECS
+from xytd_cam.contracts import LayerMeta, MakeDwgFrameConfig, MakeDwgRequest, MakeDwgResult, TOOL_SPECS
 
 if __package__:
     from .drawing_fake import bounds

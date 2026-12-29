@@ -68,7 +68,7 @@ def _check_status():
     from PyQt5.QtCore import QRect, Qt
     from PyQt5.QtWidgets import QApplication, QLabel
 
-    from xytd_cam.ui.contracts import GenesisConnectionStatus
+    from xytd_cam.contracts import GenesisConnectionStatus
     from xytd_cam.ui.dock_status import _EXPANDED_WIDTH
     from xytd_cam.ui.dock_window import DockWindow
     from xytd_cam.ui.liquid_theme import get_theme_manager

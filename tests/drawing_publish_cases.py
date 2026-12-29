@@ -2,7 +2,7 @@
 
 from unittest.mock import patch
 from xytd_cam.modules.makedwg import MakeDwgService
-from xytd_cam.ui.contracts import MakeDwgResult
+from xytd_cam.contracts import MakeDwgResult
 
 if __package__:
     from .drawing_fake import bounds

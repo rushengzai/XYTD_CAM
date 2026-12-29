@@ -13,7 +13,7 @@ from .base_dialog import (
     BaseToolDialog, LayerSelectRow, StatusBanner,
     progress_key, repolish, show_confirm_dialog, tool_progress,
 )
-from .contracts import OriginRequest
+from xytd_cam.contracts import OriginRequest
 from .tokens import SPACING, module_version
 
 from .origin_layout import (

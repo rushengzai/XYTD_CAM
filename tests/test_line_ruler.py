@@ -21,7 +21,7 @@ from xytd_cam.modules.line_ruler import (
     plan_ruler,
     ruler_endpoints,
 )
-from xytd_cam.ui.contracts import (
+from xytd_cam.contracts import (
     LayerMeta,
     LineCheckContext,
     LineCheckLocateRequest,

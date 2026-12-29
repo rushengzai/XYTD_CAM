@@ -84,7 +84,7 @@ class LineCleanupTests(unittest.TestCase):
         cls.app = ensure_qt_app()
 
     def test_dock_keeps_busy_line_window_until_result_can_be_released(self):
-        from xytd_cam.ui.contracts import LineCheckContext
+        from xytd_cam.contracts import LineCheckContext
         from xytd_cam.ui.preview import _PreviewDockService
 
         for tool_id, step in (("line_check", "edit"), ("analyze_width_spacing", "orig")):
@@ -120,7 +120,7 @@ class LineCleanupTests(unittest.TestCase):
 
     def test_dock_close_handles_deleted_window_other_busy_window_and_loading_line(self):
         from PyQt5 import sip
-        from xytd_cam.ui.contracts import LineCheckContext
+        from xytd_cam.contracts import LineCheckContext
         from xytd_cam.ui.preview import _PreviewDockService
 
         dock = DockWindow(_PreviewDockService(), preview_mode=True)

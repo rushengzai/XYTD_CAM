@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from unittest.mock import patch
 from xytd_cam.modules.slot_add_one import SlotAddOneService, verify_slot_table
-from xytd_cam.ui.contracts import SlotAddOneRequest
+from xytd_cam.contracts import SlotAddOneRequest
 
 if __package__:
     from .slot_tool_fake import FakeGenesis, _tool

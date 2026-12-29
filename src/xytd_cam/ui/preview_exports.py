@@ -7,7 +7,7 @@ from typing import Optional, Tuple
 from xytd_cam.modules.endhole_plan import calculate_placements as compute_endhole_placements
 from xytd_cam.modules.export_format import build_dxf_output_suffix, build_gerber_output_suffix, is_scale_active
 from xytd_cam.modules.output_drl_format import build_drill_filename as format_drill_filename
-from .contracts import (
+from xytd_cam.contracts import (
     EndholeContext, EndholeRequest, EndholeResult, FengbianContext, FengbianLayerStatus, FengbianRequest,
     FENGBIAN_TITLES, FengbianResult, LayerMeta, NetlistCompareReport, NetlistMismatchGroup, OutputDrlContext,
     OutputDrlRequest, OutputDrlResult, OutputDxfContext, OutputDxfRequest, OutputDxfResult,

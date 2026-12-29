@@ -8,7 +8,7 @@ from xytd_cam.modules import line_check as lc
 from xytd_cam.modules.line_check import (
     build_params, CHECKLIST, parse_category_catalog, result_categories,
 )
-from xytd_cam.ui.contracts import LayerMeta, LineCheckLocateRequest, LineCheckPlace, LineCheckRequest
+from xytd_cam.contracts import LayerMeta, LineCheckLocateRequest, LineCheckPlace, LineCheckRequest
 
 if __package__:
     from .line_check_fake import _FEATURES_SAMPLE, _SIGNAL

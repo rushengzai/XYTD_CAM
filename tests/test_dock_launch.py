@@ -3,7 +3,7 @@
 import unittest
 from types import SimpleNamespace
 
-from xytd_cam.ui.contracts import (
+from xytd_cam.contracts import (
     FengbianContext, FengbianLayerStatus, FengbianRequest, LayerMeta, OriginContext, OriginRequest, OriginResult,
 )
 from xytd_cam.ui.dock_launch import direct_launch_action, launch_progress

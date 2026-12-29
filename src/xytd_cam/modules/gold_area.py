@@ -9,7 +9,7 @@ from typing import Dict, List, Optional, Sequence, Tuple
 
 from xytd_cam.core.genesis_client import StepService
 from xytd_cam.modules.step_context import load_step_context
-from xytd_cam.ui.contracts import (
+from xytd_cam.contracts import (
     GoldAreaContext, GoldAreaRequest, GoldAreaResult, LayerMeta,
 )
 from .gold_area_backup import CutBackupGuard

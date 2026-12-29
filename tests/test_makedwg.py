@@ -11,7 +11,7 @@ from xytd_cam.core.makedwg_frame import (
     save_makedwg_frame_config,
 )
 from xytd_cam.modules.makedwg import MakeDwgService, build_adaptive_layout_plan, build_layout_preview
-from xytd_cam.ui.contracts import (
+from xytd_cam.contracts import (
     LayerMeta, MakeDwgContext, MakeDwgExportRequest, MakeDwgFrameConfig, MakeDwgRequest, MakeDwgResult, TOOL_SPECS,
 )
 from tests.temp_paths import temp_dir

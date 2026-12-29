@@ -7,7 +7,7 @@ from decimal import Decimal
 from typing import List, Sequence, Tuple
 
 from xytd_cam.modules.drill_tool_rules import SLOT_SHAPE, slot_readback_sizes
-from xytd_cam.ui.contracts import SlotTool
+from xytd_cam.contracts import SlotTool
 
 
 def bump_drill_size(value: float) -> float:

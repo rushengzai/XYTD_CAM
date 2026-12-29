@@ -19,7 +19,7 @@ from .base_dialog import (
     LayerSelectCard, LayerSelectRow, StatusBanner, ToggleOptionRow, make_layer_type_badge,
     make_scale_spin, repolish,
 )
-from .contracts import GerberLayerOption, LayerMeta
+from xytd_cam.contracts import GerberLayerOption, LayerMeta
 from .export_widgets import OutputDirCard
 from .tokens import COLORS, SPACING
 from .window_effects import CollapsibleReveal

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from xytd_cam.ui.base_dialog import SegmentedControl
 from xytd_cam.ui.char_edit_window import CharEditWindow
-from xytd_cam.ui.contracts import CharEditContext, CharEditRequest, CharEditResult, LayerMeta
+from xytd_cam.contracts import CharEditContext, CharEditRequest, CharEditResult, LayerMeta
 from xytd_cam.ui.tokens import module_version
 
 

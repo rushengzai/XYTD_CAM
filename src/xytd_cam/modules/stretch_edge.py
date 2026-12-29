@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import List, Optional, Tuple
 
 from xytd_cam.core.genesis_client import GenesisClient
-from xytd_cam.ui.contracts import StretchEdgeContext, StretchEdgeRequest, StretchEdgeResult
+from xytd_cam.contracts import StretchEdgeContext, StretchEdgeRequest, StretchEdgeResult
 
 from .origin_common import require_active
 from .origin_profile_temp import profile_route

@@ -12,7 +12,7 @@ from typing import Dict, Iterator, List, Optional, Tuple
 
 from xytd_cam.core.genesis_client import GenesisClient, GenesisCommunicationError, StepService
 from xytd_cam.modules.endhole_plan import _valid_sizes, calculate_placements, format_endhole_coordinate
-from xytd_cam.ui.contracts import (
+from xytd_cam.contracts import (
     EndholeContext, EndholePlacement, EndholeRequest, EndholeResult,
 )
 

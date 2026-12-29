@@ -4,7 +4,7 @@ from dataclasses import replace
 from unittest.mock import patch
 
 from xytd_cam.core.drl_selection import board_drill_names, is_empty_drill_layer
-from xytd_cam.ui.contracts import LayerMeta
+from xytd_cam.contracts import LayerMeta
 
 if __package__:
     from .test_output_drl import OutputDrlCase

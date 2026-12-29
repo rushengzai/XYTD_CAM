@@ -7,7 +7,7 @@ from pathlib import Path
 from unittest.mock import patch
 from xytd_cam.modules import line_check as lc
 from xytd_cam.modules.line_check import CHECKLIST, ERF
-from xytd_cam.ui.contracts import LayerMeta, LineCheckLocateRequest, LineCheckRequest
+from xytd_cam.contracts import LayerMeta, LineCheckLocateRequest, LineCheckRequest
 
 if __package__:
     from .fakes import isolate_step_naming

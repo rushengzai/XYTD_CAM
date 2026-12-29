@@ -9,7 +9,7 @@ from PyQt5.QtWidgets import (
     QFrame, QGridLayout, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QPushButton, QVBoxLayout, QWidget,
 )
 from .base_dialog import LayerSelectCard, StatusBanner, make_help_badge, repolish
-from .contracts import SlotLayerInfo, SlotTool
+from xytd_cam.contracts import SlotLayerInfo, SlotTool
 from .drill_widgets import DrillConfirmMixin, DrillLayerCheckBox, DrillLayerRow
 from .tokens import COLORS, FONTS, LIGHT_COLORS, SPACING
 from .window_utils import install_smooth_scroll

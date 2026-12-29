@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 from xytd_cam.core.gateway_client import read_install_config
 from xytd_cam.core.genesis_client import GenesisClient
-from xytd_cam.ui.contracts import LayerMeta
+from xytd_cam.contracts import LayerMeta
 from tests.temp_paths import temp_dir
 
 

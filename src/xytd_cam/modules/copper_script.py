@@ -29,7 +29,7 @@ from xytd_cam.modules.copper_dfm import dfm_parameters, run_dfm_action
 from xytd_cam.modules.copper_mesh import detect_selected_layers, mesh_parameters, run_mesh_action
 from xytd_cam.modules.copper_separate import run_separate_action, separation_suffix
 from xytd_cam.modules.copper_smooth import run_smooth_action, smooth_parameters
-from xytd_cam.ui.contracts import CopperContext, CopperRequest, CopperResult
+from xytd_cam.contracts import CopperContext, CopperRequest, CopperResult
 
 logger = logging.getLogger(__name__)
 

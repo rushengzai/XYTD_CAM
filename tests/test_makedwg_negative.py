@@ -7,7 +7,7 @@ import unittest
 from tests.drawing_fake import FakeGenesis, _feature_polarity
 from xytd_cam.core.makedwg_rules import default_rules
 from xytd_cam.modules.makedwg import MakeDwgService
-from xytd_cam.ui.contracts import MakeDwgRequest
+from xytd_cam.contracts import MakeDwgRequest
 
 
 class MakeDwgNegativeFeatureTests(unittest.TestCase):

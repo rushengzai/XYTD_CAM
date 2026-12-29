@@ -12,7 +12,7 @@ from PyQt5.QtCore import QPoint, Qt
 from PyQt5.QtGui import QMouseEvent
 from PyQt5.QtWidgets import QApplication
 
-from xytd_cam.ui.contracts import GoldAreaContext, GoldAreaRequest, GoldAreaResult, LayerMeta
+from xytd_cam.contracts import GoldAreaContext, GoldAreaRequest, GoldAreaResult, LayerMeta
 from xytd_cam.ui.gold_area_window import GoldAreaWindow
 from xytd_cam.ui.window_utils import ensure_qt_app
 

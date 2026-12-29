@@ -28,7 +28,7 @@ from xytd_cam.core.genesis_instance import GenesisInstance
 from xytd_cam.core.genesis_windows import EditorWindows
 from xytd_cam.core.rpc_bridge import GenesisRpcBridge, RpcError, create_rpc_service
 from xytd_cam.core.rpc_codec import decode_request, encode_response
-from xytd_cam.ui.contracts import LayerMeta, OutputDrlContext, OutputDrlRequest, OutputDrlResult
+from xytd_cam.contracts import LayerMeta, OutputDrlContext, OutputDrlRequest, OutputDrlResult
 from tests.temp_paths import temp_dir
 
 

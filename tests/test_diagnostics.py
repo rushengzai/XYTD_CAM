@@ -20,7 +20,7 @@ from xytd_cam.core.logging_utils import setup_logging
 from xytd_cam.core.rpc_bridge import GenesisRpcBridge, RpcError, create_rpc_service
 from xytd_cam.core.rpc_codec import encode_response
 from xytd_cam.ui.base_dialog import BaseToolDialog, build_error_dialog
-from xytd_cam.ui.contracts import MakeDwgContext, MakeDwgRequest, MakeDwgResult, SmtBom
+from xytd_cam.contracts import MakeDwgContext, MakeDwgRequest, MakeDwgResult, SmtBom
 from xytd_cam.ui.diagnostic_actions import new_task
 from xytd_cam.ui.diagnostic_center import DiagnosticCenter
 from xytd_cam.ui.dock_window import DockWindow

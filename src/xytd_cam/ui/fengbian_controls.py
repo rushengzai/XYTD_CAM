@@ -11,7 +11,7 @@ from PyQt5.QtWidgets import (
 from xytd_cam.modules.fengbian_params import vent_default_angles
 
 from .choice_controls import SegmentedControl, ToggleOptionRow
-from .contracts import FengbianLayerStatus
+from xytd_cam.contracts import FengbianLayerStatus
 from .layer_controls import paint_animated_checkbox
 from .tokens import COLORS, MOTION, SPACING
 from .window_effects import motion_duration

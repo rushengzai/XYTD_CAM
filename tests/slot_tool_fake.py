@@ -6,7 +6,7 @@ if __package__:
     from .fakes import EditorFake, FakeTransport
 else:
     from fakes import EditorFake, FakeTransport
-from xytd_cam.ui.contracts import LayerMeta
+from xytd_cam.contracts import LayerMeta
 
 
 _DRILL = "drill"

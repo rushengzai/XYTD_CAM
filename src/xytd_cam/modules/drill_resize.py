@@ -16,7 +16,7 @@ from xytd_cam.modules.origin_common import fingerprint, require_active
 from xytd_cam.modules.drill_table import DrillTableService, ToolTablePlan, holes_in_layer
 from xytd_cam.modules.drill_tool_rules import format_mm
 from xytd_cam.modules.step_context import load_step_context
-from xytd_cam.ui.contracts import (
+from xytd_cam.contracts import (
     DrillAnalysisRequest, DrillAnalysisResult,
     DrillResizeContext,
     DrillResizeLayerInfo,

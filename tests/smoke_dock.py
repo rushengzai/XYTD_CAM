@@ -9,7 +9,7 @@ from xytd_cam.core.rpc_bridge import create_rpc_service
 from xytd_cam.modules.dock import TOOLS
 from xytd_cam.modules.fengbian import FengbianService
 from xytd_cam.ui.base_dialog import BaseToolDialog
-from xytd_cam.ui.contracts import FengbianContext, FengbianLayerStatus, FengbianResult, LayerMeta
+from xytd_cam.contracts import FengbianContext, FengbianLayerStatus, FengbianResult, LayerMeta
 from xytd_cam.ui.dock_window import DockWindow, _load_dock_prefs, _save_dock_prefs
 from xytd_cam.ui.fengbian_window import FengbianWindow
 from PyQt5.QtWidgets import QLabel, QMessageBox

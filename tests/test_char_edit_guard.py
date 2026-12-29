@@ -5,7 +5,7 @@ import copy
 import unittest
 
 from xytd_cam.modules.char_edit import CharEditService
-from xytd_cam.ui.contracts import CharEditRequest
+from xytd_cam.contracts import CharEditRequest
 
 if __package__:
     from .char_edit_fake import _SimFeature, _SimGenesisClient

@@ -4,7 +4,7 @@ import re
 
 from xytd_cam.core.genesis_client import GenesisClient
 from xytd_cam.core.genesis_transport import GenesisCommunicationError
-from xytd_cam.ui.contracts import LayerMeta
+from xytd_cam.contracts import LayerMeta
 
 
 class CutBackupGuard:

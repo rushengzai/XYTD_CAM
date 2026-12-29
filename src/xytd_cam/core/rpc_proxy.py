@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Optional
 
-from xytd_cam.ui.contracts import MakeDwgContext, OutputDrlContext, OutputDrlRequest
+from xytd_cam.contracts import MakeDwgContext, OutputDrlContext, OutputDrlRequest
 
 
 class RpcServiceProxy:
@@ -41,7 +41,7 @@ class RpcServiceProxy:
             item = args[0] if args else kwargs.get("request")
             self._check_drill(action, item, confirmation, live, kwargs)
         if self._tool_id in ("select_pad", "delete_plus_layers") and action != "load_context":
-            from xytd_cam.ui.contracts import OriginRequest
+            from xytd_cam.contracts import OriginRequest
 
             item = args[0] if args else kwargs.get("request")
             if (not isinstance(item, OriginRequest) or item.action != self._tool_id

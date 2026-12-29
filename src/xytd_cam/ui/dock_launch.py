@@ -1,6 +1,6 @@
 """工作台工具启动判断。仅读取进度快照和上下文，不调用服务或创建窗体。"""
 
-from .contracts import FengbianRequest, OriginRequest, OriginResult
+from xytd_cam.contracts import FengbianRequest, OriginRequest, OriginResult
 
 
 FENGBIAN_TOOLS = ("fengbian_pnl", "fengbian_mesh_pnl", "fengbian_set")

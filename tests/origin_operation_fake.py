@@ -6,7 +6,7 @@ if __package__:
     from .fakes import EditorFake, FakeTransport, isolate_step_naming
 else:
     from fakes import EditorFake, FakeTransport, isolate_step_naming
-from xytd_cam.ui.contracts import LayerMeta
+from xytd_cam.contracts import LayerMeta
 
 
 class OperationsFake(EditorFake):

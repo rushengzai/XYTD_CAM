@@ -11,7 +11,7 @@ from xytd_cam.core.step_naming import (
     load_step_naming_config, PRESET_CUSTOM, PRESET_NET_PCS, PRESET_ORIG_EDIT, StepNamingConfig,
 )
 from xytd_cam.ui.base_dialog import LayerSelectCard
-from xytd_cam.ui.contracts import (
+from xytd_cam.contracts import (
     GoldAreaContext, InstallerContext, LayerMeta, OutputGerberContext,
 )
 from xytd_cam.ui.dock_window import DockWindow, StepNamingDialog
@@ -151,7 +151,7 @@ class _SmokePreferences:
         self.assertFalse(inst.warning_banner.isHidden())
         self.assertIn("口令", inst.warning_banner.label.text())
 
-        from xytd_cam.ui.contracts import InstallResult
+        from xytd_cam.contracts import InstallResult
         inst._on_finished(
             InstallResult(True, "D:/XYTD_CAM", "C:/genesis", message="安装完成", warning="缺少 scr_start.csh"),
             uninstall=False,

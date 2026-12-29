@@ -12,7 +12,7 @@ from PyQt5.QtGui import QScreen
 from PyQt5.QtTest import QTest
 from PyQt5.QtWidgets import QLabel, QPushButton
 
-from xytd_cam.ui.contracts import (
+from xytd_cam.contracts import (
     FENGBIAN_TITLES,
     FengbianContext,
     FengbianLayerStatus,

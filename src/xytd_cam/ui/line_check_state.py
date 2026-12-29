@@ -9,7 +9,7 @@ from PyQt5.QtCore import QTimer
 from PyQt5.QtWidgets import QFrame, QLabel, QPushButton
 
 from .base_dialog import repolish
-from .contracts import LineCheckResult
+from xytd_cam.contracts import LineCheckResult
 from .tokens import COLORS, FONTS, RADII
 
 

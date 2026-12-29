@@ -7,7 +7,7 @@ from itertools import combinations
 from xytd_cam.modules.line_analysis import Inspection
 from xytd_cam.modules.line_geometry import build_layer
 from xytd_cam.modules.line_spacing import analyze_spacing
-from xytd_cam.ui.contracts import LayerMeta
+from xytd_cam.contracts import LayerMeta
 
 
 def _pair(symbol, x=".0239729"):

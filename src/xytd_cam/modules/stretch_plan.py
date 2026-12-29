@@ -6,7 +6,7 @@ import math
 import re
 from dataclasses import dataclass
 from typing import List, Optional, Sequence, Tuple
-from xytd_cam.ui.contracts import StretchEdgeRequest
+from xytd_cam.contracts import StretchEdgeRequest
 
 
 _TOL = 0.005

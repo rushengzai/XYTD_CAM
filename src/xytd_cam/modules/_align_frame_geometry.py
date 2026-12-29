@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from math import isfinite
 from typing import Iterator, List, Optional, Tuple, Union
 
-from xytd_cam.ui.contracts import AlignFrameLine
+from xytd_cam.contracts import AlignFrameLine
 
 
 _SPEC_RE = re.compile(r"\d+(?:\.\d+)?\*\d+(?:\.\d+)?\*\d+(?=\s*PCS/PNL\b)", re.IGNORECASE)

@@ -19,7 +19,7 @@ from PyQt5.QtWidgets import (
 )
 
 from .base_dialog import repolish
-from .contracts import LineCheckResult, LineFinding
+from xytd_cam.contracts import LineCheckResult, LineFinding
 from .line_check_layout import format_limit_mm
 from .tokens import SPACING
 

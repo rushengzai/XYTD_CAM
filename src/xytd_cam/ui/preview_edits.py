@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from typing import Optional
-from .contracts import (
+from xytd_cam.contracts import (
     CharEditContext, CharEditRequest, CharEditResult, CopperContext, CopperRequest, CopperResult,
     LayerMeta,
 )

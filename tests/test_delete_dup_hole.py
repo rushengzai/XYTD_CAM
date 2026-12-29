@@ -6,7 +6,7 @@ from unittest.mock import Mock, call, patch
 
 from xytd_cam.core.genesis_client import GenesisClient, GenesisCommunicationError
 from xytd_cam.modules.delete_dup_hole import CHECKLIST, DFM_PARAMS, DeleteDupHoleService, drill_layers
-from xytd_cam.ui.contracts import DeleteDupHoleRequest, LayerMeta
+from xytd_cam.contracts import DeleteDupHoleRequest, LayerMeta
 
 if __package__:
     from .dup_hole_fake import _DRILL, FakeGenesis, _SIGNAL

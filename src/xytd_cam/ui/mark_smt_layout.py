@@ -13,7 +13,7 @@ from .base_dialog import (
     make_help_badge, make_layer_type_badge, make_scale_spin, repolish, SegmentedControl, StatusBanner,
     ToggleOptionRow,
 )
-from .contracts import MarkSmtLayerTarget
+from xytd_cam.contracts import MarkSmtLayerTarget
 from .tokens import COLORS, RADII, SPACING
 
 from .mark_smt_diagram import _DEFAULT_EDGE_X, _DEFAULT_EDGE_Y, _MarkSmtBlueprintCanvas

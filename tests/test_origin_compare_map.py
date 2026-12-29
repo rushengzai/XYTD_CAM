@@ -6,7 +6,7 @@ import unittest
 from tests.fakes import isolate_step_naming
 from tests.origin_operation_fake import OperationsFake
 from xytd_cam.modules.origin_operations import OriginOperationsService
-from xytd_cam.ui.contracts import LayerMeta, OriginRequest
+from xytd_cam.contracts import LayerMeta, OriginRequest
 
 
 # cmp_equal 和 cmp_rect 的 FEATURES 去掉层名行后完全相同。

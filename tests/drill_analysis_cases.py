@@ -11,7 +11,7 @@ from xytd_cam.modules.drill_analysis import (
     BRD_DRILL_PARAMS, DRILL_CATEGORIES, MAX_MEASUREMENTS_PER_CATEGORY, DrillAnalysisService,
     format_mm, parse_spacing_snapshot,
 )
-from xytd_cam.ui.contracts import DrillAnalysisRequest, LayerMeta
+from xytd_cam.contracts import DrillAnalysisRequest, LayerMeta
 from tests.temp_paths import temp_dir
 
 if __package__:

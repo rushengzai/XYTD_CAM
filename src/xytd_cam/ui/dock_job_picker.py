@@ -11,7 +11,7 @@ from PyQt5.QtWidgets import QComboBox, QFormLayout, QFrame, QLabel, QSizePolicy,
 
 from xytd_cam.core.rpc_proxy import RpcServiceProxy
 from .base_dialog import BaseToolDialog
-from .contracts import DockLaunchResult
+from xytd_cam.contracts import DockLaunchResult
 from .dock_launch import FENGBIAN_TOOLS
 from .tokens import SPACING
 

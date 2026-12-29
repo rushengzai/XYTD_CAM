@@ -6,7 +6,7 @@ import time
 from pathlib import Path
 from typing import List, Optional, Tuple
 from xytd_cam.modules.slot_add_one_plan import plan_increment
-from .contracts import (
+from xytd_cam.contracts import (
     DeleteDupHoleContext, DeleteDupHoleRequest, DeleteDupHoleResult, InstallerContext, InstallRequest,
     InstallResult, LayerMeta, line_check_level, LineCheckContext, LineCheckLocateRequest,
     LineCheckLocateResult, LineCheckPlace, LineCheckRequest, LineCheckResult, LineFinding, OriginContext,

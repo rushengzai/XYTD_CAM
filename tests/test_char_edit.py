@@ -17,7 +17,7 @@ from xytd_cam.modules.char_edit import (
     validate_params,
 )
 from xytd_cam.modules.char_features import _parse_feature_geoms
-from xytd_cam.ui.contracts import CharEditRequest
+from xytd_cam.contracts import CharEditRequest
 
 if __package__:
     from .char_edit_fake import _make_rect_char_lines, _SimFeature, _SimGenesisClient

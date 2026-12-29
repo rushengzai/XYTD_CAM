@@ -8,7 +8,7 @@ else:
     from fakes import EditorFake, FakeTransport, isolate_step_naming
 
 from xytd_cam.modules.origin_operations import OriginOperationsService
-from xytd_cam.ui.contracts import LayerMeta, OriginRequest
+from xytd_cam.contracts import LayerMeta, OriginRequest
 
 if __package__:
     from .origin_operation_fake import OperationsFake

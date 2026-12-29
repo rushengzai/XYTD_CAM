@@ -8,7 +8,7 @@ from typing import List, Mapping, Optional, Tuple
 from xytd_cam.modules.drill_table import DrillTableService, ToolTablePlan, parse_tool_rows
 from xytd_cam.modules.drill_tool_rules import SLOT_SHAPE, effective_drill_size, verify_slot_table
 from xytd_cam.modules.slot_add_one_plan import bump_drill_size, plan_increment
-from xytd_cam.ui.contracts import (
+from xytd_cam.contracts import (
     SlotAddOneContext, SlotAddOneRequest, SlotAddOneResult,
     SlotLayerInfo, SlotTool,
 )

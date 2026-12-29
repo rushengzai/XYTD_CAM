@@ -15,7 +15,7 @@ from xytd_cam.modules.delete_dup_hole import drill_layers
 from xytd_cam.modules.drill_table import format_mm
 from xytd_cam.modules.origin_common import require_active
 from xytd_cam.modules.step_context import load_step_context
-from xytd_cam.ui.contracts import (
+from xytd_cam.contracts import (
     DrillAnalysisContext, DrillAnalysisRequest, DrillAnalysisResult, DrillSpacingFinding, LayerMeta,
 )
 from xytd_cam.modules.drill_spacing import (

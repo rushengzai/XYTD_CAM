@@ -1,7 +1,7 @@
 """封边参数与逐层工艺选择。所有模式先检查完整层对，再缩小操作范围。"""
 
 from xytd_cam.core.step_naming import ROLE_PNL, ROLE_SET
-from xytd_cam.ui.contracts import FENGBIAN_TITLES, FengbianRequest
+from xytd_cam.contracts import FENGBIAN_TITLES, FengbianRequest
 
 PNL_LAYER_PAIRS = (
     ("t", "t++", "gtl"),

@@ -12,7 +12,7 @@ from PyQt5.QtCore import Qt
 from PyQt5.QtWidgets import QApplication
 
 from xytd_cam.ui.base_dialog import _ElidedStatusLabel
-from xytd_cam.ui.contracts import LayerMeta, OriginContext, OriginResult
+from xytd_cam.contracts import LayerMeta, OriginContext, OriginResult
 from xytd_cam.ui.origin_diagram import OriginDiagram
 from xytd_cam.ui.origin_window import OriginWindow, _OUTLINES
 from xytd_cam.ui.tokens import COLORS, build_app_stylesheet, get_active_theme, set_active_theme

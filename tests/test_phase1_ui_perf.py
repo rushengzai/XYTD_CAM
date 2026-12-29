@@ -16,7 +16,7 @@ from PyQt5.QtCore import QEvent, QRect, Qt
 from PyQt5.QtWidgets import QApplication, QLabel, QVBoxLayout, QWidget
 
 from xytd_cam.ui import window_effects
-from xytd_cam.ui.contracts import DockLaunchResult, DockToolItem, GenesisConnectionStatus
+from xytd_cam.contracts import DockLaunchResult, DockToolItem, GenesisConnectionStatus
 from xytd_cam.ui.dialog_layout import _ContentHeight, _HeaderCard
 from xytd_cam.ui.dock_controls import _ToolCardButton
 from xytd_cam.ui.dock_window import DockWindow

@@ -10,7 +10,7 @@ from tests.temp_paths import temp_dir
 from xytd_cam.modules import line_check as lc
 from xytd_cam.modules.line_analysis import Inspection
 from xytd_cam.modules.line_geometry import Finding, build_layer
-from xytd_cam.ui.contracts import LineCheckRequest
+from xytd_cam.contracts import LineCheckRequest
 
 
 class LinePipelineTests(unittest.TestCase):

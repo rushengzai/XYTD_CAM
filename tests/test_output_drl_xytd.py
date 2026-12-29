@@ -23,7 +23,7 @@ from xytd_cam.core.drl_parser import parse_drl
 from xytd_cam.core.drl_review import check_xytd_output, check_xytd_tools, load_review, read_review, review_id
 from xytd_cam.core.drl_review_store import store_review
 from xytd_cam.modules.output_drl import OutputDrlService
-from xytd_cam.ui.contracts import OutputDrlRequest
+from xytd_cam.contracts import OutputDrlRequest
 from tests.temp_paths import temp_dir
 
 _JOB = "2s12345a0-s"

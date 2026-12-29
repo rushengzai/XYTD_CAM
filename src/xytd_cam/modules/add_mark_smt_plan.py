@@ -5,7 +5,7 @@ from __future__ import annotations
 from math import isfinite
 from typing import Tuple
 
-from xytd_cam.ui.contracts import MarkSmtCorner
+from xytd_cam.contracts import MarkSmtCorner
 
 
 _NO_PROFILE = "当前 Step 未定义有效的板框外形（Profile），无法自动计算四角坐标。"

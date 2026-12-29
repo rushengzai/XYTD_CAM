@@ -9,7 +9,7 @@ from typing import List, Optional, Tuple
 from xytd_cam.core.chklist_utils import category_entries
 from xytd_cam.modules.delete_dup_hole import drill_layers
 from xytd_cam.modules.line_ruler import clear_ruler_layer, draw_ruler, plan_ruler
-from xytd_cam.ui.contracts import DrillAnalysisRequest, DrillAnalysisResult, DrillSpacingFinding
+from xytd_cam.contracts import DrillAnalysisRequest, DrillAnalysisResult, DrillSpacingFinding
 
 
 # 严格纯十进制数字（拒绝未知单位后缀、百分号、NaN/Inf 等）

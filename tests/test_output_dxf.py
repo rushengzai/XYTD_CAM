@@ -17,7 +17,7 @@ from xytd_cam.modules.output_dxf import (
     OutputDxfService, build_dxf_output_suffix, build_dxf_scale_suffix, default_job_dxf_dir,
     is_scale_active, should_convert_outline,
 )
-from xytd_cam.ui.contracts import DxfLayerOption, LayerMeta, OutputDxfRequest
+from xytd_cam.contracts import DxfLayerOption, LayerMeta, OutputDxfRequest
 from tests.temp_paths import temp_dir
 
 if __package__:

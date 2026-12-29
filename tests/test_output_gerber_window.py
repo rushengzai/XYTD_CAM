@@ -7,7 +7,7 @@ from unittest.mock import Mock, patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from xytd_cam.ui.contracts import GerberLayerOption, LayerMeta, OutputGerberContext
+from xytd_cam.contracts import GerberLayerOption, LayerMeta, OutputGerberContext
 from xytd_cam.ui.output_gerber_window import OutputGerberWindow
 from xytd_cam.ui.window_utils import ensure_qt_app
 

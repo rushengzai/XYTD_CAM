@@ -16,7 +16,7 @@ from PyQt5.QtTest import QSignalSpy, QTest
 from PyQt5.QtWidgets import QApplication, QHBoxLayout
 
 from xytd_cam.ui import tool_skeleton_dialog as skeleton_ui
-from xytd_cam.ui.contracts import (
+from xytd_cam.contracts import (
     FengbianContext,
     FengbianLayerStatus,
     FengbianResult,

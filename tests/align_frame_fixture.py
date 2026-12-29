@@ -8,7 +8,7 @@ else:
     from fakes import isolate_step_naming
 from xytd_cam.core.genesis_client import GenesisClient
 from xytd_cam.modules.align_frame import AlignFrameService
-from xytd_cam.ui.contracts import AlignFrameRequest
+from xytd_cam.contracts import AlignFrameRequest
 
 
 def limits(prefix, xmin, ymin, xmax, ymax):

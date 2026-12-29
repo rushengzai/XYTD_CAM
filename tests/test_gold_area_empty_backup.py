@@ -4,7 +4,7 @@ import unittest
 
 from tests.gold_area_fake import FakeGenesis
 from xytd_cam.modules.gold_area import GoldAreaService
-from xytd_cam.ui.contracts import GoldAreaRequest, LayerMeta
+from xytd_cam.contracts import GoldAreaRequest, LayerMeta
 
 
 def _backup(name="ct-+++"):

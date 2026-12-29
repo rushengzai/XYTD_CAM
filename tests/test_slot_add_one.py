@@ -15,7 +15,7 @@ from xytd_cam.modules.slot_add_one import (
     parse_tool_rows,
     plan_increment,
 )
-from xytd_cam.ui.contracts import LayerMeta, SlotAddOneRequest, SlotTool
+from xytd_cam.contracts import LayerMeta, SlotAddOneRequest, SlotTool
 
 if __package__:
     from .slot_tool_fake import _DRILL, FakeGenesis, _tool

@@ -15,7 +15,7 @@ from xytd_cam.core.makedwg_layout import filter_smt_layers, smt_output_layers
 from xytd_cam.core.smt_excel import read_bom_file
 
 from .base_dialog import SegmentedControl, _ElidedStatusLabel
-from .contracts import LayerMeta, MakeDwgContext, SmtBom
+from xytd_cam.contracts import LayerMeta, MakeDwgContext, SmtBom
 from .smt_bom_dialog import SmtBomDialog
 from .makedwg_window import MakeDwgWindow, _DwgProgress, _LayerRowWidget
 from .tokens import APP_TITLE_MAKEDWG_SMT, MOTION

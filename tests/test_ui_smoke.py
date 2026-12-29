@@ -42,7 +42,7 @@ from xytd_cam.ui.base_dialog import (
     resolve_log_dir,
 )
 from xytd_cam.ui.export_widgets import OutputDirCard
-from xytd_cam.ui.contracts import (
+from xytd_cam.contracts import (
     CharEditContext,
     CharEditRequest,
     CharEditResult,
@@ -81,7 +81,7 @@ from xytd_cam.ui.endhole_window import EndholeWindow
 from xytd_cam.ui.fengbian_window import FengbianWindow
 from PyQt5.QtWidgets import QLabel, QMessageBox
 
-from xytd_cam.ui.contracts import COPPER_TOOLS
+from xytd_cam.contracts import COPPER_TOOLS
 from xytd_cam.ui.char_edit_window import CharEditWindow
 from xytd_cam.ui.copper_script_window import CopperScriptWindow
 from xytd_cam.ui.delete_dup_hole_window import DeleteDupHoleWindow
@@ -320,7 +320,7 @@ class UiSmokeTests(
 
     def test_recorder_failed_package_retries_only_after_directory_selection(self):
         from PyQt5.QtWidgets import QFileDialog
-        from xytd_cam.ui.contracts import RecorderExportResult
+        from xytd_cam.contracts import RecorderExportResult
         service = _PreviewRecorderService()
         service.stop_and_export = mock.Mock(side_effect=[
             RecorderExportResult(False, message="locked"),

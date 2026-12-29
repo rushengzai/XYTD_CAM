@@ -68,6 +68,7 @@ assets.append((str(root / 'assets/XYTD_DWG_Rules.json'), 'assets'))
 # 供站点按原字节核对，冻结程序仍从 PYZ 导入模块。
 assets.extend((str(src / 'xytd_cam/core' / name), 'xytd_cam/core')
               for name in ('drl_machine_hook.py', 'drl_machine.py', 'drl_machine_input.py'))
+contracts = ('artwork', 'copper', 'drill', 'exports', 'tools')
 ui = (
     'diagnostic_actions', 'diagnostic_center',
     'char_controls', 'copper_script_layout', 'makedwg_preview_params', 'makedwg_unit_editor',
@@ -89,7 +90,7 @@ ui = (
     'base_dialog', 'export_widgets', 'window_utils', 'tokens', 'theme_palette', 'theme_dialog', 'liquid_theme',
     'choice_controls', 'dialog_layout', 'dialog_prompts', 'dialog_tasks', 'layer_controls', 'layer_virtual_list',
     'tool_skeleton_dialog', 'window_presentation',
-    'contract_records', 'stylesheet_inputs', 'stylesheet_actions', 'vector_icons', 'window_effects',
+    'stylesheet_inputs', 'stylesheet_actions', 'vector_icons', 'window_effects',
     'drill_resize_cards', 'drill_resize_layout', 'drill_resize_rows', 'output_drl_layout', 'output_gerber_layout',
     'output_drl_selection', 'copper_script_window', 'char_edit_window',
 )
@@ -126,7 +127,7 @@ core = (
         'drl_findings', 'drl_numbered', 'drl_measured', 'drl_via', 'drl_split', 'drl_verify_tools', 'drl_review',
         'drl_review_store')
 runner_ui = (
-    'contracts', 'contract_records', 'tokens', 'theme_palette',
+    'tokens', 'theme_palette',
     'stylesheet_inputs', 'stylesheet_actions',
 )
 runner_excludes = [
@@ -139,6 +140,7 @@ a_dock = Analysis(
     [str(src / 'xytd_cam/app_dock.py')], pathex=[str(src)],
     datas=assets, excludes=excludes,
     hiddenimports=['xytd_cam.ui.' + name for name in ui]
+                  + ['xytd_cam.contracts.' + name for name in contracts]
                   + ['xytd_cam.modules.' + name for name in modules]
                   + ['xytd_cam.core.' + name for name in core],
 )
@@ -146,6 +148,7 @@ a_runner = Analysis(
     [str(src / 'xytd_cam/app_runner.py')], pathex=[str(src)],
     datas=assets, excludes=runner_excludes,
     hiddenimports=['xytd_cam.ui.' + name for name in runner_ui]
+                  + ['xytd_cam.contracts.' + name for name in contracts]
                   + ['xytd_cam.modules.' + name for name in modules]
                   + ['xytd_cam.core.' + name for name in core],
 )
@@ -315,7 +318,7 @@ def _standalone(target, dist=DIST):
         for script in DRL_SCRIPTS:
             args += ["--add-data", f"{ROOT / 'src/xytd_cam/core' / script};xytd_cam/core"]
     if runner:
-        from xytd_cam.ui.contracts import TOOL_SPECS
+        from xytd_cam.contracts import TOOL_SPECS
         args += ["--exclude-module", "PyQt5"]
         for module in sorted({spec.module for spec in TOOL_SPECS.values()}):
             args += ["--hidden-import", module]

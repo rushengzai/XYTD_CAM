@@ -6,7 +6,7 @@ from xytd_cam.core.genesis_client import GenesisClient
 from xytd_cam.modules.origin_contours import bounds, distinct, outer_profile, read_edges
 from xytd_cam.modules.origin_geometry import OriginGeometryService, _matches_frame
 from xytd_cam.modules.origin_translation import LayerSnapshot, revision, verify_translation
-from xytd_cam.ui.contracts import LayerMeta, OriginRequest
+from xytd_cam.contracts import LayerMeta, OriginRequest
 
 if __package__:
     from .origin_geometry_fake import (

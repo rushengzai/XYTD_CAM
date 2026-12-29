@@ -8,7 +8,7 @@ from typing import Sequence, Tuple
 from xytd_cam.core.step_naming import (
     ROLE_EDIT, ROLE_ORIG, load_step_naming_config, primary_step_name, resolve_step_by_role,
 )
-from xytd_cam.ui.contracts import LayerMeta, OriginContext, OriginRequest
+from xytd_cam.contracts import LayerMeta, OriginContext, OriginRequest
 
 
 def plus_layers(layers: Sequence[LayerMeta]) -> Tuple[str, ...]:

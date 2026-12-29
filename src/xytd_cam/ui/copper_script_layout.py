@@ -21,7 +21,7 @@ from .base_dialog import (
     LayerSelectCard, LayerSelectRow, SegmentedControl, ToggleOptionRow,
     make_help_badge, make_layer_type_badge,
 )
-from .contracts import (
+from xytd_cam.contracts import (
     DEFAULT_CHAMFER_RADIUS, DEFAULT_GAP_SIZE, DEFAULT_GRID_SPACING, DEFAULT_GRID_WIDTH,
     DEFAULT_HOLE_THRESHOLD, DEFAULT_SUFFIX, DEFAULT_TEARDROP_COPPER, DEFAULT_TEARDROP_HOLE,
     LayerMeta,

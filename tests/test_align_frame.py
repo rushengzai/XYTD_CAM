@@ -9,7 +9,7 @@ else:
 
 from xytd_cam.core.genesis_client import GenesisClient
 from xytd_cam.modules.align_frame import AlignFrameService, _parse_text_features, replace_spec_text
-from xytd_cam.ui.contracts import AlignFrameLine, AlignFrameRequest
+from xytd_cam.contracts import AlignFrameLine, AlignFrameRequest
 
 if __package__:
     from .align_frame_fixture import AlignFrameFixture, frame_lines, limits, sr_info

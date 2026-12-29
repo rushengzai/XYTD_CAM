@@ -178,9 +178,9 @@ class CheckReleaseTests(_ReleasePolicyCases, unittest.TestCase):
 
     def test_ui_layout_gate_and_fast_mode(self):
         names = ("forbidden_terms version_sync import_cycles runner_no_qt hiddenimports_sync readme_links "
-                 "rpc_contracts_sync code_guardrails unit_tests ui_layout").split()
+                 "rpc_contracts_sync code_guardrails layer_boundaries contracts_dataclass unit_tests ui_layout").split()
         with patch.multiple(check_release, **{"check_" + k: lambda root, n=k: n for k in names}):
-            for options, end in (({}, 10), ({"skip_ui": True}, 9), ({"skip_tests": True}, 8)):
+            for options, end in (({}, 12), ({"skip_ui": True}, 11), ({"skip_tests": True}, 10)):
                 self.assertEqual(check_release.run_checks(ROOT, **options), tuple(names[:end]))
 
     def test_release_cli_requires_python312_x64_before_any_checks(self):
@@ -226,7 +226,8 @@ class CheckReleaseTests(_ReleasePolicyCases, unittest.TestCase):
 
     def test_static_checks_pass_on_real_repo(self):
         for check in (check_forbidden_terms, check_version_sync, check_runner_no_qt,
-                      check_hiddenimports_sync, check_readme_links):
+                      check_hiddenimports_sync, check_readme_links, check_release.check_layer_boundaries,
+                      check_release.check_contracts_dataclass):
             with self.subTest(check=check.__name__):
                 result = check(ROOT)
                 self.assertEqual(result.name, check.__name__.removeprefix("check_"))
@@ -247,9 +248,9 @@ class CheckReleaseTests(_ReleasePolicyCases, unittest.TestCase):
 
     def test_version_sync_detects_stale_readme(self):
         with check_release.scratch_dir(ROOT) as root:
-            tokens_dir = root / "src" / "xytd_cam" / "ui"
-            tokens_dir.mkdir(parents=True)
-            (tokens_dir / "tokens.py").write_text(
+            versions = root / sync_docs.TOKENS
+            versions.parent.mkdir(parents=True)
+            versions.write_text(
                 'APP_VERSION = "V9.9"\nRECORDER_VERSION = "V1.1"\nMODULE_VERSIONS = {"makedwg": "V1.3"}\n',
                 encoding="utf-8",
             )
@@ -260,9 +261,9 @@ class CheckReleaseTests(_ReleasePolicyCases, unittest.TestCase):
 
     def test_version_sync_checks_each_tool_even_when_versions_appear_elsewhere(self):
         with check_release.scratch_dir(ROOT) as root:
-            ui = root / "src" / "xytd_cam" / "ui"
-            ui.mkdir(parents=True)
-            (ui / "tokens.py").write_text(
+            versions = root / sync_docs.TOKENS
+            versions.parent.mkdir(parents=True)
+            versions.write_text(
                 'APP_VERSION = "V9.9"\nRECORDER_VERSION = "V1.1"\nMODULE_VERSIONS = {"one": "V1.3", "two": "V1.4"}\n',
                 encoding="utf-8")
             (root / "README.md").write_text(
@@ -348,6 +349,10 @@ class CheckReleaseTests(_ReleasePolicyCases, unittest.TestCase):
                     (package / group / f"{stem}.py").touch()
             installer = root / "scripts" / "build_installer.py"
             installer.parent.mkdir()
+            nested = package / "contracts" / "nested"
+            nested.mkdir(parents=True)
+            (nested / "__init__.py").touch()
+            (nested / "dto.py").touch()
             for ui, modules, core, diagnostics in (
                 (("new_window",), ("new_module",), ("rpc_codec", "extra_helper"), ()),
                 ((), ("new_module",), ("rpc_codec", "extra_helper"), ("ui 缺失项：new_window",)),
@@ -360,6 +365,7 @@ class CheckReleaseTests(_ReleasePolicyCases, unittest.TestCase):
             ):
                 with self.subTest(ui=ui, modules=modules, core=core):
                     source = f"ui = {ui + RUNNER_UI!r}\nmodules = {modules!r}\ncore = {core!r}\nrunner_ui = {RUNNER_UI!r}\n"
+                    source += "contracts = ('nested.dto',)\n"
                     installer.write_text(
                         f"_SHARED = 'import sys\\n'\n_SUITE_SPEC = _SHARED + ({source[:5]!r} + {source[5:]!r})\n",
                         encoding="utf-8",
@@ -370,6 +376,54 @@ class CheckReleaseTests(_ReleasePolicyCases, unittest.TestCase):
                         self.assertIn("scripts/build_installer.py 的 _SUITE_SPEC", result.detail)
                         for diagnostic in diagnostics:
                             self.assertIn(diagnostic, result.detail)
+
+            (nested / "dto.py").rename(nested / "new.py")
+            detail = check_hiddenimports_sync(root).detail
+            self.assertIn("contracts 缺失项：nested.new", detail)
+            self.assertIn("contracts 多余项（无对应源码）：nested.dto", detail)
+
+    def test_layer_boundaries_resolve_relative_and_nested_imports(self):
+        with check_release.scratch_dir(ROOT) as root:
+            for layer in ("core", "modules", "contracts"):
+                source = root / "src" / "xytd_cam" / layer / "sub" / "item.py"
+                source.parent.mkdir(parents=True)
+                source.write_text("from ...contracts import LayerMeta\n", encoding="utf-8")
+            self.assertTrue(check_release.check_layer_boundaries(root).ok)
+            for layer, statement, forbidden in (
+                ("core", "from ... import modules as m", "xytd_cam.modules"),
+                ("core", "import xytd_cam.ui.tokens", "xytd_cam.ui.tokens"),
+                ("modules", "from ...ui import tokens", "xytd_cam.ui"),
+                ("contracts", "from xytd_cam import ui", "xytd_cam.ui"),
+                ("contracts", "import xytd_cam.modules.dock", "xytd_cam.modules.dock"),
+                *(("modules", f"import os, {qt}.QtCore as q", qt)
+                  for qt in ("PyQt5", "PyQt6", "PySide2", "PySide6")),
+            ):
+                with self.subTest(statement=statement):
+                    source = root / "src" / "xytd_cam" / layer / "sub" / "item.py"
+                    source.write_text(f"def load():\n    {statement}\n", encoding="utf-8")
+                    result = check_release.check_layer_boundaries(root)
+                    self.assertFalse(result.ok)
+                    self.assertIn(f"{layer}/sub/item.py:2", result.detail)
+                    self.assertIn(forbidden, result.detail)
+                    self.assertIn("src/xytd_cam/contracts/", result.detail)
+                    source.write_text("", encoding="utf-8")
+
+    def test_contracts_require_explicit_frozen_dataclasses(self):
+        with check_release.scratch_dir(ROOT) as root:
+            source = root / "src/xytd_cam/contracts/sub/dto.py"
+            source.parent.mkdir(parents=True)
+            source.write_text("from dataclasses import dataclass\n@dataclass(frozen=True)\nclass Item:\n    x: int\n",
+                              encoding="utf-8")
+            self.assertTrue(check_release.check_contracts_dataclass(root).ok)
+            for code in ("def _record(): pass", "Item = _record('Item')", "dc.make_dataclass('Item', [])",
+                         "from dataclasses import make_dataclass as make\nmake('Item', [])",
+                         "@dataclass(frozen=False)\nclass Item: pass", "class Item: pass"):
+                with self.subTest(code=code):
+                    source.write_text(code, encoding="utf-8")
+                    result = check_release.check_contracts_dataclass(root)
+                    self.assertFalse(result.ok)
+                    self.assertIn("contracts/sub/dto.py:", result.detail)
+                    self.assertIn("@dataclass(frozen=True)", result.detail)
 
     def test_readme_links_report_only_missing_local_paths(self):
         with check_release.scratch_dir(ROOT) as root:
@@ -404,13 +458,13 @@ class CheckReleaseTests(_ReleasePolicyCases, unittest.TestCase):
                 encoding="utf-8",
             )
             (core / "rpc_codec.py").write_text(
-                "from xytd_cam.ui.contracts import LayerMeta\n"
-                "from xytd_cam.ui import contracts\n", encoding="utf-8",
+                "from xytd_cam.contracts import LayerMeta\n"
+                "from xytd_cam import contracts\n", encoding="utf-8",
             )
             (core / "rpc_bridge.py").write_text(
                 "from PyQt5 import QtCore\n"
                 "from ..ui.makedwg_window import MakeDwgWindow\n"
-                "from ..ui import contracts as dto\n", encoding="utf-8",
+                "from .. import contracts as dto\n", encoding="utf-8",
             )
             result = check_runner_no_qt(root)
             self.assertFalse(result.ok)

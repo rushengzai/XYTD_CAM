@@ -7,7 +7,7 @@ from xytd_cam.modules.line_analysis import Inspection
 from xytd_cam.modules.line_check import SPACING_CATEGORY_KEYS
 from xytd_cam.modules.line_geometry import TOL, aperture, build_layer
 from xytd_cam.modules.line_spacing import analyze_spacing
-from xytd_cam.ui.contracts import LayerMeta
+from xytd_cam.contracts import LayerMeta
 from shapely.geometry import Point, box
 
 

@@ -11,7 +11,7 @@ from unittest.mock import Mock, call, patch
 
 from xytd_cam.core.genesis_client import GenesisClient
 from xytd_cam.modules.output_tgz import OutputTgzService, default_job_cam_dir
-from xytd_cam.ui.contracts import OutputTgzContext, OutputTgzRequest, OutputTgzResult
+from xytd_cam.contracts import OutputTgzContext, OutputTgzRequest, OutputTgzResult
 from tests.temp_paths import temp_dir
 
 

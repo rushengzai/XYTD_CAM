@@ -14,7 +14,7 @@ from PyQt5.QtCore import QPoint, QRect, Qt
 from PyQt5.QtTest import QTest
 
 from xytd_cam.ui import liquid_theme
-from xytd_cam.ui.contracts import LayerMeta, OutputDrlContext, OutputDrlResult
+from xytd_cam.contracts import LayerMeta, OutputDrlContext, OutputDrlResult
 from xytd_cam.ui.output_drl_window import OutputDrlWindow
 from xytd_cam.ui.tokens import MOTION, THEME_DARK, THEME_LIGHT
 from xytd_cam.ui.tool_skeleton_dialog import align_dialog_to_skeleton

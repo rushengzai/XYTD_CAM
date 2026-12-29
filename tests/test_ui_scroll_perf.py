@@ -15,7 +15,7 @@ from PyQt5.QtWidgets import (
 
 from xytd_cam.ui import dock_controls, input_guards, window_effects
 from xytd_cam.ui.compact_tool_body import _wrap_body
-from xytd_cam.ui.contracts import DockToolItem
+from xytd_cam.contracts import DockToolItem
 from xytd_cam.ui.dock_controls import _ToolCardButton
 from xytd_cam.ui.dock_window import DockWindow
 from xytd_cam.ui.liquid_theme import get_theme_manager

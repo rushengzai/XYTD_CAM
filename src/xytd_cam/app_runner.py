@@ -18,7 +18,7 @@ if not __package__ and not getattr(sys, "frozen", False):
 
 def __getattr__(name):
     if name == "TOOL_SPECS":
-        from xytd_cam.ui.contracts import TOOL_SPECS
+        from xytd_cam.contracts import TOOL_SPECS
         return TOOL_SPECS
     if name == "GenesisClient":
         from xytd_cam.core.genesis_client import GenesisClient
@@ -31,7 +31,7 @@ def __getattr__(name):
 
 def _self_check() -> int:
     from xytd_cam.core.rpc_codec import decode_request, decode_response, encode_request, encode_response
-    from xytd_cam.ui.contracts import TOOL_SPECS
+    from xytd_cam.contracts import TOOL_SPECS
 
     try:
         for tool_id, tool in TOOL_SPECS.items():

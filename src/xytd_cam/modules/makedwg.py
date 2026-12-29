@@ -28,7 +28,7 @@ from xytd_cam.core.makedwg_layout import (
 )
 from xytd_cam.core.makedwg_rules import resolve_units
 from xytd_cam.modules.makedwg_publish import DrawingPublisher, canvas_digest, drawing_digest
-from xytd_cam.ui.contracts import (
+from xytd_cam.contracts import (
     MakeDwgContext, MakeDwgExportRequest, MakeDwgExportResult, MakeDwgRequest, MakeDwgResult,
     MakeDwgFrameConfig, MakeDwgLayoutPreview,
 )

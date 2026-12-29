@@ -17,7 +17,7 @@ from typing import Dict, Iterable, Iterator, NamedTuple, Optional, Sequence, Tup
 
 from xytd_cam.core.step_naming import _read_dock_prefs, dock_prefs_path, load_dock_prefs, update_dock_prefs
 from xytd_cam.core.smt_bom import TablePlan, plan_table
-from xytd_cam.ui.contracts import MakeDwgFrameConfig, MakeDwgLabel, MakeDwgRequest, SmtBom
+from xytd_cam.contracts import MakeDwgFrameConfig, MakeDwgLabel, MakeDwgRequest, SmtBom
 
 from .frame_geometry import (
     _BADGE_HEIGHT, _BADGES, _BOM_LINE, _BOM_TEXT, _BORDER, _BOTTOM, Bounds,

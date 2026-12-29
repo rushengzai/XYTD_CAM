@@ -25,7 +25,7 @@ from .spacing_edges import (
     _column, _drill_plan, _linked_layers, _reachable_copper, _selected_labels, _round_gap, _same_at, _network_index, _via_geometry,
 )
 from .origin_profile_temp import read_profile_edges
-from ..ui.contracts import LineCheckPlace, LineCheckResult, LineFinding, line_check_level
+from xytd_cam.contracts import LineCheckPlace, LineCheckResult, LineFinding, line_check_level
 
 logger = logging.getLogger(__name__)
 _ERRORS = (ValueError, KeyError, IndexError, TypeError, ArithmeticError, RuntimeError, OSError, ShapelyError)

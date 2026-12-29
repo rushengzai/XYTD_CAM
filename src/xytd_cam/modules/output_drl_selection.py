@@ -7,7 +7,7 @@ from xytd_cam.core.genesis_client import GenesisClient
 from xytd_cam.core.step_naming import load_step_naming_config
 from xytd_cam.modules.delete_dup_hole import require_drill_page
 from xytd_cam.modules.output_drl_checks import _empty, _resolve_drill_steps
-from xytd_cam.ui.contracts import LayerMeta, OutputDrlRequest
+from xytd_cam.contracts import LayerMeta, OutputDrlRequest
 
 
 def _check_names(job, step, layers):

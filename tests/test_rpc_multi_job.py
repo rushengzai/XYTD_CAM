@@ -14,7 +14,7 @@ from xytd_cam.core.genesis_windows import EditorWindows
 from xytd_cam.core.job_scope import JobChoiceRequired
 from xytd_cam.core.rpc_bridge import GenesisRpcBridge, RpcError, create_rpc_service
 from xytd_cam.core.rpc_codec import decode_request
-from xytd_cam.ui.contracts import (
+from xytd_cam.contracts import (
     AlignFrameContext, LayerMeta, OutputDrlRequest, OutputDrlResult, OutputTgzRequest, OutputTgzResult,
 )
 from tests.temp_paths import temp_dir

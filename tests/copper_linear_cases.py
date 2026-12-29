@@ -6,7 +6,7 @@ from typing import List
 from tests.copper_fakes import CopperGenesisFake
 from xytd_cam.modules.copper_dfm import run_dfm_action
 from xytd_cam.modules.copper_separate import run_separate_action
-from xytd_cam.ui.contracts import CopperRequest, LayerMeta
+from xytd_cam.contracts import CopperRequest, LayerMeta
 
 
 def _make_request(

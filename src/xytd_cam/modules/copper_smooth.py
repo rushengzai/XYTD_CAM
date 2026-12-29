@@ -29,7 +29,7 @@ from xytd_cam.modules.copper_writeback import (
     CopperLayer, remaining_snapshot, same_snapshot, select_features, surface_snapshot,
 )
 from xytd_cam.modules.origin_translation import LayerSnapshot
-from xytd_cam.ui.contracts import CopperRequest
+from xytd_cam.contracts import CopperRequest
 
 SMOOTH_MODE_SIZES: Dict[str, str] = {
     "small": "100",

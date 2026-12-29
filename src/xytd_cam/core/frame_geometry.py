@@ -6,7 +6,7 @@ import math
 from dataclasses import dataclass
 from typing import Iterator, Optional, Tuple
 from xytd_cam.core.smt_bom import plan_table, TablePlan
-from xytd_cam.ui.contracts import MakeDwgFrameConfig, SmtBom
+from xytd_cam.contracts import MakeDwgFrameConfig, SmtBom
 
 
 _LABEL_LAYER = "XYTD_DWG_LABEL"

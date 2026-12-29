@@ -30,7 +30,7 @@ from xytd_cam.modules.stretch_edge import StretchEdgeService
 
 from xytd_cam import app_runner
 from xytd_cam.core.rpc_codec import decode_response, encode_request
-from xytd_cam.ui import contracts as dto
+from xytd_cam import contracts as dto
 from tests.temp_paths import temp_dir
 
 

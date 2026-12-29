@@ -14,7 +14,7 @@ from PyQt5.QtWidgets import QApplication, QFileDialog, QWidget
 
 from .base_dialog import BaseToolDialog, show_confirm_dialog
 from .compact_tool_body import StandaloneWindowFit
-from .contracts import (
+from xytd_cam.contracts import (
     RecorderContext,
     RecorderExportRequest,
     RecorderExportResult,

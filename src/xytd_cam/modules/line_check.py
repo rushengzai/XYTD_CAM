@@ -16,7 +16,7 @@ from xytd_cam.core.chklist_utils import (
 from xytd_cam.core.genesis_client import StepService
 from xytd_cam.core.step_naming import ROLE_EDIT, ROLE_ORIG, resolve_step_by_role
 from xytd_cam.modules.origin_common import live_editor, require_active
-from xytd_cam.ui.contracts import (
+from xytd_cam.contracts import (
     LineCheckContext, LineCheckLocateRequest, LineCheckLocateResult,
     LineCheckPlace, LineCheckRequest, LineCheckResult,
 )

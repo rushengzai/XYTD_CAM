@@ -7,7 +7,7 @@ from PyQt5.QtCore import QEvent, QPoint, QPointF, QRect, Qt
 from PyQt5.QtGui import QMouseEvent
 from PyQt5.QtWidgets import QApplication, QDialog
 
-from xytd_cam.ui.contracts import GenesisConnectionStatus
+from xytd_cam.contracts import GenesisConnectionStatus
 from xytd_cam.ui.dock_ball import BALL_DIAMETER, HOVER_OPACITY, IDLE_OPACITY
 from xytd_cam.ui.dock_window import DockWindow
 from xytd_cam.ui.liquid_theme import get_theme_manager

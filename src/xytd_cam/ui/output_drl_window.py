@@ -11,7 +11,7 @@ from PyQt5.QtWidgets import QPushButton, QWidget
 from xytd_cam.modules.output_drl_format import build_drill_filename as format_drill_filename
 
 from .base_dialog import BaseToolDialog, repolish, show_confirm_dialog, show_error_dialog
-from .contracts import LayerMeta, OutputDrlContext, OutputDrlRequest, OutputDrlResult
+from xytd_cam.contracts import LayerMeta, OutputDrlContext, OutputDrlRequest, OutputDrlResult
 from .layer_controls import _VirtualRowProxy
 from .tokens import module_version
 from .window_utils import ensure_qt_app, shake_widget

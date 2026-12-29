@@ -14,7 +14,7 @@ from xytd_cam.core.makedwg_rules import (
     resolve_units, rules_path, save_rules, suggest_materials, write_rules,
 )
 from xytd_cam.modules.makedwg import MakeDwgService
-from xytd_cam.ui.contracts import LayerMeta, MakeDwgRequest, MakeDwgExportRequest
+from xytd_cam.contracts import LayerMeta, MakeDwgRequest, MakeDwgExportRequest
 from tests.temp_paths import temp_dir
 
 

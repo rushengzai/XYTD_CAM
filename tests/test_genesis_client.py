@@ -13,7 +13,7 @@ from xytd_cam.core.genesis_client import (
     parse_active_step_from_log, parse_csh_info,
 )
 from xytd_cam.core.logging_utils import setup_logging
-from xytd_cam.ui.contracts import LayerMeta
+from xytd_cam.contracts import LayerMeta
 from tests.temp_paths import temp_dir
 
 if __package__:

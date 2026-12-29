@@ -6,7 +6,7 @@ from dataclasses import replace
 from unittest.mock import call, patch
 from xytd_cam.core.genesis_client import GenesisCommunicationError
 from xytd_cam.modules.output_dxf import OutputDxfService
-from xytd_cam.ui.contracts import DxfLayerOption
+from xytd_cam.contracts import DxfLayerOption
 
 if __package__:
     from .dxf_export_fake import FakeGenesis

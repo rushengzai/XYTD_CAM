@@ -26,8 +26,7 @@ from xytd_cam.core.access_code import (
 )
 from xytd_cam.core.gateway_client import GENESIS_ROOTS, INSTALL_CONFIG_NAME, read_install_config
 from xytd_cam.core.step_naming import PRESET_ORIG_EDIT, normalize_preset_name
-from xytd_cam.ui.contracts import InstallerContext, InstallRequest, InstallResult
-from xytd_cam.ui.tokens import APP_VERSION
+from xytd_cam.contracts import APP_VERSION, InstallerContext, InstallRequest, InstallResult
 
 from .installer_bindings import (
     _BINDING, CSH_FILENAME, _decode_bindings, _FIELD, find_bound_script, _matching_bindings,

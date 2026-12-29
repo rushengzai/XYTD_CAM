@@ -14,7 +14,7 @@ from xytd_cam.modules.copper_mesh import (
     HOLE_THRESHOLD_MAX,
     run_mesh_action,
 )
-from xytd_cam.ui.contracts import CopperRequest, LayerMeta
+from xytd_cam.contracts import CopperRequest, LayerMeta
 
 if __package__:
     from .copper_mesh_cases import _CopperMeshCases, _make_request

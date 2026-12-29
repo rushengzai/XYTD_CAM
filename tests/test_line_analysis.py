@@ -8,7 +8,7 @@ from xytd_cam.modules.line_analysis import Inspection, _vias
 from xytd_cam.modules.line_geometry import build_layer, Finding, profile_polygon, _symbol_layer, TOL
 from xytd_cam.modules.origin_contours import Edge
 from xytd_cam.modules.line_check import ANNULAR_CATEGORY_KEY, SPACING_CATEGORY_KEYS
-from xytd_cam.ui.contracts import LayerMeta, LineCheckPlace
+from xytd_cam.contracts import LayerMeta, LineCheckPlace
 from shapely.geometry import Point
 
 

@@ -10,7 +10,7 @@ from .base_dialog import (
     LayerSelectCard, LayerSelectRow, make_layer_type_badge, make_scale_spin, repolish, SegmentedControl,
     StatusBanner, ToggleOptionRow,
 )
-from .contracts import LayerMeta
+from xytd_cam.contracts import LayerMeta
 from .export_widgets import OutputDirCard
 from .tokens import SPACING
 

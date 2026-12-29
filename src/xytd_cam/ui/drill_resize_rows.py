@@ -30,7 +30,7 @@ def parse_target_um(raw: str) -> Tuple[Optional[int], str]:
     return int(scaled), ""
 
 from .base_dialog import repolish
-from .contracts import DrillAnalysisRequest, DrillResizeLayerInfo, SlotTool
+from xytd_cam.contracts import DrillAnalysisRequest, DrillResizeLayerInfo, SlotTool
 from .drill_widgets import DrillLayerCheckBox, DrillLayerRow
 from .layer_controls import paint_animated_checkbox
 from .tokens import COLORS, MOTION, RADII, SPACING

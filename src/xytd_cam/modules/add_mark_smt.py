@@ -10,7 +10,7 @@ from typing import Callable, Iterator, List, NamedTuple, Optional, Sequence, Tup
 from xytd_cam.core.genesis_client import GenesisClient
 from xytd_cam.core.step_naming import ROLE_SET, primary_step_name
 from xytd_cam.modules.add_mark_smt_plan import _NO_PROFILE, calculate_corners
-from xytd_cam.ui.contracts import (
+from xytd_cam.contracts import (
     AddMarkSmtContext,
     AddMarkSmtRequest,
     AddMarkSmtResult,

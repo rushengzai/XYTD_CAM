@@ -9,7 +9,7 @@ from unittest.mock import Mock, patch
 from xytd_cam.core.gateway_client import GatewayClient
 from xytd_cam.core.rpc_bridge import GenesisRpcBridge, RpcError, RpcServiceProxy
 from xytd_cam.modules.dock import DockService
-from xytd_cam.ui.contracts import DockToolItem, GenesisConnectionStatus
+from xytd_cam.contracts import DockToolItem, GenesisConnectionStatus
 from xytd_cam.ui.tokens import module_version
 from tests.temp_paths import temp_dir
 

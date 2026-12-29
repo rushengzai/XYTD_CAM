@@ -14,7 +14,7 @@ from PyQt5.QtWidgets import (
 from xytd_cam.modules.drill_tool_rules import format_mm
 
 from .base_dialog import _ElidedStatusLabel, repolish
-from .contracts import DrillAnalysisRequest
+from xytd_cam.contracts import DrillAnalysisRequest
 from .tokens import SPACING
 
 

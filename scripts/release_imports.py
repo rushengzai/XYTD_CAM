@@ -7,7 +7,7 @@ from pathlib import Path
 
 
 RUNNER_UI = frozenset({
-    "contracts", "contract_records", "tokens", "theme_palette", "stylesheet_inputs", "stylesheet_actions",
+    "tokens", "theme_palette", "stylesheet_inputs", "stylesheet_actions",
 })
 _ENTRIES = ("xytd_cam.app_runner", "xytd_cam.core.rpc_codec", "xytd_cam.core.rpc_bridge")
 _QT_BINDINGS = frozenset({"PyQt5", "PyQt6", "PySide2", "PySide6"})
@@ -20,7 +20,7 @@ def check_runner_analysis(tree, assignments):
         return  # 单独核对清单片段时没有 Analysis。
     if not (isinstance(runner, ast.Call) and isinstance(runner.func, ast.Name) and runner.func.id == "Analysis"):
         raise ValueError("a_runner 须单独调用 Analysis")
-    for key in ("runner_ui", "a_runner"):
+    for key in ("runner_ui", "contracts", "a_runner"):
         writes = [n for n in ast.walk(tree) if isinstance(n, ast.Name) and n.id == key
                   and isinstance(n.ctx, (ast.Store, ast.Del))]
         if len(writes) != 1:
@@ -33,7 +33,8 @@ def check_runner_analysis(tree, assignments):
         else:
             yield node
 
-    prefixes = {"runner_ui": "xytd_cam.ui.", "modules": "xytd_cam.modules.", "core": "xytd_cam.core."}
+    prefixes = {"runner_ui": "xytd_cam.ui.", "contracts": "xytd_cam.contracts.",
+                "modules": "xytd_cam.modules.", "core": "xytd_cam.core."}
     hidden = next((kw.value for kw in runner.keywords if kw.arg == "hiddenimports"), None)
     for part in parts(hidden):
         if isinstance(part, (ast.List, ast.Tuple)):
@@ -55,7 +56,7 @@ def check_runner_analysis(tree, assignments):
                 prefixes.pop(loop.iter.id)
                 continue
         expr = ast.unparse(part) if part else "缺少 hiddenimports"
-        raise ValueError(f"a_runner 应按对应包名直接展开 runner_ui、modules 和 core，无法核对 {expr}")
+        raise ValueError(f"a_runner 应按对应包名直接展开 runner_ui、contracts、modules 和 core，无法核对 {expr}")
     if prefixes:
         raise ValueError(f"a_runner 的 hiddenimports 未引用 {', '.join(prefixes)}")
 
@@ -168,9 +169,11 @@ def runner_import_failures(root: Path):
         return ast.parse(path.read_text(encoding="utf-8"), filename=str(path.relative_to(root)))
 
     roots = list(_ENTRIES)
-    contracts = files.get("xytd_cam.ui.contracts")
-    if contracts:
-        roots.extend(sorted(set(registered_services(parse(contracts)))))
+    roots.extend(sorted({
+        service for name, path in files.items()
+        if name == "xytd_cam.contracts" or name.startswith("xytd_cam.contracts.")
+        for service in registered_services(parse(path))
+    }))
 
     # 多源广度优先，首次访问即为到该模块的最短导入路径。
     queue = deque()
@@ -194,7 +197,7 @@ def runner_import_failures(root: Path):
         name, path = queue.popleft()
         source = files[name]
         package = name if source.name == "__init__.py" else name.rpartition(".")[0]
-        allowed = {"contracts"} if name in _ENTRIES else RUNNER_UI
+        allowed = () if name in _ENTRIES else RUNNER_UI
         for node in _production_imports(parse(source), name == "xytd_cam.app_runner"):
             for target in _targets(node, package, files):
                 package_root = target.partition(".")[0]

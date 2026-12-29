@@ -8,7 +8,7 @@ from PyQt5.QtCore import QEasingCurve, QRectF, Qt, QVariantAnimation
 from PyQt5.QtGui import QColor, QCursor, QPainter, QPen
 from PyQt5.QtWidgets import QFrame, QHBoxLayout, QLabel, QWidget
 
-from .contracts import DrillResizeLayerInfo, SlotLayerInfo
+from xytd_cam.contracts import DrillResizeLayerInfo, SlotLayerInfo
 from .dialog_prompts import InlineConfirmBar
 from .layer_controls import paint_animated_checkbox
 from .press_animation import PressAnimationMixin

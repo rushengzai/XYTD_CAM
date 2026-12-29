@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from unittest.mock import call, patch
 from xytd_cam.modules.gold_area import GoldAreaService, SEL_CUT_DATA_PARAMS
-from xytd_cam.ui.contracts import GoldAreaRequest, LayerMeta
+from xytd_cam.contracts import GoldAreaRequest, LayerMeta
 
 if __package__:
     from .gold_area_fake import _ALL_LAYERS, FakeGenesis

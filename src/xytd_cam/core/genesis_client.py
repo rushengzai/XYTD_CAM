@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any, BinaryIO, Callable, Dict, Iterable, Iterator, List, Optional, Protocol, Sequence, Tuple, Union
 
 from xytd_cam.core.gateway_client import DEFAULT_ROOT, configured_genesis_dir
-from xytd_cam.ui.contracts import LayerMeta
+from xytd_cam.contracts import LayerMeta
 
 from .diagnostic_trace import command_start, command_end
 from .genesis_transport import (

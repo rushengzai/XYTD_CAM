@@ -35,7 +35,7 @@ class RunnerGeometryTests(unittest.TestCase):
         )
 
     def test_self_check_stays_lazy_and_geometry_check_runs_headless(self):
-        contracts = Path(app_runner.__file__).parent / "ui/contracts.py"
+        contracts = Path(app_runner.__file__).parent / "contracts/tools.py"
         services = set(registered_services(ast.parse(contracts.read_bytes())))
         lazy = self.run_fresh(
             "--self-check", forbidden=("PyQt5", "numpy", "shapely", "xytd_cam.modules.line_analysis"),

@@ -7,7 +7,7 @@ from unittest.mock import Mock, patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from xytd_cam.ui.contracts import DeleteDupHoleContext, DeleteDupHoleResult
+from xytd_cam.contracts import DeleteDupHoleContext, DeleteDupHoleResult
 from xytd_cam.ui.delete_dup_hole_window import DeleteDupHoleWindow
 from xytd_cam.ui.window_utils import ensure_qt_app
 

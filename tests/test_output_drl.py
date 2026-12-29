@@ -16,7 +16,7 @@ from xytd_cam.core.drl_preflight import PROTOTYPE_MACHINE
 from xytd_cam.core.genesis_client import GenesisClient, GenesisCommunicationError
 from xytd_cam.core.step_naming import PRESET_CUSTOM, StepNamingConfig
 from xytd_cam.modules.output_drl import OutputDrlService, build_drill_filename, default_job_drill_dir
-from xytd_cam.ui.contracts import DeleteDupHoleRequest, LayerMeta, OutputDrlRequest
+from xytd_cam.contracts import DeleteDupHoleRequest, LayerMeta, OutputDrlRequest
 from tests.temp_paths import temp_dir
 
 if __package__:

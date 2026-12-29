@@ -12,7 +12,7 @@ from xytd_cam.core.makedwg_frame import (
     CLEAR_BOX_ASPECT, DEFAULT_FILL_RATIO, DWG_PRINT_CLEAR_WIDTH, build_reference_frame_segments,
     compute_frame_placement, layout_aspect, validate_frame_variant, _simsun_measurement,
 )
-from xytd_cam.ui.contracts import (
+from xytd_cam.contracts import (
     LayerMeta, MakeDwgFrameConfig, MakeDwgLayoutPreview, MakeDwgPreviewCell, MakeDwgRequest, SmtBom,
     MakeDwgLabel,
 )

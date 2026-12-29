@@ -18,7 +18,7 @@ from xytd_cam.core.gateway_client import GatewayClient
 from xytd_cam.core.diagnostic_trace import note_gateway, note_request, note_result, observe_call
 from xytd_cam.core.rpc_codec import decode_response, encode_request
 from xytd_cam.core.rpc_proxy import RpcServiceProxy, _DrawingRpcProxy, _OutputDrlRpcProxy
-from xytd_cam.ui.contracts import (
+from xytd_cam.contracts import (
     TOOL_SPECS, AddMarkSmtContext, AlignFrameContext, MakeDwgContext, OriginContext,
     OutputDrlContext,
 )

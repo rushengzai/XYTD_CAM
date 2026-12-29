@@ -12,7 +12,7 @@ from test_makedwg import FakeGenesis
 from xytd_cam.core.makedwg_groups import smt_process_key
 from xytd_cam.modules.makedwg import MakeDwgService
 from xytd_cam.modules.makedwg_publish import canvas_digest, drawing_digest
-from xytd_cam.ui.contracts import LayerMeta, MakeDwgContext, MakeDwgExportRequest
+from xytd_cam.contracts import LayerMeta, MakeDwgContext, MakeDwgExportRequest
 from xytd_cam.ui.makedwg_smt_window import MakeDwgSmtWindow
 from xytd_cam.ui.makedwg_window import MakeDwgWindow
 from xytd_cam.ui.window_utils import ensure_qt_app

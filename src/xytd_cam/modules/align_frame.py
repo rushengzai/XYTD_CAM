@@ -12,7 +12,7 @@ from xytd_cam.core.step_naming import ROLE_PNL, is_step_role, load_step_naming_c
 from xytd_cam.modules._align_frame_geometry import (
     HorizontalLine, LayerGeometry, VerticalLine, matches_selected, matches_selected_horizontal, scan_geometry,
 )
-from xytd_cam.ui.contracts import (
+from xytd_cam.contracts import (
     AlignFrameContext, AlignFrameRequest, AlignFrameResult, LayerMeta,
 )
 

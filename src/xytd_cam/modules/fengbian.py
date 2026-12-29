@@ -24,7 +24,7 @@ from xytd_cam.modules.fengbian_params import _mode_config, resolve_styles
 from xytd_cam.modules.fengbian_text import TextMixin
 from xytd_cam.modules.origin_common import live_editor, require_active
 from xytd_cam.modules.origin_translation import LayerSnapshot, _records as feature_rows
-from xytd_cam.ui.contracts import (
+from xytd_cam.contracts import (
     FengbianContext, FengbianLayerStatus, FengbianRequest, FengbianResult,
 )
 

@@ -12,7 +12,7 @@ from xytd_cam.core.genesis_windows import EditorWindows
 from xytd_cam.core.rpc_bridge import GenesisRpcBridge, RpcError, create_rpc_service
 from xytd_cam.core.rpc_codec import decode_request, encode_response
 from xytd_cam.modules.origin_operations import OriginOperationsService
-from xytd_cam.ui.contracts import AlignFrameContext, AlignFrameRequest, AlignFrameResult, OriginRequest
+from xytd_cam.contracts import AlignFrameContext, AlignFrameRequest, AlignFrameResult, OriginRequest
 from tests.temp_paths import temp_dir
 
 if __package__:

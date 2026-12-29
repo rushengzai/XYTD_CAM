@@ -6,7 +6,7 @@ from pathlib import Path
 from unittest.mock import patch
 from xytd_cam.modules import line_check as lc
 from xytd_cam.modules.line_check import CHECKLIST
-from xytd_cam.ui.contracts import LineCheckLocateRequest, LineCheckPlace
+from xytd_cam.contracts import LineCheckLocateRequest, LineCheckPlace
 
 
 class _LineLocateCases:

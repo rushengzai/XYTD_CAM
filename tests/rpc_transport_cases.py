@@ -15,7 +15,7 @@ from xytd_cam.core.job_scope import JobScope
 from xytd_cam.core.genesis_instance import GenesisInstance
 from xytd_cam.core.rpc_bridge import GenesisRpcBridge, RpcError, create_rpc_service
 from xytd_cam.core.rpc_codec import decode_request, encode_response
-from xytd_cam.ui.contracts import (
+from xytd_cam.contracts import (
     EndholeRequest, MakeDwgContext, MakeDwgRequest, OriginRequest, OutputDrlContext, OutputDrlRequest,
 )
 

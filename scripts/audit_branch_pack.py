@@ -24,7 +24,7 @@ else:
 
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION_FILE = "src/xytd_cam/ui/tokens.py"
+VERSION_FILE = "src/xytd_cam/contracts/tools.py"
 GROUPS = ("core", "modules", "ui", "specs", "tests", "scripts", "other")
 TREES = {"src", "tests", "scripts", "specs"}
 PYTHON = {".py", ".pyw", ".pyi"}
@@ -117,9 +117,11 @@ def inventory(root, exclude=None):
 
 
 def version(files):
-    if VERSION_FILE in files:
+    # 旧开发包仍在 UI 令牌文件中声明版本。
+    source = files.get(VERSION_FILE) or files.get("src/xytd_cam/ui/tokens.py")
+    if source is not None:
         try:
-            tree = ast.parse(files[VERSION_FILE].read_bytes())
+            tree = ast.parse(source.read_bytes())
         except (SyntaxError, ValueError, RecursionError):
             return ""
         for stmt in tree.body:
@@ -304,7 +306,7 @@ def audit(baseline, source):
                   skipped=["未运行同事代码、测试或 Genesis，未核实工艺正确性",
                            "写操作检测基于常见接口和静态路径，无法排除动态构造的写入"])
     if not report["baseline_version"] or not report["source_version"]:
-        report["skipped"].append("未能从双方 tokens.py 读取完整版本信息")
+        report["skipped"].append("未能从双方开发包读取完整版本信息")
     else:
         same = report["baseline_version"] == report["source_version"]
         report["proven"].append("工作台版本一致" if same else "同事包与基线的工作台版本不同")

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 
-from xytd_cam.ui.contracts import GEOMETRY_TOOLS, OPERATION_TOOLS
+from xytd_cam.contracts import GEOMETRY_TOOLS, OPERATION_TOOLS
 
 from .genesis_context import EditorGroup, NoOpenTargets, resolve_context
 from .genesis_instance import GenesisInstance

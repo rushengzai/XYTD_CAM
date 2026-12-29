@@ -27,7 +27,7 @@ from xytd_cam.modules.origin_snapshots import (
     snapshot_digest,
     snapshot_digest_chain,
 )
-from xytd_cam.ui.contracts import (
+from xytd_cam.contracts import (
     CharEditContext,
     CharEditRequest,
     CharEditResult,

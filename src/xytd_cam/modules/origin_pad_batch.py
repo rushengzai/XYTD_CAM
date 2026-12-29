@@ -7,7 +7,7 @@ import re
 from dataclasses import replace
 from decimal import Decimal
 from xytd_cam.modules.origin_common import fingerprint, require_active, temporary_name, validate_origin
-from xytd_cam.ui.contracts import OriginResult
+from xytd_cam.contracts import OriginResult
 from .origin_pad_analysis import analyze_pads
 from .origin_pad_cleanup import PadTemporaryLayers
 from .origin_translation import layer_snapshot as _layer_snapshot

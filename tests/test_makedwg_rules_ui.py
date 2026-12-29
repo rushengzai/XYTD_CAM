@@ -8,7 +8,7 @@ from PyQt5.QtWidgets import QFileDialog, QLineEdit
 
 from test_makedwg_rules import RuleCase
 from xytd_cam.core.makedwg_rules import Material, load_rules, write_rules
-from xytd_cam.ui.contracts import LayerMeta, MakeDwgResult
+from xytd_cam.contracts import LayerMeta, MakeDwgResult
 from xytd_cam.ui.liquid_theme import get_theme_manager
 from xytd_cam.ui.makedwg_rules_dialog import LayerRulesDialog, _ChooseRows
 from xytd_cam.ui.makedwg_window import MakeDwgWindow, MakeDwgLayoutPreviewDialog

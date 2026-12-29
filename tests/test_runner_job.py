@@ -10,7 +10,7 @@ from xytd_cam import app_runner
 from xytd_cam.core.genesis_client import GenesisClient, GenesisCommunicationError
 from xytd_cam.core.rpc_codec import decode_response, encode_request
 from xytd_cam.core.runner_job import AutoPageUncertain, bind_runner_job, check_request_job
-from xytd_cam.ui.contracts import GoldAreaRequest, LineCheckLocateRequest, LineCheckPlace
+from xytd_cam.contracts import GoldAreaRequest, LineCheckLocateRequest, LineCheckPlace
 from tests.temp_paths import temp_dir
 
 

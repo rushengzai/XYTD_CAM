@@ -188,7 +188,7 @@ def _inspect(report, window, tool, area, theme, output):
 
 
 def _preview_window(services, tool):
-    from xytd_cam.ui.contracts import COPPER_TOOLS, GEOMETRY_TOOLS, OPERATION_TOOLS
+    from xytd_cam.contracts import COPPER_TOOLS, GEOMETRY_TOOLS, OPERATION_TOOLS
     from xytd_cam.ui.dock_window import _default_window_factory
 
     service = services.create_tool_service(tool)

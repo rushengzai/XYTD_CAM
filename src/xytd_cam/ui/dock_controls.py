@@ -7,7 +7,7 @@ from typing import Any, Optional
 from PyQt5.QtCore import QEasingCurve, QElapsedTimer, QEvent, QPointF, QRect, QSize, Qt, QTimer, QVariantAnimation
 from PyQt5.QtGui import QColor, QCursor, QFontMetrics, QPainter, QPainterPath, QPen
 from PyQt5.QtWidgets import QSizePolicy, QLabel, QPushButton, QVBoxLayout, QWidget
-from .contracts import DockToolItem
+from xytd_cam.contracts import DockToolItem
 from .tokens import COLORS, MOTION, SPACING
 from .window_effects import is_reduced_motion_enabled, motion_duration, scroll_filter_for
 from .stylesheet_actions import _ToolPart, ToolItemStyle

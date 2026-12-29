@@ -11,7 +11,7 @@ from xytd_cam.core.genesis_windows import EditorWindows
 from xytd_cam.core.rpc_bridge import GenesisRpcBridge, RpcError
 from xytd_cam.core.rpc_codec import decode_request, encode_response
 from xytd_cam.modules.dock import DockService
-from xytd_cam.ui.contracts import LayerMeta, OutputDrlContext
+from xytd_cam.contracts import LayerMeta, OutputDrlContext
 
 if __package__:
     from . import test_output_drl as drl

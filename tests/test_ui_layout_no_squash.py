@@ -9,7 +9,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PyQt5.QtWidgets import QApplication
 
-from xytd_cam.ui.contracts import SmtBom
+from xytd_cam.contracts import SmtBom
 from xytd_cam.ui.copper_script_window import CopperScriptWindow
 from xytd_cam.ui.fengbian_window import FengbianWindow
 from xytd_cam.ui.makedwg_smt_window import MakeDwgSmtWindow

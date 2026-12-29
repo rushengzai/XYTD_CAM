@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Optional
 from xytd_cam.modules.add_mark_smt_plan import compute_mark_smt_corners
 from xytd_cam.modules.gold_area_format import format_area_pair
-from .contracts import (
+from xytd_cam.contracts import (
     AddMarkSmtContext, AddMarkSmtRequest, AddMarkSmtResult, AlignFrameContext, AlignFrameLine,
     AlignFrameRequest, AlignFrameResult, GoldAreaContext, GoldAreaRequest, GoldAreaResult, LayerMeta,
     MarkSmtLayerTarget,

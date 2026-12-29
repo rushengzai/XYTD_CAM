@@ -6,6 +6,8 @@ from dataclasses import dataclass
 from functools import lru_cache
 from typing import Dict, Optional, Tuple
 
+from xytd_cam.contracts import APP_VERSION, MODULE_VERSIONS, RECORDER_VERSION, module_version
+
 from .theme_palette import (
     DEFAULT_ACCENT, PRESET_AMETHYST, PRESET_COPPER, PRESET_CUSTOM, PRESET_PINE, PRESET_TITANIUM,
     SURFACE_TINTED, SURFACE_TONE_LABELS, THEME_DARK, THEME_LIGHT, THEME_PRESETS, ThemePresetInfo,
@@ -201,53 +203,6 @@ BRAND_SHORT = "鑫盈通达 CAM"
 APP_TITLE_DOCK = "鑫盈通达 CAM 工作台"
 APP_TITLE_MAKEDWG = "生成单体图"
 APP_TITLE_MAKEDWG_SMT = "生成贴片图"
-APP_VERSION = "V3.70"
-RECORDER_VERSION = "V1.10"
-MODULE_VERSIONS = {
-    "prepare_origin": "V1.1",
-    "zero_point": "V1.1",
-    "tidy_outline": "V1.1",
-    "build_profile": "V1.1",
-    "construct_pads": "V1.1",
-    "select_pad": "V1.11",
-    "analyze_width_spacing": "V1.7",
-    "delete_plus_layers": "V1.21",
-    "copy_edit": "V1.1",
-    "makedwg": "V1.37",
-    "makedwg_smt": "V1.63",
-    "output_tgz": "V1.10",
-    "output_dxf": "V1.18",
-    "output_gerber": "V2.43",
-    "output_drl": "V1.37",
-    "fengbian_pnl": "V1.5",
-    "fengbian_mesh_pnl": "V1.1",
-    "fengbian_vent_pnl": "V1.1",
-    "fengbian_complex": "V1.1",
-    "fengbian_set": "V1.4",
-    "align_frame": "V1.20",
-    "add_mark_smt": "V1.13",
-    "stretch_edge": "V1.8",
-    "endhole": "V1.11",
-    "gold_area": "V1.16",
-    "slot_add_one": "V1.54",
-    "delete_dup_hole": "V1.8",
-    "drill_resize": "V1.6",
-    "line_check": "V1.25",
-    "linear_separate": "V1.11",
-    "surface_separate": "V1.1",
-    "copper_to_mesh": "V1.43",
-    "mesh_to_copper": "V1.43",
-    "fill_gap": "V1.1",
-    "teardrop": "V1.1",
-    "chamfer": "V1.1",
-    "smooth_copper": "V1.1",
-    "char_edit": "V1.22",
-}
-
-
-def module_version(tool_id: str) -> str:
-    """返回指定业务模块的独立版本号，未登记时回退到套件总版本。"""
-    return MODULE_VERSIONS.get(tool_id, APP_VERSION)
 
 
 def build_app_stylesheet(

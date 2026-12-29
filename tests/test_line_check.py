@@ -9,7 +9,7 @@ from xytd_cam.core.rpc_codec import decode_value, encode_value
 from xytd_cam.modules.line_geometry import build_layer
 from xytd_cam.modules.line_spacing import analyze_spacing
 from xytd_cam.modules.line_check import LineCheckService, build_params, line_layers, symbol_size_mil
-from xytd_cam.ui.contracts import (
+from xytd_cam.contracts import (
     LayerMeta, LineCheckLocateRequest, LineCheckPlace, LineCheckRequest, LineCheckResult)
 from tests.temp_paths import temp_dir
 

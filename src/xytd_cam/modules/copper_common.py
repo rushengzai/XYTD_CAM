@@ -13,7 +13,7 @@ from xytd_cam.modules.copper_rules import (
     INTERCHANGE_ACTIONS, MODE_PARTIAL, MODE_WHOLE, SIGNAL_ACTIONS, TOOL_DEFS, candidate_layer_names,
     clean_suffix, copper_layer_names, interchange_layer_names, pool_empty_message, pool_label,
 )
-from xytd_cam.ui.contracts import (
+from xytd_cam.contracts import (
     COPPER_TOOLS, DEFAULT_CHAMFER_RADIUS, DEFAULT_GAP_SIZE, DEFAULT_GRID_SPACING, DEFAULT_GRID_WIDTH,
     DEFAULT_HOLE_THRESHOLD, DEFAULT_SMOOTH_MODE, DEFAULT_SUFFIX, DEFAULT_TEARDROP_COPPER,
     DEFAULT_TEARDROP_HOLE, LayerMeta,

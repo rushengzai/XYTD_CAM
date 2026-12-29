@@ -21,7 +21,7 @@ from .base_dialog import (
     repolish,
     show_confirm_dialog,
 )
-from .contracts import (
+from xytd_cam.contracts import (
     DeleteDupHoleContext,
     DeleteDupHoleRequest,
     DeleteDupHoleResult,

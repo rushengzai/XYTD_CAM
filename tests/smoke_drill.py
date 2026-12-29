@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import replace
 from unittest import mock
 from unittest.mock import patch
-from xytd_cam.ui.contracts import (
+from xytd_cam.contracts import (
     SlotAddOneContext, SlotAddOneRequest, SlotAddOneResult, SlotLayerInfo, SlotTool,
 )
 from xytd_cam.ui.copper_script_window import CopperScriptWindow

@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 from xytd_cam.modules import recorder
 from xytd_cam.modules.recorder import RecorderService, parse_timestamp, sanitize_filename
-from xytd_cam.ui.contracts import RecorderExportRequest, RecorderSnapshot
+from xytd_cam.contracts import RecorderExportRequest, RecorderSnapshot
 from tests.temp_paths import temp_dir
 
 

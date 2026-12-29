@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from typing import Tuple
 
 from .smt_excel import address, column
-from xytd_cam.ui.contracts import SmtBom
+from xytd_cam.contracts import SmtBom
 
 _HEADERS = (
     ("位号", "位號", "designator", "reference", "refdes", "ref"),

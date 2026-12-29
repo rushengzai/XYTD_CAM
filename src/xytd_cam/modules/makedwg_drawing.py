@@ -13,7 +13,7 @@ from xytd_cam.core.makedwg_layout import (
     _adaptive_plan, clip_smt_outside, drawing_plan, group_layers_for_makedwg, is_smt_group_mirrored,
     SMT_FIXED_LAYERS, SMT_PROCESS_KEYS, smt_cell_groups, smt_output_layers, smt_process_members,
 )
-from xytd_cam.ui.contracts import LayerMeta, MakeDwgRequest
+from xytd_cam.contracts import LayerMeta, MakeDwgRequest
 
 _SMT_DRAFT_SUFFIXES = {"silk": "new", "paste": "pnew"}
 

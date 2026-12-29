@@ -33,7 +33,7 @@ from xytd_cam.modules.copper_writeback import (
     CopperLayer, remaining_snapshot, same_snapshot, select_features, surface_snapshot,
 )
 from xytd_cam.modules.origin_translation import LayerSnapshot, layer_snapshot
-from xytd_cam.ui.contracts import CopperRequest
+from xytd_cam.contracts import CopperRequest
 
 
 def _grid(width: str, spacing: str) -> Dict[str, str]:

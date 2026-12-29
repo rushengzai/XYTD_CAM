@@ -21,7 +21,7 @@ from .base_dialog import (
     ToggleOptionRow,
     repolish,
 )
-from .contracts import (
+from xytd_cam.contracts import (
     AddMarkSmtContext,
     AddMarkSmtRequest,
     AddMarkSmtResult,

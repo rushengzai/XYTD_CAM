@@ -8,7 +8,7 @@ import math
 import re
 from typing import Dict, List, Mapping, Optional, Sequence, Tuple
 
-from xytd_cam.ui.contracts import DrillClearance, DrillGapPlace, DrillResizeContext, SlotTool
+from xytd_cam.contracts import DrillClearance, DrillGapPlace, DrillResizeContext, SlotTool
 
 GRID = 50
 LIMIT = 100

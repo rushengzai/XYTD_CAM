@@ -11,7 +11,7 @@ from xytd_cam.modules.drill_resize import (
     COMPENSATION_GRID_UM, DrillResizeService, compensated_size, needs_compensation,
     plan_compensation,
 )
-from xytd_cam.ui.contracts import (
+from xytd_cam.contracts import (
     DrillAnalysisResult, DrillClearance, DrillResizeContext, DrillResizeLayerInfo, DrillResizePick,
     DrillResizeRequest, LayerMeta, SlotAddOneRequest, SlotTool,
 )

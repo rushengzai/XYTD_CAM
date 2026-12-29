@@ -13,7 +13,7 @@ from PyQt5.QtWidgets import (
 )
 
 from .base_dialog import BaseToolDialog, CopyButton
-from .contracts import COPPER_TOOLS, DockLaunchResult, DockToolItem
+from xytd_cam.contracts import COPPER_TOOLS, DockLaunchResult, DockToolItem
 from .dialog_layout import _ElidedStatusLabel
 from .dialog_prompts import StatusBanner
 from .dock_launch import FENGBIAN_TOOLS

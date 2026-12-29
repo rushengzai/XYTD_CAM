@@ -118,7 +118,7 @@ class _SmokeLineCheck:
         self.assertEqual(dlg.width_value.text(), "—")
 
     def test_line_check_timing_for_both_tools_and_failures(self):
-        from xytd_cam.ui.contracts import LineCheckResult
+        from xytd_cam.contracts import LineCheckResult
 
         module = "xytd_cam.ui.line_check_window"
         for origin, status in ((False, "ok"), (True, "ok"), (False, "failed"), (True, "error")):
@@ -199,7 +199,7 @@ class _SmokeLineCheck:
         self.assertIsNone(dlg._finding)
 
     def test_line_check_prominent_alerts_for_empty_and_over_threshold(self):
-        from xytd_cam.ui.contracts import LineCheckContext, LineCheckResult
+        from xytd_cam.contracts import LineCheckContext, LineCheckResult
 
         class _AlertLineCheckService:
             def __init__(self) -> None:
@@ -277,7 +277,7 @@ class _SmokeLineCheck:
 
     def test_line_check_locate_binds_step_and_closes_results_on_exit(self):
         import threading
-        from xytd_cam.ui.contracts import (
+        from xytd_cam.contracts import (
             LineCheckContext,
             LineCheckLocateResult,
             LineCheckPlace,

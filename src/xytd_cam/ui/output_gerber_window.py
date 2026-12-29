@@ -14,7 +14,7 @@ from xytd_cam.modules.export_format import (
 )
 
 from .base_dialog import BaseToolDialog, is_solder_mask_layer
-from .contracts import (
+from xytd_cam.contracts import (
     GerberLayerOption, LayerMeta, OutputGerberContext, OutputGerberRequest, OutputGerberResult,
 )
 from .tokens import module_version

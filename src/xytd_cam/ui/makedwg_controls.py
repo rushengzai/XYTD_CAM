@@ -13,7 +13,7 @@ from xytd_cam.core.makedwg_frame import (
     DEFAULT_FRAME_CONFIG, load_makedwg_frame_config, save_makedwg_frame_config,
 )
 from .base_dialog import BaseToolDialog, LayerSelectRow, make_layer_type_badge
-from .contracts import LayerMeta, MakeDwgFrameConfig
+from xytd_cam.contracts import LayerMeta, MakeDwgFrameConfig
 from .tokens import SPACING
 from .window_utils import ensure_qt_app
 

@@ -11,7 +11,7 @@ from xytd_cam.core.rpc_codec import decode_value, encode_value
 from xytd_cam.core.smt_bom import detect, plan_table, select_bom
 from xytd_cam.core.smt_excel import Sheet, read_bom_file
 from xytd_cam.core.smt_xls import _Strings
-from xytd_cam.ui.contracts import LayerMeta, MakeDwgRequest, SmtBom
+from xytd_cam.contracts import LayerMeta, MakeDwgRequest, SmtBom
 from tests.temp_paths import temp_dir
 
 

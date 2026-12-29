@@ -10,7 +10,7 @@ from typing import Any, List, Optional
 from PyQt5.QtWidgets import QApplication, QLayout, QWidget
 
 from .base_dialog import BaseToolDialog, repolish
-from .contracts import (
+from xytd_cam.contracts import (
     StretchEdgeContext,
     StretchEdgeRequest,
     StretchEdgeResult,

@@ -5,7 +5,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, replace
 import math
 
-from xytd_cam.ui.contracts import OriginResult
+from xytd_cam.contracts import OriginResult
 from .origin_common import (
     fingerprint, live_editor, load_origin_context, require_active, temporary_name, validate_origin,
 )

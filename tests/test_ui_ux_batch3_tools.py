@@ -274,7 +274,7 @@ class UiUxBatch3ToolsTests(unittest.TestCase):
             win.close()
 
     def test_stretch_edge_stage23_refresh_presets_mutex_and_canvas_states(self) -> None:
-        from xytd_cam.ui.contracts import LayerMeta, StretchEdgeContext
+        from xytd_cam.contracts import LayerMeta, StretchEdgeContext
         from xytd_cam.ui.stretch_edge_paint import _canvas_font
 
         layers = (LayerMeta("gtl", "board", "signal", "top"), LayerMeta("gko", "board", "rout", "none"))

@@ -10,7 +10,7 @@ else:
 from xytd_cam.core.genesis_client import GenesisClient
 from xytd_cam.core.step_naming import PRESET_CUSTOM, StepNamingConfig
 from xytd_cam.modules.add_mark_smt import AddMarkSmtService, calculate_corners, calculate_labels, resolve_targets
-from xytd_cam.ui.contracts import AddMarkSmtRequest, LayerMeta
+from xytd_cam.contracts import AddMarkSmtRequest, LayerMeta
 
 
 _NAMES = ("F01", "T", "b", "ct", "CB", "YM-1", "ym-2", "gko", "MK")

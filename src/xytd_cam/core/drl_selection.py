@@ -9,7 +9,7 @@ from .drl_machine import MACHINE
 from .drl_registration import _lines
 
 if TYPE_CHECKING:
-    from xytd_cam.ui.contracts import LayerMeta
+    from xytd_cam.contracts import LayerMeta
 
 DUAL_UNIT_MACHINES = ("lt_excellon", MACHINE)
 _AUXILIARY_DRILL = re.compile(r"fr4(?:-[tb]|(?:-[1-9][0-9]*)+)?-f01|f02-jg")

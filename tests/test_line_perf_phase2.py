@@ -19,7 +19,7 @@ from xytd_cam.modules.line_check import SPACING_CATEGORY_KEYS
 from xytd_cam.modules.line_geometry import TOL, _resolution, build_layer
 from xytd_cam.modules.line_spacing import analyze_spacing
 from xytd_cam.modules.line_width import analyze_width
-from xytd_cam.ui.contracts import LayerMeta
+from xytd_cam.contracts import LayerMeta
 
 
 def _make_dense_gtl() -> str:

@@ -9,7 +9,7 @@ from unittest.mock import Mock, patch
 from xytd_cam.core.genesis_client import GenesisClient, GenesisCommunicationError
 from xytd_cam.modules.profile_path import find_profile_path
 from xytd_cam.modules.stretch_edge import _find_profile_path, StretchEdgeService
-from xytd_cam.ui.contracts import LayerMeta, StretchEdgeRequest, StretchEdgeResult
+from xytd_cam.contracts import LayerMeta, StretchEdgeRequest, StretchEdgeResult
 
 
 def _box(x=0):

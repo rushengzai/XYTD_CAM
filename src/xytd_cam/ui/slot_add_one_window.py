@@ -15,7 +15,7 @@ from xytd_cam.modules.drill_tool_rules import verify_slot_table
 from xytd_cam.modules.slot_add_one_plan import plan_increment
 
 from .base_dialog import BaseToolDialog, repolish
-from .contracts import (
+from xytd_cam.contracts import (
     SlotAddOneContext,
     SlotAddOneRequest,
     SlotAddOneResult,

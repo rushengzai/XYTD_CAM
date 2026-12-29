@@ -7,7 +7,7 @@ from unittest.mock import Mock, patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from xytd_cam.ui.contracts import (
+from xytd_cam.contracts import (
     LineCheckContext, LineCheckLocateResult, LineCheckPlace, LineCheckResult, LineFinding,
 )
 from xytd_cam.ui.line_check_window import LineCheckWindow

@@ -14,7 +14,7 @@ else:
 from xytd_cam.core.drl_machine import MACHINE
 from xytd_cam.core.drl_selection import check_xytd_matrix
 from xytd_cam.modules.output_drl import OutputDrlService
-from xytd_cam.ui.contracts import LayerMeta, OutputDrlRequest
+from xytd_cam.contracts import LayerMeta, OutputDrlRequest
 from tests.temp_paths import temp_dir
 
 _MAIN = (LayerMeta("gtl", "board", "signal", "top"), LayerMeta("gbl", "board", "signal", "bottom"),

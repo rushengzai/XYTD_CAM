@@ -6,7 +6,7 @@ from dataclasses import replace
 from typing import List, Optional, Sequence, Tuple
 
 from xytd_cam.modules.origin_translation import LayerSnapshot, layer_snapshot
-from xytd_cam.ui.contracts import CharEditRequest
+from xytd_cam.contracts import CharEditRequest
 
 from .char_boxes import (
     _CharBox,

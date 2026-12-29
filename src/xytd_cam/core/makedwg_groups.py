@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from typing import Sequence, Tuple
-from xytd_cam.ui.contracts import LayerMeta
+from xytd_cam.contracts import LayerMeta
 
 
 _Groups = Tuple[Tuple[str, str, Tuple[LayerMeta, ...]], ...]

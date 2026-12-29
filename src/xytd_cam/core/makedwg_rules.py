@@ -9,7 +9,7 @@ from dataclasses import asdict, fields, replace
 from pathlib import Path
 
 from xytd_cam.core.step_naming import dock_prefs_path
-from xytd_cam.ui.contracts import (
+from xytd_cam.contracts import (
     MakeDwgMaterial as Material, MakeDwgOverride as Override, MakeDwgRules as Rules,
     MakeDwgStandard as Standard, MakeDwgUnit as Unit,
 )

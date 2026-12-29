@@ -15,7 +15,7 @@ from xytd_cam.modules.drill_clearance import (
 from xytd_cam.modules.drill_tool_rules import format_mm, verify_slot_table
 
 from .base_dialog import BaseToolDialog, repolish
-from .contracts import (
+from xytd_cam.contracts import (
     DrillResizeContext, DrillResizePick, DrillResizeRequest, DrillResizeResult, SlotTool,
 )
 from .tokens import module_version

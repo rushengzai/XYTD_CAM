@@ -18,7 +18,7 @@ from xytd_cam.modules.installer import (
     build_dock_csh_content, detect_genesis_dirs, find_bound_script, find_scr_start,
     normalize_genesis_dir, patch_bindings_text, remove_binding_text,
 )
-from xytd_cam.ui.contracts import InstallRequest, InstallResult
+from xytd_cam.contracts import InstallRequest, InstallResult
 from xytd_cam.ui.tokens import APP_VERSION
 from tests.temp_paths import temp_dir
 

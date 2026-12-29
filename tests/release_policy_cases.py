@@ -11,7 +11,7 @@ from tests.temp_paths import temp_dir
 
 
 ROOT = Path(__file__).resolve().parents[1]
-RUNNER_UI = ("contracts", "contract_records", "tokens", "theme_palette", "stylesheet_inputs", "stylesheet_actions")
+RUNNER_UI = ("tokens", "theme_palette", "stylesheet_inputs", "stylesheet_actions")
 
 
 def make_pe(subsystem: int) -> bytes:
@@ -33,7 +33,7 @@ class _ReleasePolicyCases:
                 (ui / f"{name}.py").touch()
             installer = root / "scripts/build_installer.py"
             installer.parent.mkdir()
-            common = f"ui = {RUNNER_UI + ('dock_window',)!r}\nmodules = ()\ncore = ()\n"
+            common = f"ui = {RUNNER_UI + ('dock_window',)!r}\ncontracts = ()\nmodules = ()\ncore = ()\n"
             for names, reason in (
                 (None, "runner_ui"),
                 (RUNNER_UI[:-1], "stylesheet_actions"),
@@ -48,14 +48,15 @@ class _ReleasePolicyCases:
                     self.assertFalse(result.ok)
                     self.assertIn("runner_ui", result.detail)
                     self.assertIn(reason, result.detail)
-            # contracts 不在 Dock 必填项里，仍须核对 Runner 对应源码。
-            spec = f"ui = {RUNNER_UI[1:] + ('dock_window',)!r}\nmodules = ()\ncore = ()\nrunner_ui = {RUNNER_UI!r}"
+            # Dock 清单与源码同时移除一项时，仍须独立核对 Runner 所需源码。
+            spec = (f"ui = {RUNNER_UI[1:] + ('dock_window',)!r}\ncontracts = ()\nmodules = ()\n"
+                    f"core = ()\nrunner_ui = {RUNNER_UI!r}")
             installer.write_text(f"_SUITE_SPEC = {spec!r}", encoding="utf-8")
-            (ui / "contracts.py").unlink()
+            (ui / "tokens.py").unlink()
             result = check_hiddenimports_sync(root)
             self.assertFalse(result.ok)
             self.assertIn("runner_ui", result.detail)
-            self.assertIn("contracts", result.detail)
+            self.assertIn("tokens", result.detail)
 
     def test_runner_analysis_rejects_dock_list_even_when_both_tuples_are_valid(self):
         spec = (ROOT / "scripts/build_installer.py").read_bytes()
@@ -68,6 +69,13 @@ class _ReleasePolicyCases:
     def test_runner_analysis_checks_actual_ui_imports_and_binding(self):
         source = (ROOT / "scripts/build_installer.py").read_bytes()
         ui = b"['xytd_cam.ui.' + name for name in runner_ui]"
+        contracts = b"['xytd_cam.contracts.' + name for name in contracts]"
+        before, group, after = source.rpartition(contracts)
+        self.assertTrue(group)
+        with patch.object(Path, "read_bytes", return_value=before + b"[]" + after):
+            result = check_hiddenimports_sync(ROOT)
+        self.assertFalse(result.ok, result.detail)
+        self.assertIn("contracts", result.detail)
         for old, new, diagnostic in (
             (ui, ui + b" + ['xytd_cam.ui.dock_window']", "dock_window"),
             (ui, ui + b" + ['xytd_cam.ui.tokens']", "tokens"),
@@ -97,10 +105,11 @@ class _ReleasePolicyCases:
         self.addCleanup(work.cleanup)
         root = Path(work.name)
         files = {
-            "app_runner": "from xytd_cam.ui.contracts import TOOL_SPECS\n",
-            "core/rpc_codec": "from ..ui import contracts as dto\n",
+            "app_runner": "from xytd_cam.contracts import TOOL_SPECS\n",
+            "core/rpc_codec": "from .. import contracts as dto\n",
             "core/rpc_bridge": "",
-            "ui/contracts": "TOOL_SPECS = {}\n",
+            "contracts/__init__": "from .tools import TOOL_SPECS\n",
+            "contracts/tools": "TOOL_SPECS = {}\n",
         }
         for name, body in (files | sources).items():
             path = root / "src/xytd_cam" / f"{name}.py"
@@ -110,12 +119,12 @@ class _ReleasePolicyCases:
 
     def test_runner_traces_shortest_path_to_indirect_qt_and_window(self):
         result = self._runner_sources(**{
-            "ui/contracts": "from ..core import longer\nfrom . import contract_records as records\n",
-            "core/longer": "from ..ui import contract_records\n",
-            "ui/contract_records": "def load():\n    import PyQt5.QtGui as gui\n    from . import dock_window\n",
+            "contracts/tools": "from ..core import longer\nfrom . import artwork as records\n",
+            "core/longer": "from ..contracts import artwork\n",
+            "contracts/artwork": "def load():\n    import PyQt5.QtGui as gui\n    from ..ui import dock_window\n",
         })
         self.assertFalse(result.ok)
-        for part in ("contracts.py:2", "contract_records.py:2", "PyQt5.QtGui", "contract_records.py:3", "dock_window"):
+        for part in ("tools.py:2", "artwork.py:2", "PyQt5.QtGui", "artwork.py:3", "dock_window"):
             self.assertIn(part, result.detail)
         self.assertNotIn("longer.py", result.detail)
 
@@ -123,7 +132,7 @@ class _ReleasePolicyCases:
         for binding in ("PySide2", "PySide6", "PyQt6"):
             with self.subTest(binding=binding):
                 result = self._runner_sources(**{
-                    "ui/contracts": "TOOL_SPECS = {'one': ToolSpec('xytd_cam.modules.service', 'Service', ())}\n",
+                    "contracts/tools": "TOOL_SPECS = {'one': ToolSpec('xytd_cam.modules.service', 'Service', ())}\n",
                     "modules/service": f"def render():\n    from {binding} import QtCore\n",
                 })
                 self.assertFalse(result.ok)
@@ -131,7 +140,7 @@ class _ReleasePolicyCases:
 
     def test_runner_follows_registered_services_package_exports_and_unknown_conditions(self):
         result = self._runner_sources(**{
-            "ui/contracts": (
+            "contracts/tools": (
                 "alias = ToolSpec(module='xytd_cam.modules.second', class_name='Second', actions=())\n"
                 "TOOL_SPECS = {**{name: ToolSpec('xytd_cam.modules.service', 'Service', ()) for name in ids},\n"
                 "              'two': alias}\n"
@@ -147,27 +156,27 @@ class _ReleasePolicyCases:
 
     def test_runner_scans_package_initializers_and_production_branches_only(self):
         sources = {
-            "ui/contracts": (
+            "contracts/tools": (
                 "import typing as t\nfrom typing import TYPE_CHECKING as hints\n"
                 "if hints:\n    from PyQt5 import QtGui\n"
-                "if t.TYPE_CHECKING:\n    from . import dock_window\n"
+                "if t.TYPE_CHECKING:\n    from ..ui import dock_window\n"
                 "if t.TYPE_CHECKING and enabled:\n    import PyQt5\n"
-                "if __name__ == '__main__' and ('--preview' in argv or preview):\n    from . import preview\n"
-                "if __name__ == '__main__':\n    from . import preview\n"
-                "else:\n    from . import contract_records\n"
+                "if __name__ == '__main__' and ('--preview' in argv or preview):\n    from ..ui import preview\n"
+                "if __name__ == '__main__':\n    from ..ui import preview\n"
+                "else:\n    from . import artwork\n"
                 "def load():\n    from ..core import helper\n"
             ),
-            "ui/contract_records": "",
-            "core/helper": "from ..ui.contracts import LayerMeta\n",
+            "contracts/artwork": "",
+            "core/helper": "from ..contracts import LayerMeta\n",
             "ui/preview": "import PyQt5\n",
         }
         result = self._runner_sources(**sources)
         self.assertTrue(result.ok, result.detail)
         for name, body in (
-            ("ui/__init__", "import PyQt5\n"),
+            ("contracts/__init__", "import PyQt5\n"),
             ("core/helper", "from typing import TYPE_CHECKING\nif TYPE_CHECKING or enabled:\n    import PyQt5\n"),
             ("core/helper", "if __name__ == '__main__' or enabled:\n    import PyQt5\n"),
-            ("ui/contract_records", "from typing import TYPE_CHECKING\nif TYPE_CHECKING:\n    pass\nelse:\n    import PyQt5\n"),
+            ("contracts/artwork", "from typing import TYPE_CHECKING\nif TYPE_CHECKING:\n    pass\nelse:\n    import PyQt5\n"),
             ("app_runner", "if __name__ == '__main__':\n    import PyQt5\n"),
         ):
             with self.subTest(name=name):
@@ -185,7 +194,7 @@ class _ReleasePolicyCases:
             root = Path(tmp)
             package = root / "src" / "xytd_cam"
             (package / "core").mkdir(parents=True)
-            (package / "ui").mkdir()
+            (package / "contracts").mkdir()
             (package / "__init__.py").touch()
             (package / "modules").mkdir()
             (package / "modules" / "dock.py").write_text(dedent("""\
@@ -196,7 +205,7 @@ class _ReleasePolicyCases:
                 def create_rpc_service(name, bridge):
                     return object()
                 """), encoding="utf-8")
-            (package / "ui" / "contracts.py").write_text(dedent("""\
+            (package / "contracts" / "__init__.py").write_text(dedent("""\
                 from types import SimpleNamespace
                 class Service:
                     def run(self): ...

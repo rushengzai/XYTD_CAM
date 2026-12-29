@@ -17,7 +17,7 @@ from xytd_cam.core.step_naming import ROLE_EDIT, ROLE_PNL, is_step_role
 from xytd_cam.modules.export_format import (
     build_dxf_output_suffix, build_dxf_scale_suffix, is_scale_active,
 )
-from xytd_cam.ui.contracts import OutputDxfContext, OutputDxfRequest, OutputDxfResult
+from xytd_cam.contracts import OutputDxfContext, OutputDxfRequest, OutputDxfResult
 
 logger = logging.getLogger(__name__)
 
