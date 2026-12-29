@@ -15,8 +15,6 @@ from PyQt5.QtGui import QColor, QIcon, QPainter, QPixmap
 from PyQt5.QtWidgets import QAbstractScrollArea, QPushButton, QWidget
 
 from xytd_cam.core.step_naming import load_performance_mode, save_performance_mode
-from .icon_paint import _screen_dpr, make_vector_icon, render_vector_pixmap
-from .input_guards import install_unfocused_wheel_guard, repolish
 from .tokens import COLORS, MOTION
 
 _SPI_GETCLIENTAREAANIMATION = 0x1042
@@ -236,6 +234,8 @@ class _RefreshSpinController(QObject):
         self._apply_rotated_icon(self._angle)
 
     def _on_finished(self) -> None:
+        from .vector_icons import make_vector_icon
+
         self._angle = 0.0
         self._button.setIcon(
             make_vector_icon(
@@ -248,6 +248,8 @@ class _RefreshSpinController(QObject):
         self._button.setIconSize(QSize(self._size, self._size))
 
     def _apply_rotated_icon(self, angle: float) -> None:
+        from .vector_icons import _screen_dpr, render_vector_pixmap
+
         dpr = _screen_dpr()
         src = render_vector_pixmap(self._icon_name, size=self._size, color=COLORS.brand_fg, dpr=dpr)
         px = src.width()
@@ -498,3 +500,39 @@ class CollapsibleReveal(QWidget):
                 self._lock_child(full_h)
                 if self._anim.state() != QVariantAnimation.Running:
                     self.setFixedHeight(full_h)
+
+
+def repolish(widget: QWidget, **props: object) -> None:
+    """更新动态属性并刷新 Qt QSS 样式。"""
+    for key, value in props.items():
+        if widget.property(key) != value:
+            widget.setProperty(key, value)
+    style = widget.style()
+    if style is not None:
+        style.unpolish(widget); style.polish(widget)
+    widget.update()
+
+
+class PressAnimationMixin:
+    def _init_press_animation(self) -> None:
+        self._press_t = 0.0
+        self._press_anim = QVariantAnimation(self)
+        self._press_anim.setEasingCurve(QEasingCurve.OutCubic)
+        self._press_anim.valueChanged.connect(self._on_press_value)
+
+    def _on_press_value(self, value: object) -> None:
+        self._press_t = max(0.0, min(1.0, float(value)))
+        self.update()
+
+    def _animate_press(self, pressed: bool) -> None:
+        target = 1.0 if (pressed and self.isEnabled()) else 0.0
+        self._press_anim.stop()
+        dist = abs(target - self._press_t)
+        dur = motion_duration(MOTION.micro, ratio=0.8 * dist, min_ms=50) if (self.isVisible() and dist > 0.001) else 0
+        if dur > 0:
+            self._press_anim.setDuration(dur)
+            self._press_anim.setStartValue(self._press_t)
+            self._press_anim.setEndValue(target)
+            self._press_anim.start()
+        else:
+            self._on_press_value(target)

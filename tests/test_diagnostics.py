@@ -21,7 +21,7 @@ from xytd_cam.core.rpc_bridge import GenesisRpcBridge, RpcError, create_rpc_serv
 from xytd_cam.core.rpc_codec import encode_response
 from xytd_cam.ui.base_dialog import BaseToolDialog, build_error_dialog
 from xytd_cam.contracts import MakeDwgContext, MakeDwgRequest, MakeDwgResult, SmtBom
-from xytd_cam.ui.diagnostic_actions import new_task
+from xytd_cam.ui.diagnostic_center import new_task
 from xytd_cam.ui.diagnostic_center import DiagnosticCenter
 from xytd_cam.ui.dock_window import DockWindow
 from xytd_cam.ui.liquid_theme import get_theme_manager
@@ -351,7 +351,7 @@ class DiagnosticTests(unittest.TestCase):
         self.assertTrue(box.btn_export.isVisible())
         box.btn_copy.click()
         self.assertEqual(self.app.clipboard().text(), "失败\n内容")
-        with patch("xytd_cam.ui.diagnostic_actions.QFileDialog.getSaveFileName",
+        with patch("xytd_cam.ui.diagnostic_center.QFileDialog.getSaveFileName",
                    side_effect=[("", ""), (str(self.root / "导出"), "")]):
             box.btn_export.click()
             self.assertIn("未保存", box.note.text())
@@ -391,7 +391,7 @@ class DiagnosticTests(unittest.TestCase):
         center.category.setCurrentIndex(0)
         center.search.setText(row["id"].lower())
         self.assertIn(row["id"], center.detail.toPlainText())
-        with patch("xytd_cam.ui.diagnostic_actions.QFileDialog.getSaveFileName",
+        with patch("xytd_cam.ui.diagnostic_center.QFileDialog.getSaveFileName",
                    return_value=(str(self.root / "包.zip"), "")):
             center.btn_ok.click()
         self.assertTrue((self.root / "包.zip").is_file())

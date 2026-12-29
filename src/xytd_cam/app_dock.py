@@ -16,7 +16,7 @@ from PyQt5.QtCore import QTimer
 
 from xytd_cam.core.logging_utils import setup_logging
 from xytd_cam.core.diagnostics import prune_history, record
-from xytd_cam.ui.diagnostic_actions import new_task
+from xytd_cam.ui.diagnostic_center import new_task
 from xytd_cam.modules.dock import DockService
 from xytd_cam.ui.dock_window import DockWindow
 from xytd_cam.ui.tokens import APP_TITLE_DOCK

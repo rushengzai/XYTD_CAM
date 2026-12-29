@@ -261,7 +261,7 @@ class DrlReviewDialogTests(unittest.TestCase):
         window._toggle_select("f01")  # 本例需要明确手选，便于刷新后复测回执。
         window.dir_card.path_input.setText(str(self.root))
         report = {"saved": True, "id": "DRL-001"}
-        diagnostic = self.enterContext(patch("xytd_cam.ui.base_dialog.dialog_report", return_value=report))
+        diagnostic = self.enterContext(patch("xytd_cam.ui.diagnostic_center.dialog_report", return_value=report))
         execute = Mock(return_value=1)
         self.enterContext(patch.object(_ErrorDialog, "exec_", lambda dialog: execute(dialog)))
         show = self.enterContext(patch(_DIALOG + "show_drl_review"))
@@ -302,7 +302,7 @@ class DrlReviewDialogTests(unittest.TestCase):
                 show.assert_called_once_with(dialog, text)
                 dialog.btn_copy.click()
                 copy.assert_called_once_with("导出失败\n" + text)
-            with patch("xytd_cam.ui.base_dialog.export_feedback", return_value=("", None)) as export:
+            with patch("xytd_cam.ui.diagnostic_center.export_feedback", return_value=("", None)) as export:
                 dialog.btn_export.click()
                 export.assert_called_once_with(dialog, report)
             self.assertTrue(dialog.isVisible())

@@ -272,7 +272,7 @@ class UiSmokeTests(
             self.assertNotIn("防焊", content, f"发现已废弃术语“防焊”：{path}")
 
     def test_fengbian_mode_launch_and_preview(self):
-        from xytd_cam.ui.dock_launch import direct_launch_action
+        from xytd_cam.ui.dock_window import direct_launch_action
         from xytd_cam.ui.tool_skeleton_dialog import _DIRECT_EXEC_TOOLS
 
         service = _PreviewDockService()

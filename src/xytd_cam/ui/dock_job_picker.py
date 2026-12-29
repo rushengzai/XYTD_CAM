@@ -12,7 +12,7 @@ from PyQt5.QtWidgets import QComboBox, QFormLayout, QFrame, QLabel, QSizePolicy,
 from xytd_cam.core.rpc_bridge import RpcServiceProxy
 from .base_dialog import BaseToolDialog
 from xytd_cam.contracts import DockLaunchResult
-from .dock_launch import FENGBIAN_TOOLS
+from .tool_skeleton_dialog import FENGBIAN_TOOLS
 from .tokens import SPACING
 
 JobOptions = tuple[tuple[str, tuple[str, ...]], ...]

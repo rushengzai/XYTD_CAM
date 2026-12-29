@@ -17,7 +17,7 @@ from xytd_cam.contracts import MakeDwgLayoutPreview, MakeDwgRequest
 from .tokens import COLORS, FONTS, RADII, SPACING, module_version
 from .window_utils import ensure_qt_app
 
-from .makedwg_unit_editor import _UnitEditor
+from .makedwg_controls import _UnitEditor
 from .makedwg_preview_params import (
     _layout_summary_details, _layout_summary_title, _LayoutOptions, _MakedwgPreviewParams,
 )

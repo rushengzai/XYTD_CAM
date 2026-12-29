@@ -26,8 +26,9 @@ from .preview_checks import (
     _PreviewDeleteDupHoleService, _PreviewInstallerService, _PreviewLineCheckService,
     _PreviewOriginService, _PreviewRecorderService, _PreviewSlotAddOneService,
 )
-from .preview_drills import _PreviewDrillAnalysisService, _PreviewDrillResizeService
-from .preview_edits import _PreviewCharEditService, _PreviewCopperScriptService
+from .preview_tools import (
+    _PreviewCharEditService, _PreviewCopperScriptService, _PreviewDrillAnalysisService, _PreviewDrillResizeService,
+)
 
 
 __all__ = [

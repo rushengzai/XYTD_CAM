@@ -99,7 +99,7 @@
 1. **强制前台唤醒与置顶约定**：
    - 所有子功能弹窗与独立工具统一调用 [window_presentation.py](src/xytd_cam/ui/window_presentation.py) 的 `bring_to_front(widget)` 执行前台唤醒；Windows 10/11 沉浸深/浅标题栏与原生圆角（`apply_win10_window_chrome`）在 `BaseToolDialog.showEvent` / `_on_theme_changed`、通用错误/确认弹窗及 `apply_app_theme_stylesheet` 中自动同步；
    - **工作台主窗口（`XYTD_Dock`）与悬浮球均默认始终置顶**；工作台顶栏与所有业务模块弹窗（`BaseToolDialog`）、需求采集器（`RecorderWindow`）均不放置冗余的「置顶」图钉按钮。
-2. **自绘轻量交互组件与矢量图标**　参见[通用对话框](src/xytd_cam/ui/base_dialog.py)、[图标绘制](src/xytd_cam/ui/icon_paint.py)、[虚拟化选层](src/xytd_cam/ui/layer_virtual_list.py)和[窗口动效](src/xytd_cam/ui/window_effects.py)。
+2. **自绘轻量交互组件与矢量图标**　参见[通用对话框](src/xytd_cam/ui/base_dialog.py)、[图标绘制](src/xytd_cam/ui/vector_icons.py)、[虚拟化选层](src/xytd_cam/ui/layer_virtual_list.py)和[窗口动效](src/xytd_cam/ui/window_effects.py)。
    - **单色矢量图标工厂**：零 `QtSvg` 依赖 `QPainter` 抗锯齿绘制（`1.5px` 统一描边），覆盖工作台操作键（换肤调色盘、深浅切换、收起为悬浮球、关闭）、分组箭头、下拉框及数值微调框箭头；图标磁盘缓存优先落在 `XYTD_ICON_CACHE_DIR` / `%LOCALAPPDATA%/XYTD_CAM/icon_cache`（见 [vector_icons.py](src/xytd_cam/ui/vector_icons.py)），不污染源码根；刷新按钮挂载 `install_refresh_spin` 点击顺滑 360° 旋转反馈；
    - `LayerSelectCard` / `LayerSelectRow` 与 `DrillLayerCheckBox`：`LayerSelectCard` 默认通过 [layer_virtual_list.py](src/xytd_cam/ui/layer_virtual_list.py)（`QListView` + `QAbstractListModel` + `QStyledItemDelegate`）承接大层表零卡顿虚拟化渲染与搜索过滤；传统行组件共享 `paint_animated_checkbox` 统一勾选手感，悬停稳不抖动，行底色、左侧竖条与复选框底色/底厚随进度同步 `lerp_color` 过渡，点击带按下 `0.96` 微缩、峰值 `1.06` 阻尼轻弹与 `QPainterPath` 一笔画渐绘对勾；
    - `AnimatedSwitch`：抗锯齿 `QPainter` 滑块开关（`OutBack` 轻过冲 + 按住平滑横向拉伸 + 打断按剩余路程缩时），嵌入无框 `ToggleOptionRow`（悬停/选中底色平滑过渡，支持 Tab/Space 键盘切换、焦点框与禁用灰态）；
@@ -120,7 +120,7 @@
    - **Liquid Theme Reveal（液体主题揭示）**：默认节奏收紧至 `820ms`，采用全顺时针 `Qt.WindingFill` 合并路径稳跑高帧率，并同步联动所有已打开窗口的 Windows 10/11 深/浅沉浸标题栏；
    - 功能项悬停**稳不抖动**（仅柔底浮起 + 左侧松绿竖条 `14px → 20px` 平滑伸展），工具启动加载态展示 `12px` 抗锯齿松绿旋转 Spinner，底部 Genesis 状态点仅在离线→在线瞬间触发单次扩散微脉冲（随后静止）。
 4. **快捷键约定**：
-   - 按钮仅在按 `Tab` 或 `Shift+Tab` 切入时显示焦点描边。鼠标点击后移开、弹窗关闭或控件禁用导致焦点自动转移时，不保留焦点描边。保留原有悬停、按下、选中和无边框样式，按钮仍可用空格键触发。见[焦点事件处理](src/xytd_cam/ui/input_guards.py)和[按钮样式](src/xytd_cam/ui/stylesheet_actions.py)。
+   - 按钮仅在按 `Tab` 或 `Shift+Tab` 切入时显示焦点描边。鼠标点击后移开、弹窗关闭或控件禁用导致焦点自动转移时，不保留焦点描边。保留原有悬停、按下、选中和无边框样式，按钮仍可用空格键触发。见[焦点事件处理](src/xytd_cam/ui/window_utils.py)和[按钮样式](src/xytd_cam/ui/stylesheet_actions.py)。
    - 子功能弹窗支持主键盘 `Ctrl+Return` 与小键盘 `Ctrl+Enter` 触发主操作；`Esc` 采用分层退避（优先取消展开的内联确认条 → 其次清空当前聚焦的搜索框 → 最后关闭窗口），并屏蔽输入框内普通回车误触发提交（见 [base_dialog.py](src/xytd_cam/ui/base_dialog.py)）。
 
 ---

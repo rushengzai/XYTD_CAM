@@ -14,7 +14,7 @@ from xytd_cam.core.rpc_bridge import GenesisRpcBridge, create_rpc_service
 from xytd_cam.core.rpc_codec import decode_request, encode_response
 from xytd_cam.ui.dock_window import DockWindow
 from xytd_cam.ui.line_check_window import LineCheckWindow
-from xytd_cam.ui.line_cleanup import LineCleanupThread, wait_for_line_cleanup
+from xytd_cam.ui.line_check_window import LineCleanupThread, wait_for_line_cleanup
 
 if __package__:
     from .rpc_transport_cases import scoped_context
@@ -224,7 +224,7 @@ class LineCleanupTests(unittest.TestCase):
 
     def test_failed_cleanup_is_logged_once_and_not_retried(self):
         clear = Mock(side_effect=OSError("gateway offline"))
-        with self.assertLogs("xytd_cam.ui.line_cleanup", level="WARNING") as logs:
+        with self.assertLogs("xytd_cam.ui.line_check_window", level="WARNING") as logs:
             worker = LineCleanupThread(target=clear)
             worker.start()
             wait_for_line_cleanup()

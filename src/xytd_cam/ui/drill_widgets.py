@@ -11,9 +11,8 @@ from PyQt5.QtWidgets import QFrame, QHBoxLayout, QLabel, QWidget
 from xytd_cam.contracts import DrillResizeLayerInfo, SlotLayerInfo
 from .dialog_prompts import InlineConfirmBar
 from .layer_controls import paint_animated_checkbox
-from .press_animation import PressAnimationMixin
 from .tokens import COLORS, MOTION, RADII, SPACING
-from .window_effects import lerp_color, motion_duration
+from .window_effects import PressAnimationMixin, lerp_color, motion_duration
 
 
 class DrillConfirmMixin:

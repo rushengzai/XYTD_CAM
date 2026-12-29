@@ -16,12 +16,12 @@ from .base_dialog import BaseToolDialog, CopyButton
 from xytd_cam.contracts import COPPER_TOOLS, DockLaunchResult, DockToolItem
 from .dialog_layout import _ElidedStatusLabel
 from .dialog_prompts import StatusBanner
-from .dock_launch import FENGBIAN_TOOLS
 from .liquid_theme import get_theme_manager
 from .line_check_placement import _centered, _fit, place_line_dialog, place_tool_dialog
 from .tokens import COLORS, RADII, SPACING, module_version
 from .window_utils import apply_win10_window_chrome, bring_to_front
 
+FENGBIAN_TOOLS = ("fengbian_pnl", "fengbian_mesh_pnl", "fengbian_set")
 _DIRECT_EXEC_TOOLS = frozenset((*FENGBIAN_TOOLS, "select_pad", "delete_plus_layers"))
 _LINE_TOOLS = ("line_check", "analyze_width_spacing")
 SKELETON_SHOW_DELAY_MS = 180

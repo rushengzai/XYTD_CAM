@@ -6,7 +6,7 @@ from types import SimpleNamespace
 from xytd_cam.contracts import (
     FengbianContext, FengbianLayerStatus, FengbianRequest, LayerMeta, OriginContext, OriginRequest, OriginResult,
 )
-from xytd_cam.ui.dock_launch import direct_launch_action, launch_progress
+from xytd_cam.ui.dock_window import direct_launch_action, launch_progress
 
 
 class DockLaunchTests(unittest.TestCase):

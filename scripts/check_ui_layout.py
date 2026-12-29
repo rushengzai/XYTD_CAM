@@ -211,8 +211,7 @@ def _preview_window(services, tool):
 
 def _check_viewport(report, app, area, theme, output, tools=TOOLS):
     from PyQt5.QtCore import QEvent, Qt
-    from xytd_cam.ui.dock_launch import LINE_TOOLS
-    from xytd_cam.ui.dock_window import DockWindow
+    from xytd_cam.ui.dock_window import LINE_TOOLS, DockWindow
     from xytd_cam.ui.line_check_placement import place_line_dialog, place_tool_dialog
     from xytd_cam.ui.preview import _PreviewDockService
 

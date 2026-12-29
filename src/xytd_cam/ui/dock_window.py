@@ -9,8 +9,10 @@ import sys
 import threading
 from collections import OrderedDict
 from contextlib import suppress
+from ctypes import wintypes
 from typing import Any, Dict, List, Optional, Set, Tuple
 
+from PyQt5 import sip
 from PyQt5.QtCore import QEvent, QPoint, Qt, QTimer, pyqtSignal
 from PyQt5.QtGui import QKeySequence
 from PyQt5.QtWidgets import QShortcut, QWidget
@@ -20,18 +22,16 @@ from xytd_cam.core.job_scope import JobChoiceRequired
 from xytd_cam.core.step_naming import STEP_ROLES
 from xytd_cam.contracts import (
     COPPER_TOOLS, GEOMETRY_TOOLS, OPERATION_TOOLS, DockLaunchResult, DockToolItem, FENGBIAN_TITLES,
-    FengbianRequest, GenesisConnectionStatus, OriginRequest,
+    FengbianRequest, GenesisConnectionStatus, OriginRequest, OriginResult,
 )
-from .diagnostic_actions import new_task
+from .diagnostic_center import new_task
 from .dock_ball import _FloatingBallWidget
 from .dock_controls import _ToolCardButton
-from .dock_display import DockDisplay
 from .dock_job_picker import JobChoice, JobPickerDialog, TargetPickerMixin
-from .dock_launch import FENGBIAN_TOOLS, LINE_TOOLS, RESUME_TOOLS, direct_launch_action, launch_progress
 from .dock_layout import _DockLayout
 from .dock_menu import _DockMenu, _PREVIOUS_GROUP_NAMES
 from .dock_status import _DockStatus, _restore_line_check_context
-from .line_cleanup import wait_for_line_cleanup
+from .line_check_placement import DisplayBinding, place_line_dialog
 from .liquid_theme import (
     LiquidThemeController, get_theme_manager,
     load_dock_prefs as _load_dock_prefs, save_dock_prefs as _save_dock_prefs,
@@ -39,12 +39,128 @@ from .liquid_theme import (
 from .step_naming_dialog import StepNamingDialog
 from .tokens import APP_TITLE_DOCK, THEME_DARK
 from .tool_skeleton_dialog import (
-    SKELETON_SHOW_DELAY_MS, _DIRECT_EXEC_TOOLS, _DockSkeletonMixin, _ToolLoadingSkeletonDialog,
+    FENGBIAN_TOOLS, SKELETON_SHOW_DELAY_MS, _DIRECT_EXEC_TOOLS, _LINE_TOOLS,
+    _DockSkeletonMixin, _ToolLoadingSkeletonDialog,
     align_dialog_to_skeleton, attach_modeless_cleanup,
 )
 from .window_utils import bring_to_front, ensure_qt_app, queue_dock_wake
 
 __all__ = ["DockLaunchResult", "DockToolItem", "DockWindow", "GenesisConnectionStatus", "StepNamingDialog"]
+
+RESUME_TOOLS = ("prepare_origin", "makedwg", "makedwg_smt")
+LINE_TOOLS = ("line_check", "analyze_width_spacing")
+
+
+def launch_progress(tool_id, progress):
+    """在线程启动前复制当前工具的进度。空线检记忆仍须等待清理。"""
+    if tool_id in RESUME_TOOLS:
+        return tuple(progress), None
+    if tool_id in LINE_TOOLS:
+        return (), dict(progress)
+    return (), None
+
+
+def direct_launch_action(tool_id: str, context) -> FengbianRequest | OriginRequest | OriginResult | None:
+    """普通 load_context 后返回待执行请求、即时结果或 None（打开窗体）。
+
+    支持 run_if_ready 的封边服务已经自行判断，不能在这里二次发起执行。
+    """
+    if tool_id in FENGBIAN_TOOLS:
+        if not getattr(context, "missing_layers", ()) and getattr(context, "active_pairs", ()):
+            return FengbianRequest(context.job, context.step, context.mode)
+    elif tool_id == "select_pad":
+        if context.ready and context.work_layer:
+            return OriginRequest(context.job, context.step, tool_id, layers=(context.work_layer,))
+        return OriginResult(False, context.error_message or "请先指定工作层。")
+    elif tool_id == "delete_plus_layers" and context.ready:
+        from xytd_cam.modules.origin.common import plus_layers
+        if not plus_layers(context.layers):
+            return OriginResult(True, "当前料号没有以三个加号结尾的图层。")
+    return None
+
+
+_WM_DPICHANGED = 0x02E0
+
+
+class DockDisplay(DisplayBinding):
+    def __init__(self, dock):
+        super().__init__(dock, 80)
+        self._metrics = None
+        self._dpi_pending = False
+
+    def native_event(self, event_type, message):
+        if event_type == b"windows_generic_MSG" and wintypes.MSG.from_address(int(message)).message == _WM_DPICHANGED:
+            self._dpi_pending = True
+            self.schedule()
+
+    def _bind(self):
+        window = self.parent().windowHandle()
+        if window is None:
+            return None
+        return self._bind_window(window)
+
+    @staticmethod
+    def _snapshot(screen):
+        return screen.name(), screen.availableGeometry(), screen.devicePixelRatio()
+
+    def shown(self):
+        screen = self._bind()
+        if screen is not None and self._metrics is None:
+            self._metrics = self._snapshot(screen)
+        else:
+            self.schedule()
+
+    def _fit_dialogs(self, screen, *, display_changed=False):
+        # 原生窗与工作台分别换算 DPI，旧位置可能遮住重试或关闭。只移动同屏有冲突的窗。
+        dock = self.parent()
+        area, panel = screen.availableGeometry(), dock.frameGeometry()
+        for loading, windows in ((True, dock._skeleton_windows), (False, dock._open_windows)):
+            for key, window in tuple(windows.items()):
+                dialog = window if isinstance(window, QWidget) else getattr(window, "dialog", None)
+                if not isinstance(dialog, QWidget) or sip.isdeleted(dialog) or not dialog.isVisible():
+                    continue
+                if not loading and key not in _LINE_TOOLS:
+                    # 仅为原生 DPI 通知补一次复查。工作台拖动或唤醒时保留普通窗的停放位置。
+                    display = getattr(dialog, "_tool_display", None)
+                    if display_changed and display is not None and dialog.screen() == screen:
+                        display.schedule()
+                    continue
+                if (dialog.isMinimized() or dialog.isMaximized() or dialog.isFullScreen()
+                        or dialog.screen() != screen):
+                    continue
+                frame = dialog.frameGeometry()
+                if panel.intersects(frame) or not area.contains(frame):
+                    place_line_dialog(dialog, dock, screen, frame.topLeft(), loading=loading)
+
+    def _sync(self):
+        dock = self.parent()
+        if (dock._closed or dock._collapsed or dock._drag_offset is not None
+                or not dock.isVisible() or dock.isMinimized()):
+            return
+        screen = self._bind()
+        if screen is None or not screen.availableGeometry().isValid():
+            return
+        metrics = self._snapshot(screen)
+        if not self._dpi_pending and metrics == self._metrics:
+            # 同屏拖动松手或从悬浮球唤醒时，工作台也可能换了位置。
+            self._fit_dialogs(screen)
+            return
+        scale_changed = self._dpi_pending or (self._metrics and metrics[-1] != self._metrics[-1])
+        self._metrics, self._dpi_pending = metrics, False
+        # Qt 5 的后备缓冲按逻辑尺寸复用。缩放变化但目标尺寸相同时，
+        # 先同步绘制一次不同高度，确保下一帧按新物理像素重建缓冲。
+        if scale_changed and (dock.width(), dock.height()) == dock._expanded_size(screen):
+            dock.resize(dock.width(), dock.height() - 1)
+            dock.repaint()
+        dock._apply_geometry(screen)
+        self._fit_dialogs(screen, display_changed=True)
+        dock.update()
+
+
+def wait_for_line_cleanup() -> None:
+    from .line_check_window import wait_for_line_cleanup as wait_for_cleanup
+    wait_for_cleanup()
+
 
 _WINDOW_FACTORY_SPECS: Dict[str, Tuple[str, str]] = {
     "makedwg": (".makedwg_window", "MakeDwgWindow"),

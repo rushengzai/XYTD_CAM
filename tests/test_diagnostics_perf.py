@@ -13,7 +13,7 @@ from unittest.mock import patch
 from xytd_cam import app_dock
 from xytd_cam.core import diagnostics as diag
 from xytd_cam.core.logging_utils import setup_logging
-from xytd_cam.ui.diagnostic_actions import new_task
+from xytd_cam.ui.diagnostic_center import new_task
 from tests.temp_paths import temp_dir
 
 

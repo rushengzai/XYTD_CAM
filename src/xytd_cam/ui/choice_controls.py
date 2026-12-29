@@ -10,9 +10,8 @@ from PyQt5.QtGui import QColor, QCursor, QPainter, QPen
 from PyQt5.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QSizePolicy, QVBoxLayout, QWidget
 
 from .liquid_theme import get_theme_manager
-from .press_animation import PressAnimationMixin
 from .tokens import COLORS, MOTION, RADII, SPACING
-from .window_effects import lerp_color, motion_duration
+from .window_effects import PressAnimationMixin, lerp_color, motion_duration
 
 
 class AnimatedSwitch(PressAnimationMixin, QWidget):

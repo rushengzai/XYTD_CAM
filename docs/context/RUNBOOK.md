@@ -17,9 +17,9 @@ $env:XYTD_THEME_PREFS_PATH = Join-Path $PWD "build/test-$([guid]::NewGuid())/doc
 .venv312\Scripts\python.exe scripts/check_release.py
 ```
 
-查看用例汇总及退出码。[发布检查](../../scripts/check_release.py)为各检查子进程分配独立临时偏好路径。默认执行 **10 项**检查：8 项静态检查（禁用词、版本与工具登记、循环导入、Runner 的 Qt 依赖、打包隐式导入、项目文档链接与锚点、RPC 契约及宿主操作限制）+ 分组单元测试（`unit_tests`）+ 离屏 UI 布局与 Token 巡检（`ui_layout`）；加 `--check-dist --build-record <文件> --strict-git` 时共 **12 项**。日常开发可先跑 `--fast`（8 项静态检查 + 核心与改动相关单测，≤ 30s，不可与 `--skip-tests` / `--check-dist` 同用）；纯后端验证可传 `--skip-ui` 仅跳过 `ui_layout`，`--skip-tests` 同时跳过 `unit_tests` 与 `ui_layout`（仅跑 8 项静态检查）。失败时按检查名定位[对应测试](../../tests/test_check_release.py)。
+查看用例汇总及退出码。[发布检查](../../scripts/check_release.py)为各检查子进程分配独立临时偏好路径。默认执行 **14 项**检查：12 项静态检查（禁用词、版本与工具登记、循环导入、Runner 的 Qt 依赖、打包隐式导入、项目文档链接与锚点、RPC 契约、宿主操作限制及[四项架构门禁](../../AGENTS.md#架构分层与门禁铁律)）+ 分组单元测试（`unit_tests`）+ 离屏 UI 布局与 Token 巡检（`ui_layout`）；加 `--check-dist --build-record <文件> --strict-git` 时共 **16 项**。日常开发可先跑 `--fast`（12 项静态检查 + 核心与改动相关单测，≤ 30s，不可与 `--skip-tests` / `--check-dist` 同用）；纯后端验证可传 `--skip-ui` 仅跳过 `ui_layout`，`--skip-tests` 同时跳过 `unit_tests` 与 `ui_layout`（仅跑 12 项静态检查）。失败时按检查名定位[对应测试](../../tests/test_check_release.py)。
 
-2026-12-28 核对 Runner 依赖。收到 `runner_no_qt` 报错时，沿[导入检查](../../scripts/release_imports.py)给出的最短路径和行号排查。扫描从 Runner、RPC 和注册服务开始，包含函数内导入，排除可确定的类型检查和被导入模块的独立预览分支。若报 `hiddenimports_sync`，单独核对[套件清单](../../scripts/build_installer.py)的 `runner_ui` 与允许的共享模块、源码及重复项。检查 `a_runner` 按包名直接展开 `runner_ui`、`modules` 和 `core`，各一次。不要在清单外拼入 Qt 或窗口。调整服务登记方式时，用[独立解释器自检](../../tests/test_runner_geometry.py)比对静态扫描起点与实际加载的服务。仅运行静态检查不能覆盖任意动态导入。
+2026-12-28 核对 Runner 依赖。收到 `runner_no_qt` 报错时，沿[导入检查](../../scripts/release_imports.py)给出的最短路径和行号排查。扫描从 Runner、RPC 和注册服务开始，包含函数内导入，排除可确定的类型检查和被导入模块的独立预览分支。若报 `hiddenimports_sync`，单独核对[套件清单](../../scripts/build_installer.py)的 `runner_ui` 与允许的共享模块、源码及重复项。检查 `a_runner` 按包名直接展开 `runner_ui`、`contracts`、`modules` 和 `core`，各一次。不要在清单外拼入 Qt 或窗口。调整服务登记方式时，用[独立解释器自检](../../tests/test_runner_geometry.py)比对静态扫描起点与实际加载的服务。仅运行静态检查不能覆盖任意动态导入。
 
 钻带独立机台的测试路径、离线回放、整批实导与停批处理见[机台开发专属](../../机台开发专属.md)。
 
@@ -32,7 +32,7 @@ $env:XYTD_THEME_PREFS_PATH = Join-Path $PWD "build/test-$([guid]::NewGuid())/doc
 
 ## 提交检查
 
-2026-12-29 核验 Windows 开发环境。[代码检查](../../scripts/lint.py)以整个文件为单位，采用 **500 行软告警（`W500`）/ 650 行硬上限阻断（`L650`）** 及 **单函数 90 行软告警（`W901`）**，均按物理行计（含注释、空行和末行）。旧文件同样适用。代码扩展名见脚本中的 `CODE`，覆盖本项目 Python、MJS、CMD 和 Git 钩子。超过硬上限、行尾空白、缺少末尾换行、疑似合并冲突标记以及当前解释器报告的 Python 编译错误均报错。检查不改写文件。
+2026-12-29 核验 Windows 开发环境。[代码检查](../../scripts/lint.py)以整个文件为单位，采用 源码 **800 行软告警 / 1000 行硬上限**（`W800` / `L1000`），`tests/` 文件 **1000 / 1500 行**（`W1000` / `L1500`），均按物理行计（含注释、空行和末行）。Python 单函数 **90 行软告警 / 180 行硬上限**（`W901` / `L180`），测试函数仅告警，`_STYLE_FUNC_EXEMPT` 所列的 `action_styles` 和 `input_styles` 豁免函数行限。旧文件同样适用。代码扩展名见脚本中的 `CODE`，覆盖本项目 Python、MJS、CMD 和 Git 钩子。超过硬上限、行尾空白、缺少末尾换行、疑似合并冲突标记以及当前解释器报告的 Python 编译错误均报错。检查不改写文件。
 
 - 仅在 Git 提交时自动运行 lint，错误显示在提交输出中。保存文件时不检查，也不弹窗。
 - [提交钩子](../../.githooks/pre-commit)由 Git 的 `sh` 执行：先检查仓库根是否存在 `.agent_no_commit` 锁文件及是否启用 `XYTD_PROTECT_MAIN=1`（命中即阻断直提 `main`），再检查项目解释器，仅在文件不存在时回退 `py -3.12`。无法启动、版本或位数不符时阻止提交，见[解释器选择测试](../../tests/test_pre_commit.py)。
@@ -45,11 +45,11 @@ $env:XYTD_THEME_PREFS_PATH = Join-Path $PWD "build/test-$([guid]::NewGuid())/doc
 
 1. 先运行 `.venv312\Scripts\python.exe scripts/sync_docs.py` 只读预览。[影响分析](../../scripts/doc_impact.py)分别列出暂存、未暂存及未跟踪改动，按工具行、规格链接和共享服务提示复核范围。文档内容按 HEAD 与当前磁盘比较。Git 识别的改名列出两端，否则分别看删除和新增。仅日期时间或空白变化不能证明同步。
 2. 比较一段已提交工作用 `.venv312\Scripts\python.exe scripts/sync_docs.py --base 32e71cc`，按需换成本地提交。仅影响分析改为从该提交比到 HEAD，静态检查始终读取当前目录。无 Git 时仍做静态检查，按提示人工核对范围。基线无效先检查提交是否在本地。
-3. 对照[版本定义](../../src/xytd_cam/ui/tokens.py)和[工具注册](../../src/xytd_cam/modules/dock.py)核实差异后，运行 `.venv312\Scripts\python.exe scripts/sync_docs.py --write`，再做一次只读预览。只改 README 组件表的版本、产物路径和工具表按 ID 定位的名称、分组、版本。工具增删、重复 ID、表结构不明、链接失效或读写间文件变化时先人工核实，保留原有改动，重新预览。写入用同目录临时文件替换，无差异时不写。
+3. 对照[版本与工具注册](../../src/xytd_cam/contracts/tools.py)和[工作台分组](../../src/xytd_cam/modules/dock.py)核实差异后，运行 `.venv312\Scripts\python.exe scripts/sync_docs.py --write`，再做一次只读预览。只改 README 组件表的版本、产物路径和工具表按 ID 定位的名称、分组、版本。工具增删、重复 ID、表结构不明、链接失效或读写间文件变化时先人工核实，保留原有改动，重新预览。写入用同目录临时文件替换，无差异时不写。
 4. 按源码、测试及确认的工艺定点修订说明。检查失败处理、受影响的实机清单和风险。迁移时对照原文核实表格、示例、链接目标和验收范围。仅重构、测试或注释变化可用 `--reason "仅调整测试夹具，入口和工艺不变"` 输出人工说明，交付时保留判断依据。该参数不写记录、不豁免错误。文档改过仍须人工核实语义。脚本不改历史测试数、验收勾选或发布结论。
 5. 运行 `git diff --check`、`git status --short`，另查新增文件与已暂存内容。最后执行上节全量测试和默认发布检查。
 
-**默认门禁**　`.venv312\Scripts\python.exe scripts/check_release.py`（以及 `--skip-tests` / `--skip-ui`）均只读执行 `version_sync` 和 `readme_links` 等 8 项静态检查，无需 Git 差异。前者按 ID 逐项核验登记及两种组件产物名。后者扫描 README、AGENTS、PROJECT_INDEX、design 及 `docs/context/`（含历史）、`specs/` 下的 Markdown，按引用文件所在位置查本地路径和 Markdown 标题锚点。使用常规行内链接和井号标题，重复标题依次加 `-1`、`-2`。不访问外部网址。影响分析和人工复核由开发助手另行执行。
+**默认门禁**　`.venv312\Scripts\python.exe scripts/check_release.py`（以及 `--skip-tests` / `--skip-ui`）均只读执行 `version_sync` 和 `readme_links` 等 12 项静态检查，无需 Git 差异。前者按 ID 逐项核验登记及两种组件产物名。后者扫描 README、AGENTS、PROJECT_INDEX、design 及 `docs/context/`（含历史）、`specs/` 下的 Markdown，按引用文件所在位置查本地路径和 Markdown 标题锚点。使用常规行内链接和井号标题，重复标题依次加 `-1`、`-2`。不访问外部网址。影响分析和人工复核由开发助手另行执行。
 
 **退出码**　0 表示静态检查通过或指定写入完成，人工待核实项不影响退出码。1 表示检查失败、预览发现待同步字段或写入失败，按文件、行号或 ID 处理。2 表示命令行参数错误。回归用例见[发布检查测试](../../tests/test_check_release.py)与[影响分析测试](../../tests/test_doc_impact.py)。
 

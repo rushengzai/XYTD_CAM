@@ -13,7 +13,7 @@ from PyQt5.QtWidgets import (
     QApplication, QComboBox, QPushButton, QScrollArea, QSpinBox, QVBoxLayout, QWidget,
 )
 
-from xytd_cam.ui import dock_controls, input_guards, window_effects
+from xytd_cam.ui import dock_controls, window_utils, window_effects
 from xytd_cam.ui.compact_tool_body import _wrap_body
 from xytd_cam.contracts import DockToolItem
 from xytd_cam.ui.dock_controls import _ToolCardButton
@@ -173,9 +173,9 @@ class UiScrollPerfTests(unittest.TestCase):
 
     def test_single_app_guard_for_wheel_forwarding_and_tab_focus(self):
         guard = self.app.property("_xytd_wheel_guard")
-        self.assertIsInstance(guard, input_guards._AppInputGuardFilter)
-        self.assertIs(input_guards.install_unfocused_wheel_guard(self.app), guard)
-        guards = [obj for obj in self.app.children() if isinstance(obj, input_guards._AppInputGuardFilter)]
+        self.assertIsInstance(guard, window_utils._AppInputGuardFilter)
+        self.assertIs(window_utils.install_unfocused_wheel_guard(self.app), guard)
+        guards = [obj for obj in self.app.children() if isinstance(obj, window_utils._AppInputGuardFilter)]
         self.assertEqual(guards, [guard])
         area = QScrollArea()
         area.resize(260, 200)

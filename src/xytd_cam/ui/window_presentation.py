@@ -13,7 +13,7 @@ from PyQt5.QtCore import Qt, QTimer
 from PyQt5.QtGui import QPixmap
 from PyQt5.QtWidgets import QApplication, QWidget
 
-from .icon_paint import _screen_dpr
+from .vector_icons import _screen_dpr
 from .tokens import THEME_DARK, ThemeSpec, build_app_stylesheet, get_active_theme, get_active_theme_spec, normalize_theme
 from .vector_icons import ensure_qss_arrow_icons
 

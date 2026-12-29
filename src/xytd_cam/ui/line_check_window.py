@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import os
 import sys
+import threading
 from datetime import datetime
 from time import perf_counter
 from typing import Any, Dict, Optional, Set, Tuple
@@ -19,12 +20,28 @@ from xytd_cam.contracts import (
 )
 from .line_check_layout import _LineCheckLayout, _LineLayerRow
 from .line_check_report import _KINDS, _LineCheckReport
-from .line_cleanup import LineCleanupThread
 from .tokens import module_version
 from .window_utils import ensure_qt_app, shake_widget
 
 __all__ = ["LineCheckContext", "LineCheckRequest", "LineCheckResult", "LineCheckWindow"]
 logger = logging.getLogger(__name__)
+
+
+class LineCleanupThread(threading.Thread):
+    """在工作台退出和下一次打开线检时，只等待已启动的线检收尾。"""
+
+    def run(self) -> None:
+        try:
+            super().run()
+        except Exception:
+            logging.getLogger(__name__).warning("线检收尾未确认完成：%s", self.name, exc_info=True)
+
+
+def wait_for_line_cleanup() -> None:
+    # 只在后台加载或 Qt 事件循环结束后调用，不能阻塞 closeEvent。
+    for worker in threading.enumerate():
+        if isinstance(worker, LineCleanupThread) and worker is not threading.current_thread():
+            worker.join()
 
 
 class LineCheckWindow(_LineCheckLayout, _LineCheckReport, BaseToolDialog):

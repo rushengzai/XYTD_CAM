@@ -70,14 +70,14 @@ assets.extend((str(src / 'xytd_cam/modules/drl' / name), 'xytd_cam/modules/drl')
               for name in ('drl_machine_hook.py', 'drl_machine.py', 'drl_machine_input.py'))
 contracts = ('artwork', 'copper', 'drill', 'exports', 'tools')
 ui = (
-    'diagnostic_actions', 'diagnostic_center',
-    'char_controls', 'copper_script_layout', 'makedwg_preview_params', 'makedwg_unit_editor',
-    'icon_paint', 'input_guards', 'installer_layout', 'liquid_geometry', 'origin_layout', 'recorder_layout',
-    'align_frame_diagram', 'align_frame_layout', 'dock_ball', 'dock_controls', 'dock_display', 'dock_layout',
-    'dock_launch', 'dock_menu', 'dock_status',
+    'diagnostic_center',
+    'char_controls', 'copper_script_layout', 'makedwg_preview_params',
+    'installer_layout', 'liquid_geometry', 'origin_layout', 'recorder_layout',
+    'align_frame_diagram', 'align_frame_layout', 'dock_ball', 'dock_controls', 'dock_layout',
+    'dock_menu', 'dock_status',
     'endhole_diagram', 'endhole_layout', 'line_check_layout', 'line_check_report', 'line_check_state', 'makedwg_controls',
     'makedwg_panels', 'makedwg_progress', 'mark_smt_diagram', 'mark_smt_layout', 'output_dxf_layout',
-    'press_animation', 'preview_artwork', 'preview_checks', 'preview_drills', 'preview_edits', 'preview_exports',
+    'preview_artwork', 'preview_checks', 'preview_tools', 'preview_exports',
     'slot_add_one_layout', 'step_naming_dialog', 'stretch_edge_canvas', 'stretch_edge_layout',
     'stretch_edge_paint',
     'dock_window', 'dock_job_picker', 'makedwg_window', 'makedwg_smt_window', 'makedwg_preview', 'makedwg_rules_dialog',
@@ -86,13 +86,13 @@ ui = (
     'output_drl_window', 'drl_review_dialog', 'align_frame_window', 'add_mark_smt_window',
     'stretch_edge_window', 'gold_area_window', 'slot_add_one_window', 'delete_dup_hole_window',
     'drill_widgets', 'drill_resize_window',
-    'line_check_window', 'line_check_placement', 'compact_tool_body', 'line_cleanup', 'origin_window', 'origin_diagram',
+    'line_check_window', 'line_check_placement', 'compact_tool_body', 'origin_window', 'origin_diagram',
     'base_dialog', 'export_widgets', 'window_utils', 'tokens', 'theme_palette', 'theme_dialog', 'liquid_theme',
-    'choice_controls', 'dialog_layout', 'dialog_prompts', 'dialog_tasks', 'layer_controls', 'layer_virtual_list',
+    'choice_controls', 'dialog_layout', 'dialog_prompts', 'layer_controls', 'layer_virtual_list',
     'tool_skeleton_dialog', 'window_presentation',
     'stylesheet_inputs', 'stylesheet_actions', 'vector_icons', 'window_effects',
     'drill_resize_cards', 'drill_resize_layout', 'drill_resize_rows', 'output_drl_layout', 'output_gerber_layout',
-    'output_drl_selection', 'copper_script_window', 'char_edit_window',
+    'copper_script_window', 'char_edit_window',
 )
 modules = (
     'drl.drl_machine_hook', 'drl.drl_machine', 'drl.drl_machine_input', 'drl.drl_machine_site',
