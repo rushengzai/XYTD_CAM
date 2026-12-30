@@ -9,7 +9,7 @@ from unittest import mock
 
 from PyQt5 import sip
 from PyQt5.QtCore import QEvent, QPoint, QPointF, QRect, Qt, pyqtSignal
-from PyQt5.QtGui import QColor, QKeyEvent, QMouseEvent
+from PyQt5.QtGui import QColor, QFontMetrics, QKeyEvent, QMouseEvent, QPainter
 from PyQt5.QtTest import QTest
 from PyQt5.QtWidgets import QApplication, QDialog, QMenu, QPushButton, QScrollArea
 
@@ -18,7 +18,7 @@ from xytd_cam.ui.dock.dock_job_picker import JobPickerDialog
 from xytd_cam.ui.dock.dock_window import DockWindow
 from xytd_cam.ui.theme.liquid_theme import get_theme_manager
 from xytd_cam.ui.previews.preview import _PreviewDockService
-from xytd_cam.ui.theme.tokens import COLORS, DARK_COLORS, LIGHT_COLORS, THEME_DARK, THEME_LIGHT
+from xytd_cam.ui.theme.tokens import COLORS, DARK_COLORS, LIGHT_COLORS, SPACING, THEME_DARK, THEME_LIGHT
 from xytd_cam.ui.widgets.window_utils import ensure_qt_app
 from tests.temp_paths import temp_dir
 
@@ -187,6 +187,82 @@ class DockUxTests(unittest.TestCase):
                     )
                     self.assertLessEqual(bounds.width(), label.width())
                     self.assertLessEqual(bounds.height(), label.height())
+
+    def test_loading_spinner_preserves_title_center_and_avoids_overlap(self) -> None:
+        dock = self._track(DockWindow(_PreviewDockService(), preview_mode=True))
+        dock.show()
+        for tool_id in ("align_frame", "endhole", "prepare_origin", "tidy_outline"):
+            dock._select_stage(dock._tools_by_id[tool_id].group)
+            self._app.processEvents()
+            button = dock._tool_buttons[tool_id]
+            if tool_id == "tidy_outline":
+                # 单步胶囊的自然宽度随字体和布局可能不足，精确覆盖安全间距临界值。
+                advance = QFontMetrics(button._title_font()).horizontalAdvance(button.text())
+                threshold = advance + 2 * (16 + 2 * SPACING.xs - 2)
+                self.assertEqual(button._uses_centered_spinner(), button.width() < threshold)
+                button.setFixedWidth(threshold)
+            rect = button.rect().adjusted(SPACING.xs, 0, -SPACING.xs, 0)
+            size = button._title_font().pixelSize()
+            for state in ("normal", "opened", "loading"):
+                with self.subTest(tool=tool_id, state=state):
+                    button.set_runtime_state(opened=state == "opened", loading=state == "loading")
+                    self.assertEqual(button._text_rect, rect)
+                    self.assertEqual(button._title_font().pixelSize(), size)
+                    self.assertFalse(button._uses_centered_spinner())
+                    slot = button._indicator_rect()
+                    self.assertEqual(button.rect().right() - slot.right(), SPACING.xs)
+                    advance = QFontMetrics(button._title_font()).horizontalAdvance(button.text())
+                    self.assertGreaterEqual(slot.x() + 2 - (button.width() + advance) / 2, SPACING.xs)
+            if tool_id == "tidy_outline":
+                button.setFixedWidth(button.width() - 1)
+                self.assertTrue(button._uses_centered_spinner())
+            button.set_loading(False)
+
+        dock._toggle_pin("align_frame")
+        pin = dock._pin_buttons["align_frame"]
+        self._app.processEvents()
+        rect = pin._text_rect
+        pin.set_loading(True)
+        self.assertFalse(pin._uses_centered_spinner())
+        self.assertEqual(pin._indicator_rect(), QRect(SPACING.xs, pin.height() // 2 - 8, 16, 16))
+        self.assertEqual(pin._text_rect, rect)
+
+    def test_centered_spinner_hides_and_restores_title_in_both_themes(self) -> None:
+        dock = self._track(DockWindow(_PreviewDockService(), preview_mode=True))
+        dock.show()
+        for theme in (THEME_LIGHT, THEME_DARK):
+            self._theme_mgr.apply_theme(theme, persist=False)
+            for tool_id in ("build_profile", "add_mark_smt", "align_frame"):
+                with self.subTest(theme=theme, tool=tool_id):
+                    dock._select_stage(dock._tools_by_id[tool_id].group)
+                    button = dock._tool_buttons[tool_id]
+                    if tool_id == "align_frame":
+                        button.setFixedWidth(QFontMetrics(button._title_font()).horizontalAdvance(button.text()) + 16)
+                    self._app.processEvents()
+                    rect = button.rect().adjusted(SPACING.xs, 0, -SPACING.xs, 0)
+                    self.assertEqual(button._text_rect, rect)
+                    title = button.grab().toImage()
+                    button.set_loading(True)
+                    self.assertEqual(button._text_rect, rect)
+                    self.assertTrue(button._uses_centered_spinner())
+                    slot = button._indicator_rect()
+                    self.assertEqual(slot, QRect((button.width() - 16) // 2, button.height() // 2 - 8, 16, 16))
+                    loading = button.grab().toImage()
+                    # 部分离屏后端不栅格化字形，同时核对绘制调用和实际像素。
+                    with mock.patch.object(QPainter, "drawText") as draw_text:
+                        button.grab()
+                        draw_text.assert_not_called()
+                    dpr = loading.devicePixelRatioF()
+
+                    def colors(start, stop):
+                        return {loading.pixel(x, y) for x in range(round(start * dpr), round(stop * dpr))
+                                for y in range(round(slot.y() * dpr), round((slot.y() + 16) * dpr))}
+
+                    self.assertEqual(len(colors(8, slot.x())), 1)
+                    self.assertEqual(len(colors(slot.x() + 16, button.width() - 8)), 1)
+                    self.assertGreater(len(colors(slot.x(), slot.x() + 16)), 1)
+                    button.set_loading(False)
+                    self.assertEqual(button.grab().toImage(), title)
 
     def test_previous_group_names_find_tools_and_legacy_preferences_are_ignored(self) -> None:
         groups = {"单只处理": "单片处理", "SET处理": "SET 处理", "PNL处理": "PNL 处理", "资料输出": "资料导出"}
