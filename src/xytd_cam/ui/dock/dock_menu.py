@@ -243,16 +243,16 @@ class _DockMenu:
         self._refresh_stage_icon()
         self._refresh_stage_markers()
 
-    def _sync_stage(self) -> None:
+    def _sync_stage(self, *, follow: bool = False) -> None:
         if not hasattr(self, "_stage_stack"):
             return
         target = self._locked_target or self._auto_target
         group = _target_stage(target[1] if target else "")
-        # 只比较上一次目标角色，不能拿用户当前浏览的阶段判断是否需要跳转。
-        if group == self._live_stage:
+        # 自动回写只更新活跃标记，用户确认目标时即使 Step 未变也要跟随。
+        if group == self._live_stage and not follow:
             return
         self._live_stage = group
-        if group in self._stage_tools:
+        if follow and group in self._stage_tools:
             self._select_stage(group)
         else:
             self._refresh_stage_markers()

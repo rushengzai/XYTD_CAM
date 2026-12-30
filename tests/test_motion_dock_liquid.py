@@ -11,16 +11,16 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PyQt5.QtCore import QEasingCurve, QEvent, QPoint, QPointF, QRect, Qt, QVariantAnimation
 from PyQt5.QtGui import QColor, QImage, QMouseEvent, QPainter, QPainterPath
-from PyQt5.QtTest import QSignalSpy
+from PyQt5.QtTest import QSignalSpy, QTest
 from PyQt5.QtWidgets import QApplication, QLabel, QWidget
 
 from xytd_cam.ui.theme import liquid_theme, window_effects
 from xytd_cam.contracts import DockToolItem, GenesisConnectionStatus
-from xytd_cam.ui.dock.dock_controls import _StatusDot, _ToolButton
+from xytd_cam.ui.dock.dock_controls import STAGE_ICONS, _StageButton, _StatusDot, _ToolButton
 from xytd_cam.ui.dock.dock_window import DockWindow
 from xytd_cam.ui.theme.liquid_geometry import LiquidFrameState, LiquidGeometryEngine, LiquidRevealConfig
 from xytd_cam.ui.previews.preview import _PreviewDockService
-from xytd_cam.ui.theme.tokens import COLORS, MOTION, THEME_LIGHT
+from xytd_cam.ui.theme.tokens import COLORS, MOTION, THEME_DARK, THEME_LIGHT
 from xytd_cam.ui.theme.window_effects import CollapsibleReveal, _RefreshSpinController
 from xytd_cam.ui.widgets.window_utils import ensure_qt_app
 
@@ -317,6 +317,96 @@ class DockAndLiquidMotionTests(unittest.TestCase):
             self.assertEqual(btn._bar_anim.state(), QVariantAnimation.Running)
             self.assertEqual(btn._bar_anim.duration(), MOTION.fast)
             btn._bar_anim.stop()
+
+    def _press_buttons(self):
+        tool = DockToolItem("demo", "演示工具", "单片处理", enabled=True)
+        for kind in ("tile", "primary", "single", "pin"):
+            btn = self._track(_ToolButton(tool, kind=kind))
+            btn.resize(128, btn.height())
+            btn.show()
+            yield kind, btn
+        for selected in (False, True):
+            stage = self._track(_StageButton("原稿", STAGE_ICONS[0]))
+            stage.set_state(selected, True, True)
+            stage.show()
+            yield "selected" if selected else "stage", stage
+
+    def _finish_press(self, btn, target):
+        anim = btn._press_anim
+        self.assertEqual(anim.state(), QVariantAnimation.Running)
+        self.assertLessEqual(anim.duration(), MOTION.micro)
+        self.assertEqual(anim.easingCurve().type(), QEasingCurve.OutCubic)
+        anim.setCurrentTime(anim.duration())
+        self.assertEqual(btn._press_t, target)
+
+    def test_dock_press_rebounds_without_relayout_in_both_themes(self) -> None:
+        with mock.patch.object(window_effects, "is_reduced_motion_enabled", return_value=False):
+            for theme in (THEME_LIGHT, THEME_DARK):
+                self._theme_mgr.apply_theme(theme, persist=False)
+                for kind, btn in self._press_buttons():
+                    with self.subTest(theme=theme, kind=kind):
+                        before = btn.grab().toImage()
+                        geometry = btn.geometry()
+                        QTest.mousePress(btn, Qt.LeftButton)
+                        self._finish_press(btn, 1.0)
+                        pressed = btn.grab().toImage()
+                        self.assertFalse(pressed.isNull())
+                        self.assertNotEqual(pressed, before)
+                        self.assertEqual(btn.geometry(), geometry)
+                        QTest.mouseRelease(btn, Qt.LeftButton)
+                        self._finish_press(btn, 0.0)
+                        self.assertEqual(btn.geometry(), geometry)
+
+    def test_dock_press_drag_keyboard_disabled_and_hide(self) -> None:
+        with mock.patch.object(window_effects, "is_reduced_motion_enabled", return_value=False):
+            for kind, btn in self._press_buttons():
+                with self.subTest(kind=kind):
+                    QTest.mousePress(btn, Qt.RightButton)
+                    self.assertEqual(btn._press_anim.state(), QVariantAnimation.Stopped)
+                    self.assertEqual(btn._press_t, 0.0)
+                    QTest.mouseRelease(btn, Qt.RightButton)
+                    QTest.mousePress(btn, Qt.LeftButton)
+                    anim = btn._press_anim
+                    anim.setCurrentTime(anim.duration() // 2)
+                    halfway = btn._press_t
+                    self.assertTrue(0.0 < halfway < 1.0)
+                    for pos, target in ((QPointF(-5, -5), 0.0), (QPointF(btn.rect().center()), 1.0)):
+                        move = QMouseEvent(QEvent.MouseMove, pos, Qt.NoButton, Qt.LeftButton, Qt.NoModifier)
+                        QApplication.sendEvent(btn, move)
+                        if target == 0.0:
+                            self.assertAlmostEqual(btn._press_t, halfway)
+                        self._finish_press(btn, target)
+                    QTest.mouseRelease(btn, Qt.LeftButton)
+                    self._finish_press(btn, 0.0)
+                    QTest.keyPress(btn, Qt.Key_Space)
+                    self._finish_press(btn, 1.0)
+                    QTest.keyRelease(btn, Qt.Key_Space)
+                    self._finish_press(btn, 0.0)
+                    btn.setEnabled(False)
+                    QTest.mousePress(btn, Qt.LeftButton)
+                    self.assertEqual(anim.state(), QVariantAnimation.Stopped)
+                    self.assertEqual(btn._press_t, 0.0)
+                    QTest.mouseRelease(btn, Qt.LeftButton)
+                    btn.setEnabled(True)
+                    QTest.mousePress(btn, Qt.LeftButton)
+                    anim.setCurrentTime(anim.duration() // 2)
+                    btn.hide()
+                    self.assertEqual(anim.state(), QVariantAnimation.Stopped)
+                    self.assertEqual(btn._press_t, 0.0)
+                    self.assertFalse(btn._press_down)
+                    QTest.mouseRelease(btn, Qt.LeftButton)
+
+    def test_dock_press_immediate_in_reduced_motion_and_performance_mode(self) -> None:
+        for setting in ("is_reduced_motion_enabled", "get_performance_mode"):
+            with mock.patch.object(window_effects, setting, return_value=True):
+                for kind, btn in self._press_buttons():
+                    with self.subTest(setting=setting, kind=kind):
+                        QTest.mousePress(btn, Qt.LeftButton)
+                        self.assertEqual(btn._press_anim.state(), QVariantAnimation.Stopped)
+                        self.assertEqual(btn._press_t, 1.0)
+                        QTest.mouseRelease(btn, Qt.LeftButton)
+                        self.assertEqual(btn._press_anim.state(), QVariantAnimation.Stopped)
+                        self.assertEqual(btn._press_t, 0.0)
 
     def test_dock_feedback_reveal_and_refresh_spin_wired(self) -> None:
         dock = self._track(DockWindow(_PreviewDockService(), preview_mode=True))

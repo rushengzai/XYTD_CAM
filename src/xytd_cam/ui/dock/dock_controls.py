@@ -10,7 +10,9 @@ from PyQt5.QtWidgets import QSizePolicy, QLabel, QPushButton, QWidget
 from xytd_cam.contracts import DockToolItem
 from xytd_cam.modules.dock import GROUP_ORDER
 from ..theme.tokens import COLORS, FONTS, MOTION, RADII, SPACING
-from ..theme.window_effects import is_reduced_motion_enabled, lerp_color, motion_duration, scroll_filter_for
+from ..theme.window_effects import (
+    PressAnimationMixin, is_reduced_motion_enabled, lerp_color, motion_duration, scroll_filter_for,
+)
 from ..theme.stylesheet_actions import _ToolPart, paint_spinner
 from ..theme.vector_icons import render_vector_pixmap
 
@@ -135,7 +137,68 @@ def _face(button, painter, background, border=None, radius=RADII.control):
     painter.drawRoundedRect(QRectF(button.rect()).adjusted(.5, .5, -.5, -.5), radius, radius)
 
 
-class _StageButton(QPushButton):
+class _DockPressButton(PressAnimationMixin, QPushButton):
+    """跟随 Qt 的实际按下状态，仅对绘制内容做中心缩放。"""
+
+    def __init__(self, label, parent=None):
+        super().__init__(label, parent)
+        self._init_press_animation()
+        self._press_down = False
+        self.pressed.connect(self._sync_press_state)
+        self.released.connect(self._sync_press_state)
+
+    def _sync_press_state(self) -> None:
+        down = bool(self.isEnabled() and self.isDown())
+        if down != self._press_down:
+            self._press_down = down
+            self._animate_press(down)
+
+    def mousePressEvent(self, event):
+        super().mousePressEvent(event)
+        self._sync_press_state()
+
+    def mouseMoveEvent(self, event):
+        super().mouseMoveEvent(event)
+        self._sync_press_state()
+
+    def mouseReleaseEvent(self, event):
+        super().mouseReleaseEvent(event)
+        self._sync_press_state()
+
+    def keyPressEvent(self, event):
+        super().keyPressEvent(event)
+        self._sync_press_state()
+
+    def keyReleaseEvent(self, event):
+        super().keyReleaseEvent(event)
+        self._sync_press_state()
+
+    def leaveEvent(self, event):
+        super().leaveEvent(event)
+        self._sync_press_state()
+
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        self._sync_press_state()
+
+    def hideEvent(self, event):
+        super().hideEvent(event)
+        self._press_track.stop(self)
+        self._press_t = 0.0
+        self._press_down = False
+
+    def _apply_press_transform(self, painter: QPainter) -> float:
+        t = max(0.0, min(1.0, float(self._press_t)))
+        if t > 1e-3:
+            x, y = self.width() / 2.0, self.height() / 2.0
+            scale = 1.0 - (1.0 - MOTION.press_scale) * t
+            painter.translate(x, y)
+            painter.scale(scale, scale)
+            painter.translate(-x, -y)
+        return t
+
+
+class _StageButton(_DockPressButton):
     """浏览、目标 Step 和已有窗口三种状态彼此独立。"""
 
     def __init__(self, label, icon_name, parent=None):
@@ -152,14 +215,19 @@ class _StageButton(QPushButton):
 
     def paintEvent(self, event):
         painter = QPainter(self)
-        painter.setRenderHint(QPainter.Antialiasing)
+        painter.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
+        press_t = self._apply_press_transform(painter)
         center = self.width() // 2
-        bg = QColor(COLORS.bg_hover) if self.underMouse() else Qt.NoBrush
-        _face(self, painter, QColor(COLORS.bg_selected) if self.selected or self.isDown() else bg)
         if self.selected:
+            _face(self, painter, lerp_color(COLORS.bg_selected, COLORS.brand_primary, 0.10 * press_t))
             painter.setPen(Qt.NoPen)
             painter.setBrush(QColor(COLORS.brand_primary))
-            painter.drawRoundedRect(QRectF(0, 12, 3, 26), 1.5, 1.5)
+            h = 26.0 * (1.0 - 0.15 * press_t)
+            painter.drawRoundedRect(QRectF(0, (self.height() - h) / 2, 3, h), 1.5, 1.5)
+        else:
+            bg = QColor(COLORS.bg_selected)
+            bg.setAlpha(0)
+            _face(self, painter, lerp_color(COLORS.bg_hover if self.underMouse() else bg, COLORS.bg_selected, press_t))
         fg = COLORS.brand_fg if self.selected else COLORS.text_secondary
         painter.drawPixmap(center - 9, 6, _glyph(self, self.icon_name, 18, fg))
         font = self.font()
@@ -175,7 +243,7 @@ class _StageButton(QPushButton):
         painter.end()
 
 
-class _ToolButton(QPushButton):
+class _ToolButton(_DockPressButton):
     """磁贴、主操作、单步及固定槽统一使用单个自绘按钮。"""
 
     def __init__(self, spec: DockToolItem, parent: Optional[QWidget] = None, kind="tile") -> None:
@@ -307,18 +375,23 @@ class _ToolButton(QPushButton):
         x = SPACING.xs if self.kind == "pin" else self.width() - 16
         return QRect(x, self.height() // 2 - 8, 16, 16)
 
-    def _paint_face(self, painter):
+    def _paint_face(self, painter, press_t):
         primary = self.kind == "primary"
         base = COLORS.bg_selected if primary else COLORS.bg_header_tint if self.kind == "single" else COLORS.bg_surface
         progress = max(0.0, (self._bar_height - 14) / 6)
         bg = lerp_color(base, COLORS.bg_hover, progress)
+        if primary:
+            bg = lerp_color(bg, COLORS.brand_primary, 0.12 * press_t)
+        else:
+            bg = lerp_color(bg, COLORS.bg_selected, press_t)
         border = COLORS.border_brand if primary or self._opened else COLORS.border
+        border = lerp_color(border, COLORS.border_brand, press_t)
         radius = min(RADII.pill, self.height() // 2) if self.kind == "single" else RADII.control
-        _face(self, painter, QColor(COLORS.bg_selected) if self.isDown() else bg, border, radius)
+        _face(self, painter, bg, border, radius)
         if progress and self.kind != "single":
             painter.setPen(Qt.NoPen)
             painter.setBrush(QColor(COLORS.brand_primary))
-            h = progress * 20
+            h = progress * 20.0 * (1.0 - 0.15 * press_t)
             painter.drawRoundedRect(QRectF(0, (self.height() - h) / 2, 3, h), 1.5, 1.5)
 
     def _paint_indicator(self, painter):
@@ -339,8 +412,9 @@ class _ToolButton(QPushButton):
 
     def paintEvent(self, event):
         painter = QPainter(self)
-        painter.setRenderHint(QPainter.Antialiasing)
-        self._paint_face(painter)
+        painter.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
+        press_t = self._apply_press_transform(painter)
+        self._paint_face(painter, press_t)
         painter.setFont(self._title_font())
         fg = COLORS.text_secondary if self.kind == "single" else COLORS.text_primary
         if self.kind == "primary" or self._hovered:
