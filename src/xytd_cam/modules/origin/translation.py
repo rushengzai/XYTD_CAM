@@ -8,8 +8,13 @@ from contextlib import ExitStack
 
 from .common import (
     _error, layer_snapshot, LayerSnapshot, logger as _translation_logger, _match, _match_layer,
-    profile_edges, profile_route, _PROFILE_JOINT_LIMIT, _records, revision, _sweep, _TOL,
+    profile_route, _PROFILE_JOINT_LIMIT, _records, revision, _sweep, _TOL,
 )
+
+
+__all__ = [
+    "LayerSnapshot", "layer_snapshot", "revision", "verify_translation",
+]
 
 
 def verify_translation(layer, source, result, dx, dy):

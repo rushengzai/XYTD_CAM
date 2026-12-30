@@ -5,7 +5,6 @@ from __future__ import annotations
 import io
 import math
 from dataclasses import dataclass, field
-from itertools import count
 from typing import Iterator, NamedTuple, Optional, Sequence, Tuple
 
 

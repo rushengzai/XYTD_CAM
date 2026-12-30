@@ -385,8 +385,6 @@ class GoldAreaWindow(BaseToolDialog):
         self.reload_step_context(None, "正在刷新上下文…", self._on_context_loaded)
 
     def _on_compute(self) -> None:
-        from xytd_cam.modules.gold_area import format_area_pair
-
         if self._busy:
             return
         if not self._can_compute():

@@ -7,7 +7,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 from decimal import Decimal
 from itertools import zip_longest
-from typing import Optional, Tuple
+from typing import Tuple
 
 from .basics import (
     _SCALE12,

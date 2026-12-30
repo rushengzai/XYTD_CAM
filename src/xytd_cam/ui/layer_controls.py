@@ -17,6 +17,12 @@ from .liquid_theme import get_theme_manager
 from .tokens import COLORS, LIGHT_COLORS, MOTION, RADII, SPACING
 from .window_effects import install_smooth_scroll, lerp_color, motion_duration
 
+__all__ = [
+    "LAYER_NAME_BADGES", "LAYER_TYPE_BADGES", "is_solder_mask_layer", "is_bottom_layer",
+    "paint_animated_checkbox", "resolve_layer_badge", "make_layer_type_badge", "make_scale_spin",
+    "LayerSelectCard", "LayerSelectRow", "make_help_badge", "_HelpBadge",
+]
+
 
 LAYER_NAME_BADGES = {
     "ct": ("阻焊", "mask"), "cb": ("阻焊", "mask"),

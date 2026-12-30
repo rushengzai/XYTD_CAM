@@ -65,7 +65,7 @@ def category_entries(text: str) -> Iterator[Tuple[str, str, Tuple[int, ...]]]:
             continue
         key, screen = match[2].strip(), match[4].strip()
         fields = match[5].split()
-        counts = ()
+        counts: tuple[int, ...] = ()
         if key and screen and fields and all(v.isascii() and v.isdecimal() for v in fields):
             counts = tuple(map(int, fields))
         yield key, screen, counts

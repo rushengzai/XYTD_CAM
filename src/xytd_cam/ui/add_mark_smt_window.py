@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 import sys
-from typing import Any, List, Optional, Tuple
+from typing import TYPE_CHECKING, Any, List, Optional, Tuple
 
 from PyQt5.QtWidgets import (
     QApplication,
@@ -34,6 +34,10 @@ from .window_utils import ensure_qt_app
 
 from .mark_smt_diagram import _fmt_mm
 from .mark_smt_layout import _MarkSmtLayout
+
+
+if TYPE_CHECKING:
+    from xytd_cam.modules.add_mark_smt import compute_mark_smt_corners
 
 
 __all__ = [

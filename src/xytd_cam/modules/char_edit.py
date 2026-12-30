@@ -35,7 +35,7 @@ from xytd_cam.contracts import (
 )
 
 from .char_geometry import (
-    _TEMP_KINDS, _TextMeta, _parse_feature_geoms, _parse_text_metas, dot_symbol, scale_for_char, validate_params,
+    _TEMP_KINDS, _TextMeta, _parse_feature_geoms, _parse_text_metas, dot_symbol, validate_params,
 )
 from .char_layout import _CharArrangeMixin, _parse_count, plan_char_groups
 

@@ -26,6 +26,15 @@ from .window_presentation import (
     resolve_asset_path, set_window_topmost,
 )
 
+__all__ = [
+    "ensure_qt_app", "show_error_dialog", "queue_dock_wake", "single_instance_guard",
+    "install_unfocused_wheel_guard", "render_vector_pixmap", "_cached_vector_pixmap", "make_vector_icon",
+    "_cached_vector_icon", "ensure_qss_arrow_icons", "CollapsibleReveal", "_RefreshSpinController",
+    "install_refresh_spin", "install_smooth_scroll", "repolish", "is_reduced_motion_enabled", "lerp_color",
+    "motion_duration", "shake_widget", "_cached_logo_pixmap", "apply_app_theme_stylesheet",
+    "apply_win10_window_chrome", "bring_to_front", "load_logo_pixmap", "resolve_asset_path", "set_window_topmost",
+]
+
 
 _SMTO_ABORTIFHUNG = 0x0002
 _DOCK_WAKE_MESSAGE = 0

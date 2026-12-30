@@ -16,7 +16,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass, fields, is_dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple, cast
 
 from .gateway_client import GENESIS_ROOTS, configured_genesis_dir
 from .genesis_log import (
@@ -178,7 +178,7 @@ def capture_genesis_log_cursor() -> GenesisLogCursor:
     """一次扫描记录增量起点和同进程上一段路径，不读取日志正文。"""
     started_at = time.time()
     primary, fallback = _candidate_log_dir_tiers()
-    candidates = []
+    candidates: list[tuple[Path, str, int]] = []
     latest = _scan_latest_log_tiered(primary, fallback, candidates=candidates)
     if latest is None:
         return GenesisLogCursor(started_at, primary, None, 0, 0, None, fallback)
@@ -363,11 +363,11 @@ def collect_environment_fingerprint(machine: Optional[str] = None) -> Dict[str, 
     return result
 
 
-_TASK = ContextVar("diagnostic_task", default=None)
-_RECENT = deque(maxlen=20)
+_TASK: ContextVar[dict[str, Any] | None] = ContextVar("diagnostic_task", default=None)
+_RECENT: deque[dict[str, Any]] = deque(maxlen=20)
 _REQUEST = re.compile(r"req_(\d+_[0-9a-f]{8})\.json")
 _MARK = "xytd_cam.rpc_trace request="
-_RUNNER = ContextVar("runner_trace", default=None)
+_RUNNER: ContextVar[RunnerTrace | None] = ContextVar("runner_trace", default=None)
 _FEATURE_LIMIT = 4096
 _NC_TABLE_MAX_LINES = 32
 _NC_TABLE_LINE_LIMIT = 2048
@@ -420,8 +420,8 @@ def stack_lines(exc, tb=None):
 class RunnerTrace(logging.Handler):
     def __init__(self):
         super().__init__(logging.DEBUG)
-        self.events = deque(maxlen=_MAX_EVENTS)
-        self.commands = deque(maxlen=_MAX_COMMANDS)
+        self.events: deque[str] = deque(maxlen=_MAX_EVENTS)
+        self.commands: deque[str] = deque(maxlen=_MAX_COMMANDS)
         self.stack = []
         self.failed = False
         self.drl_feature = []
@@ -514,7 +514,7 @@ def runner_trace(request):
         trace.close()
         if match and trace.failed:
             with suppress(Exception):
-                payload = dict(stack=trace.stack, events=list(trace.events), commands=list(trace.commands))
+                payload: dict[str, object] = dict(stack=trace.stack, events=list(trace.events), commands=list(trace.commands))
                 if trace.drl_feature:
                     payload["drl_feature"] = trace.drl_feature
                 if trace.drl_nc_table:
@@ -543,7 +543,7 @@ def command_end(start, kind, command, status, payload=""):
         code = status if re.fullmatch(r"-?\d{1,10}", status) else "?"
         elapsed = (time.perf_counter() - start) * 1000
         brief = format_command_brief(name, payload) if isinstance(payload, str) else ""
-        _RUNNER.get().commands.append(f"{kind} {name}{brief} status={code} {elapsed:.2f}ms")
+        cast(RunnerTrace, _RUNNER.get()).commands.append(f"{kind} {name}{brief} status={code} {elapsed:.2f}ms")
 
 
 def _clean_genesis_log(raw):
@@ -688,8 +688,8 @@ def observe_call(tool, action, args, kwargs):
 def note_request(request, runner, gateway):
     with suppress(Exception):
         if _TASK.get() is not None:
-            call = _TASK.get()["calls"][-1]
-            call["request"] = _REQUEST.fullmatch(request.name)[1]
+            call = cast(dict, _TASK.get())["calls"][-1]
+            call["request"] = cast(re.Match[str], _REQUEST.fullmatch(request.name))[1]
             call["runner_logs"] = runner.parent / "logs"
             exe = getattr(gateway, "exe", None)
             if isinstance(exe, Path):
@@ -699,7 +699,7 @@ def note_request(request, runner, gateway):
 def note_gateway(status):
     with suppress(Exception):
         if _TASK.get() is not None:
-            _TASK.get()["calls"][-1]["gateway"] = status
+            cast(dict, _TASK.get())["calls"][-1]["gateway"] = status
 
 
 def note_result(result):

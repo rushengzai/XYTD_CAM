@@ -11,7 +11,7 @@ import uuid
 from contextlib import suppress
 from functools import partial
 from pathlib import Path
-from typing import Callable, Mapping, Optional, Sequence
+from typing import TYPE_CHECKING, Callable, Mapping, Optional, Sequence
 
 from xytd_cam.core.genesis_session import EditorChanged
 from xytd_cam.core.gateway_client import GatewayClient
@@ -23,13 +23,21 @@ from xytd_cam.contracts import (
 )
 
 
+if TYPE_CHECKING:
+    from .job_scope import JobScope
+
+
 class RpcServiceProxy:
+    if TYPE_CHECKING:
+        _interactive: bool
+        _context: OutputDrlContext | None
+
     def __init__(self, tool_id, bridge, allowed_actions):
         self._tool_id = tool_id
         self._bridge = bridge
         self._actions = allowed_actions
-        self._editor_token = ""
-        self._job_scope = None
+        self._editor_token: str | tuple[str, str | None] = ""
+        self._job_scope: JobScope | None = None
 
     def _job_options(self):
         from .job_scope import JobScope
@@ -39,6 +47,8 @@ class RpcServiceProxy:
         return () if self._job_scope.job else self._job_scope.choices
 
     def _choose_job(self, job, step):
+        if TYPE_CHECKING:
+            assert self._job_scope is not None
         self._job_scope.choose(job, step)
 
     def _lock_target(self, job, step):
@@ -48,6 +58,8 @@ class RpcServiceProxy:
             self._job_scope = JobScope.discover_locked(self._bridge._gateway, self._bridge._directory(), job, step)
 
     def _prepare_target(self, action, args, kwargs, directory, confirmation):
+        if TYPE_CHECKING:
+            assert self._job_scope is not None
         candidate, route, live = self._job_scope.prepare(
             self._bridge._gateway, directory, self._tool_id, action, args, kwargs,
             confirming=confirmation is not None)
@@ -161,6 +173,8 @@ class _OutputDrlRpcProxy(RpcServiceProxy):
         if confirmation is not self._conflict:
             raise RuntimeError("钻带确认已过期，请重新确认。")
         if confirmation is not None:
+            if TYPE_CHECKING:
+                assert self._job_scope is not None
             if (live.job != self._job_scope.job or live.step not in confirmation
                     or item.step != confirmation[1] or live.view != self._conflict_view):
                 raise RuntimeError("钻带确认期间活动页已变化，未清孔，请刷新。")
@@ -169,6 +183,8 @@ class _OutputDrlRpcProxy(RpcServiceProxy):
         kwargs["expected_layer_types"] = self._layer_types(item)
 
     def _layer_types(self, request: OutputDrlRequest):
+        if TYPE_CHECKING:
+            assert self._context is not None
         types = {layer.name: layer.layer_type for layer in self._context.layers}
         return {name: types.get(name, "") for name in request.layers}
 
@@ -254,6 +270,7 @@ def resolve_rpc_dir() -> Path:
 def find_executable(name: str, repo_root: Path) -> Optional[Path]:
     filename = f"{name}.exe"
     relative = Path(name) / filename
+    candidates: tuple[Path, ...]
     if getattr(sys, "frozen", False):
         folder = Path(sys.executable).resolve().parent
         candidates = (

@@ -205,7 +205,6 @@ class _EndholeDiagramCanvas(QWidget):
         cursor = left_x + 8.0
         for idx, r in enumerate(radii):
             if has_ellipsis and idx == len(radii) - 1:
-                el_x = cursor + ellipsis_px * 0.45
                 painter.setPen(QColor(COLORS.text_muted))
                 painter.setFont(QFont(FONTS.mono, 9, QFont.Bold))
                 painter.drawText(QRectF(cursor - 4.0, axis_y - 10.0, ellipsis_px + 8.0, 20.0), Qt.AlignCenter, "…")

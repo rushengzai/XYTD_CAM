@@ -2,13 +2,13 @@
 
 import json
 from dataclasses import MISSING, fields, is_dataclass
-from typing import Any, Dict, Mapping, Optional, Sequence, Tuple, Union, get_args, get_origin, get_type_hints
+from typing import Any, Dict, Mapping, Optional, Sequence, Tuple, Union, cast, get_args, get_origin, get_type_hints
 
 from xytd_cam import contracts
 
 RPC_PROTOCOL_VERSION = 1
 
-_HINTS_CACHE = {}
+_HINTS_CACHE: dict[type, dict[str, Any]] = {}
 _LOCAL_TYPES = ("_", "Dock", "GenesisConnection", "Install", "Recorder")
 _DATACLASSES = {
     name: cls for name, cls in vars(contracts).items()
@@ -24,10 +24,11 @@ def encode_value(value: object) -> Any:
     if cls in _SCALARS:
         return value
     if cls is tuple:
-        return {"__tuple__": [encode_value(item) for item in value]}
+        return {"__tuple__": [encode_value(item) for item in cast(tuple, value)]}
     if cls is list:
-        return [encode_value(item) for item in value]
+        return [encode_value(item) for item in cast(list, value)]
     if cls is dict:
+        value = cast(dict, value)
         if _TAGS.isdisjoint(value) and all(type(key) is str for key in value):
             return {key: encode_value(item) for key, item in value.items()}
         return {"__dict__": [[encode_value(key), encode_value(item)] for key, item in value.items()]}
@@ -104,9 +105,10 @@ def decode_value(data: object) -> Any:
     if cls in _SCALARS:
         return data
     if cls is list:
-        return [decode_value(item) for item in data]
-    if cls is not dict or any(type(key) is not str for key in data):
+        return [decode_value(item) for item in cast(list, data)]
+    if cls is not dict or any(type(key) is not str for key in cast(dict, data)):
         raise ValueError("RPC 数据格式错误。")
+    data = cast(dict, data)
     if "__dc__" in data:
         return _decode_dataclass(data)
     if "__tuple__" in data:

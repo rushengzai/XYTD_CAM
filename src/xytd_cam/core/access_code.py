@@ -12,7 +12,7 @@ import hmac
 import json
 import struct
 from pathlib import Path
-from typing import Optional, Tuple
+from typing import Optional, Tuple, cast
 
 from xytd_cam.core.gateway_client import INSTALL_CONFIG_NAME
 
@@ -118,7 +118,7 @@ def is_verified_upgrade(install_dir: Path) -> bool:
             signature = data.get(INSTALL_INTEGRITY_KEY)
             if not isinstance(signature, str) or not signature:
                 return False
-            expected = compute_install_integrity(directory, version, genesis_dir)
+            expected = compute_install_integrity(directory, version, cast(str, genesis_dir))
             return hmac.compare_digest(signature, expected)
 
         internal = directory / _INTERNAL_DIR

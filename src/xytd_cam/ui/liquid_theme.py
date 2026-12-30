@@ -348,9 +348,8 @@ class LiquidThemeController(QObject):
     def eventFilter(self, obj: QObject, event: QEvent) -> bool:
         if obj is self._host and self._animating:
             etype = event.type()
-            if etype in (QEvent.Resize, QEvent.Hide, QEvent.Close, QEvent.Wheel):
-                self.cancel_and_commit()
-            elif etype == QEvent.WindowStateChange and self._host.isMinimized():
+            if (etype in (QEvent.Resize, QEvent.Hide, QEvent.Close, QEvent.Wheel)
+                    or (etype == QEvent.WindowStateChange and self._host.isMinimized())):
                 self.cancel_and_commit()
         return super().eventFilter(obj, event)
 

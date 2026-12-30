@@ -2,19 +2,14 @@
 
 from __future__ import annotations
 
-import ctypes
-import io
 import json
 import math
-import re
 import tempfile
-from contextlib import contextmanager
-from ctypes import wintypes
-from dataclasses import asdict, dataclass, field, replace
+from dataclasses import asdict, replace
 from datetime import date
 from itertools import chain, count, zip_longest
 from pathlib import Path
-from typing import Dict, Iterable, Iterator, Mapping, NamedTuple, Optional, Sequence, Tuple
+from typing import Dict, Iterable, Iterator, Mapping, Optional, Sequence, Tuple
 
 from xytd_cam.core.step_naming import _read_dock_prefs, dock_prefs_path, load_dock_prefs, update_dock_prefs
 from xytd_cam.contracts import (
@@ -23,36 +18,47 @@ from xytd_cam.contracts import (
 )
 
 from .frame_geometry import (
-    _BADGE_HEIGHT, _BADGES, _BOM_LINE, _BOM_TEXT, _BORDER, _BOTTOM, Bounds,
-    build_reference_frame_segments, _CHANGE_BOX, _CHANGE_HEIGHT, _CHANGE_X, _CHANGE_Y, clear_box,
-    CLEAR_BOX_ASPECT, clear_box_aspect, CLEAR_BOX_BASE, _CLEAR_INSET, compute_dim_scale,
+    _BOM_LINE, _BOM_TEXT, Bounds,
+    build_reference_frame_segments, clear_box,
+    CLEAR_BOX_ASPECT, clear_box_aspect, CLEAR_BOX_BASE, compute_dim_scale,
     compute_frame_placement,
-    _CONTROL_HEIGHT, _corners, DEFAULT_FILL_RATIO, DEFAULT_FRAME_CONFIG, _DIM_STYLE,
-    DIM_PAPER_ARROW_SIZE, DIM_PAPER_TEXT_HEIGHT, _DWG_COVER_NOTE,
-    layout_aspect, DWG_PRINT_CLEAR_WIDTH,
-    _DWG_GROUND_NOTE, _DWG_NOTE_BOTTOM, _DWG_NOTE_ROW, _DWG_NOTE_TOP,
-    _DWG_TOLERANCE_RIGHT, FILL_RATIO_MAX, FILL_RATIO_MIN, FramePlacement, _GREEN, _INNER, _LABEL_LAYER,
-    _LAYERS, LAYOUT_COLS_MAX, LAYOUT_GAP_MAX_MM, _LEFT, _NAMES_X, _NOTE, _OUTER, _placed_point, Point,
-    _PREFS_KEY, _PRODUCT_X, _RED, _RIGHT, Segment, _SMT_ASSEMBLY_NOTE, _SMT_CAUTION_BOX,
-    _SMT_CAUTION_NOTE, _SMT_LAYERS, _SMT_NOTE_X, _SMT_SOURCE_NOTE, _STYLE, _TABLE, Tags, _TEXT, _ticks,
-    _TITLE_BOX, _TITLE_HEIGHT, _TITLE_Y, _TOL, _TOLERANCE_BOX, _TOLERANCE_ROW, _TOLERANCE_TEXT, _TOP,
-    _UNITS_X, _VALID_VARIANTS, validate_frame_variant, _zones,
-    encode_dxf_unicode, _entity_prefix, _Fixed, _GlyphMetrics, _labels, _Mat2, _native_entities,
-    _polyline, _simsun_measurement, _smt_right_notes, _stacked_rows, _table_segments, _text_row,
-    _TextCell, _tolerance_rows,
+    DEFAULT_FILL_RATIO, DEFAULT_FRAME_CONFIG, _DIM_STYLE,
+    DIM_PAPER_ARROW_SIZE, DIM_PAPER_TEXT_HEIGHT, layout_aspect, DWG_PRINT_CLEAR_WIDTH,
+    FILL_RATIO_MAX, FILL_RATIO_MIN, FramePlacement, _LABEL_LAYER,
+    _LAYERS, LAYOUT_COLS_MAX, LAYOUT_GAP_MAX_MM, Point,
+    _PREFS_KEY, Segment, _SMT_LAYERS, _STYLE, Tags, _TOLERANCE_TEXT, validate_frame_variant, encode_dxf_unicode, _entity_prefix, _native_entities,
+    _simsun_measurement, _smt_right_notes,
 )
 from .frame_inspection import (
-    _check_entity, _dxf_records, _DxfIndex, _ENTITY_FIELDS, _HATCH_EDGE_FIELDS, inspect_makedwg_dxf,
-    _TableIndex, _Tag, _tag_value, _valid_hatch, _valid_points,
+    inspect_makedwg_dxf,
+    _TableIndex,
 )
 from .rules import (
-    _classify, classify_makedwg_layer, filter_smt_layers, GAP_MM, GROUP_GAP_MM, _Groups,
-    is_smt_group_mirrored, _LAYER_ALIASES, MAKEDWG_LAYER_GROUPS, MAX_COLS_PER_GROUP_ROW, _Plan,
-    _SMT_BOTTOM_LAYERS, smt_cell_groups, SMT_FIXED_LAYERS, smt_group_label, smt_group_title,
+    classify_makedwg_layer, filter_smt_layers, GAP_MM, GROUP_GAP_MM, _Groups,
+    is_smt_group_mirrored, MAKEDWG_LAYER_GROUPS, MAX_COLS_PER_GROUP_ROW, _Plan,
+    smt_cell_groups, SMT_FIXED_LAYERS, smt_group_label, smt_group_title,
     SMT_MERGE_PAIRS, SMT_PROCESS_KEYS, SMT_PROCESS_LAYERS, protected_drawing_layers,
     smt_output_layers, smt_process_key, smt_process_members,
 )
 from .smt_bom import TablePlan, plan_table
+
+
+__all__ = [
+    "load_makedwg_frame_config", "save_makedwg_frame_config", "load_makedwg_layout_defaults",
+    "save_makedwg_layout_defaults", "label_bounds", "inject_native_dxf_frame", "write_r12_dxf",
+    "AUTO_LABEL_HEIGHT_SCALE", "OUTLINE_SOURCES", "resolve_outline_source", "group_layers_for_makedwg",
+    "sort_layers_for_makedwg", "build_layout_plan", "build_adaptive_layout_plan", "drawing_plan",
+    "relabel", "build_layout_preview", "clip_smt_outside", "Bounds", "Point", "FramePlacement", "Segment",
+    "Tags", "build_reference_frame_segments", "clear_box", "CLEAR_BOX_ASPECT", "clear_box_aspect",
+    "CLEAR_BOX_BASE", "compute_dim_scale", "compute_frame_placement", "DEFAULT_FILL_RATIO", "DEFAULT_FRAME_CONFIG",
+    "DIM_PAPER_ARROW_SIZE", "DIM_PAPER_TEXT_HEIGHT", "layout_aspect", "DWG_PRINT_CLEAR_WIDTH",
+    "FILL_RATIO_MAX", "FILL_RATIO_MIN", "LAYOUT_COLS_MAX", "LAYOUT_GAP_MAX_MM", "validate_frame_variant",
+    "encode_dxf_unicode", "inspect_makedwg_dxf", "classify_makedwg_layer", "filter_smt_layers", "GAP_MM",
+    "GROUP_GAP_MM", "is_smt_group_mirrored", "MAKEDWG_LAYER_GROUPS", "MAX_COLS_PER_GROUP_ROW",
+    "smt_cell_groups", "SMT_FIXED_LAYERS", "smt_group_label", "smt_group_title", "SMT_MERGE_PAIRS",
+    "SMT_PROCESS_KEYS", "SMT_PROCESS_LAYERS", "protected_drawing_layers", "smt_output_layers",
+    "smt_process_key", "smt_process_members", "TablePlan", "plan_table", "_TOLERANCE_TEXT", "_smt_right_notes",
+]
 
 
 def _clean_config(raw: object) -> MakeDwgFrameConfig:

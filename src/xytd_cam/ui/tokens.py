@@ -15,6 +15,18 @@ from .theme_palette import (
     normalize_theme_spec, parse_theme_spec_from_prefs,
 )
 
+__all__ = [
+    "APP_VERSION", "MODULE_VERSIONS", "RECORDER_VERSION", "module_version", "DEFAULT_ACCENT", "PRESET_AMETHYST",
+    "PRESET_COPPER", "PRESET_CUSTOM", "PRESET_PINE", "PRESET_TITANIUM", "SURFACE_TINTED", "SURFACE_TONE_LABELS",
+    "THEME_DARK", "THEME_LIGHT", "THEME_PRESETS", "ThemePresetInfo", "ThemeSpec", "contrast_ratio",
+    "derive_palette_fields", "normalize_hex", "normalize_mode", "normalize_theme_spec",
+    "parse_theme_spec_from_prefs", "Colors", "build_colors_for_spec", "LIGHT_COLORS", "DARK_COLORS",
+    "THEME_PALETTES", "normalize_theme", "get_active_theme", "get_active_theme_spec", "set_active_theme",
+    "set_active_theme_spec", "get_theme_colors", "Radii", "Spacing", "Fonts", "Motion", "COLORS", "RADII",
+    "SPACING", "FONTS", "MOTION", "BRAND_NAME", "BRAND_SHORT", "APP_TITLE_DOCK", "APP_TITLE_MAKEDWG",
+    "APP_TITLE_MAKEDWG_SMT", "build_app_stylesheet",
+]
+
 
 @dataclass(frozen=True)
 class Colors:

@@ -6,7 +6,7 @@ import json
 import re
 from collections import Counter
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field as dataclass_field
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
@@ -39,7 +39,7 @@ class _Run:
     meta: dict
     report: Report
     trace: Optional[NcTrace] = None
-    tables: Dict[int, _Table] = field(default_factory=dict)
+    tables: Dict[int, _Table] = dataclass_field(default_factory=dict)
     output: Optional[Fields] = None
     output_argv: Optional[List[Optional[str]]] = None
     drl: Optional[DrlFile] = None

@@ -39,7 +39,7 @@ def configured_genesis_dir() -> str:
 
 class GatewayClient:
     def __init__(self, gateway_exe: Optional[Union[str, Path]] = None) -> None:
-        self._session = None
+        self._session: str | None = None
         self._instance: Optional[GenesisInstance] = None
         self.exe = Path(gateway_exe) if gateway_exe is not None else self._discover()
 

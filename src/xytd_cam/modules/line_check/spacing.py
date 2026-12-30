@@ -22,6 +22,11 @@ from .spacing_edges import (
 )
 
 
+__all__ = [
+    "analyze_spacing", "SlotVia", "_Edge", "_ring_ccw",
+]
+
+
 def _shortest(a, b, radius):
     """平行边保留重叠区中点与连续范围，点测量只为可能命中的候选取坐标。"""
     if a.straight and b.straight:

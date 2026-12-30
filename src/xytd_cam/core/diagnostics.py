@@ -14,7 +14,7 @@ import uuid
 from contextlib import closing, contextmanager, suppress
 from datetime import datetime
 from pathlib import Path
-from typing import Dict, Optional, Tuple
+from typing import Dict, Optional, Tuple, cast
 from zipfile import ZIP_DEFLATED, ZipFile
 
 from .diagnostic_trace import recent_actions, runner_details, stack_lines
@@ -216,7 +216,7 @@ def record(task, title, message, exc=None, *, critical=False, tb=None):
         calls = []
         stack = stack_lines(exc, tb) if exc else []
         events = []
-        commands = []
+        commands: list[str] = []
         feature = []
         nc_table = []
         genesis_log = None
@@ -309,14 +309,14 @@ def detail_summary(report):
     safe = _redacted(report)
     extras = []
     snapshot = safe.get("snapshot") if isinstance(safe.get("snapshot"), dict) else {}
-    stage_snap = snapshot.get("stage_snapshot") if isinstance(snapshot.get("stage_snapshot"), dict) else {}
+    stage_snap = cast(dict, snapshot.get("stage_snapshot")) if isinstance(snapshot.get("stage_snapshot"), dict) else {}
     if stage_snap.get("stage"):
         extras.append(f"失败阶段    {stage_snap['stage']}")
     failed_coms = [cmd for cmd in safe.get("commands", []) if "status=" in cmd and "status=0 " not in cmd]
     if failed_coms:
         extras.append(f"异常 COM    {failed_coms[-1]}")
-    hooks = snapshot.get("drl_hooks") if isinstance(snapshot.get("drl_hooks"), dict) else {}
-    hook_files = hooks.get("files") if isinstance(hooks.get("files"), dict) else {}
+    hooks = cast(dict, snapshot.get("drl_hooks")) if isinstance(snapshot.get("drl_hooks"), dict) else {}
+    hook_files = cast(dict, hooks.get("files")) if isinstance(hooks.get("files"), dict) else {}
     if hook_files:
         present = sum(1 for item in hook_files.values() if isinstance(item, dict) and item.get("exists"))
         missing = [name for name, item in hook_files.items() if isinstance(item, dict) and not item.get("exists")]
@@ -324,8 +324,8 @@ def detail_summary(report):
         if missing:
             brief += "（缺失：" + "、".join(missing) + "）"
         extras.append(f"机台 Hook   {brief}")
-    genv = snapshot.get("genesis_env") if isinstance(snapshot.get("genesis_env"), dict) else {}
-    tools = genv.get("tools_in_path") if isinstance(genv.get("tools_in_path"), dict) else {}
+    genv = cast(dict, snapshot.get("genesis_env")) if isinstance(snapshot.get("genesis_env"), dict) else {}
+    tools = cast(dict, genv.get("tools_in_path")) if isinstance(genv.get("tools_in_path"), dict) else {}
     if tools:
         status = "  ".join(f"{k}={'可用' if v else '缺失'}" for k, v in tools.items())
         extras.append(f"运行依赖    {status}")
@@ -357,7 +357,7 @@ _QUOTE_PAIRS = {'"': '"', "'": "'", "“": "”", "‘": "’"}
 
 def _mask_arguments(text):
     """按参数边界遮盖整个值。引号内允许空格、标点和转义，未闭合时保留遮盖到行末。"""
-    pieces = []
+    pieces: list[str] = []
     start = 0
     while match := _PRIVATE_ARG.search(text, start):
         pieces.extend((text[start:match.start()], "[隐藏]"))
@@ -447,7 +447,7 @@ def _drl_export_summary(report):
     if excerpts:
         lines.append("应用日志含" + "、".join(excerpts) + "摘录，分享前请核对内容。")
     # Runner 事件可能只保留了回执的第一行，不能依赖完整编号或完整的坐标对。
-    events = []
+    events: list[str] = []
     for event in report.get("events", []):
         if (any(label in event for label in grades) or "xytd_cam.core.drl_verify:" in event
                 or "xytd_cam.modules.output_drl:" in event or "xytd_cam.modules.drl.service:" in event

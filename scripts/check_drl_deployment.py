@@ -3,9 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import ast
-import hashlib
-import json
 import os
 import re
 import sys
@@ -18,22 +15,28 @@ if __name__ == "__main__":
     sys.path[:0] = [str(root / "src"), str(root)]
 
 from scripts.drl_hook_check import Report
-from scripts.drl_hook_input import evidence_files, unique_fields
-from scripts.drl_machine_check import compare_machines
+from scripts.drl_hook_input import evidence_files
 from scripts.drl_nc_report import _GFX
 
 if __package__:
     from .drl_deployment_inputs import (
-        _BRANCH, _CALLS, _COMMON, _digest, _file, _generic, _GENERIC, _HEAD, _helper_sources, _HELPERS,
+        _BRANCH, _CALLS, _COMMON, _digest, _file, _generic, _GENERIC, _HEAD, _HELPERS,
         _HOOKS, _inputs, _inventory, _json, _layout, _MACHINES, _modules, _NAME, _NCD, _object, _ORIGINALS,
         _private_runtime, _PROGRAMS, _root, _RUNTIME, _SHELL, _SLOT, _SOURCE,
     )
 else:
     from drl_deployment_inputs import (
-        _BRANCH, _CALLS, _COMMON, _digest, _file, _generic, _GENERIC, _HEAD, _helper_sources, _HELPERS,
+        _BRANCH, _CALLS, _COMMON, _digest, _file, _generic, _GENERIC, _HEAD, _HELPERS,
         _HOOKS, _inputs, _inventory, _json, _layout, _MACHINES, _modules, _NAME, _NCD, _object, _ORIGINALS,
         _private_runtime, _PROGRAMS, _root, _RUNTIME, _SHELL, _SLOT, _SOURCE,
     )
+
+
+# drl_station_suite and deployment fixtures use this compatibility surface.
+__all__ = [
+    "Report", "check_deployment", "check_station_runtime", "check_generic_runtime", "main",
+    "_generic", "_HELPERS", "_ORIGINALS", "_RUNTIME", "_SLOT",
+]
 
 
 def _private_launches(site: Path, events: list, session: dict, report: Report, *, generic: bool = False) -> dict:

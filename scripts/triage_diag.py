@@ -242,7 +242,7 @@ def extract(docs):
     if len(lines) >= 2 and "·" in lines[1]:
         label, title = map(str.strip, lines[1].split("·", 1))
         title = re.sub(r"\s+\d{4}-\d\d-\d\d \d\d:\d\d:\d\d.*$", "", title)
-        message = re.split(r"(?m)^工作台版本\s+", "\n".join(lines[2:]), 1)[0].strip()
+        message = re.split(r"(?m)^工作台版本\s+", "\n".join(lines[2:]), maxsplit=1)[0].strip()
     text = "\n".join((summary, log, stack, native, docs.get("Genesis通信.log", "")))
     log_tools = re.findall(r"^Dock \S+ ([a-z_]\w*)\.\w+ ", log, re.M)
     tool = first(snapshot.get("tool_id"), ops.get("tool_id"), call.get("tool_id"), call.get("tool"),

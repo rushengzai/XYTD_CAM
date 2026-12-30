@@ -16,6 +16,11 @@ from xytd_cam.contracts import (
     SlotLayerInfo, SlotTool,
 )
 
+__all__ = [
+    "SlotAddOneService", "bump_drill_size", "plan_increment", "parse_tool_rows", "effective_drill_size",
+    "slot_readback_sizes", "verify_slot_table",
+]
+
 logger = logging.getLogger(__name__)
 
 

@@ -30,6 +30,15 @@ from .layer_controls import (
     make_scale_spin, LayerSelectCard, LayerSelectRow,
 )
 
+__all__ = [
+    "BaseToolDialog", "LayerSelectionDialog", "tool_progress", "progress_key", "CopyButton", "build_error_dialog",
+    "show_error_dialog", "AnimatedSwitch", "SegmentedControl", "ToggleOptionRow", "_HeaderCard",
+    "_ElidedStatusLabel", "ConfirmDialog", "InlineConfirmBar", "StatusBanner", "show_confirm_dialog",
+    "LAYER_NAME_BADGES", "is_solder_mask_layer", "is_bottom_layer", "make_help_badge", "make_layer_type_badge",
+    "make_scale_spin", "LayerSelectCard", "LayerSelectRow", "make_vector_icon", "render_vector_pixmap",
+    "install_smooth_scroll", "repolish",
+]
+
 
 def tool_progress(service: Any, progress: Optional[dict]) -> dict:
     """工作台注入工具专属进度，独立打开时仅在同一个服务实例内共享。"""

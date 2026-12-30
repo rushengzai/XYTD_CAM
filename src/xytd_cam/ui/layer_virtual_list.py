@@ -91,8 +91,8 @@ class _LayerListModel(QAbstractListModel):
         self._records: List[_LayerItemRecord] = []
         self._name_to_row: Dict[str, int] = {}
 
-    def rowCount(self, parent: QModelIndex = QModelIndex()) -> int:
-        return 0 if parent.isValid() else len(self._records)
+    def rowCount(self, parent: Optional[QModelIndex] = None) -> int:
+        return 0 if parent is not None and parent.isValid() else len(self._records)
 
     def data(self, index: QModelIndex, role: int = Qt.DisplayRole) -> Any:
         rec = self.record_at(index.row()) if index.isValid() else None

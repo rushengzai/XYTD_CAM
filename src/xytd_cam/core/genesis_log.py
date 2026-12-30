@@ -12,7 +12,7 @@ import shlex
 import stat
 import time
 from pathlib import Path
-from typing import TYPE_CHECKING, Dict, List, Optional, Sequence, Tuple, Union
+from typing import TYPE_CHECKING, Dict, List, Optional, Sequence, Tuple, Union, cast
 
 if TYPE_CHECKING:
     from .diagnostic_trace import GenesisLogCursor
@@ -70,7 +70,9 @@ def _genesis_log_prefix(name: str) -> Optional[str]:
     return match.group(1) if match else None
 
 
-_LOG_CACHE = {}
+_LOG_CACHE: dict[
+    tuple[str, float, str | None], tuple[int, list[tuple[str, tuple[int, int]]], str, float]
+] = {}
 _ACTIVE_LOG_HINT: ContextVar[Optional[Union[Path, GenesisLogCursor]]] = ContextVar("genesis_log_hint", default=None)
 
 
@@ -123,7 +125,7 @@ def _instance_chunk(path: Path, signature: tuple[int, int, int]) -> str:
 def read_instance_log(instance) -> str:
     """同一目录、同一 PID 前缀的最近两段归档和当前日志，保留跨文件的脚本边界。"""
     for tier in _genesis_log_dir_tiers():
-        batches = {}
+        batches: dict[tuple[Path, str], list[tuple[int, str]]] = {}
         for directory in tier:
             try:
                 with os.scandir(directory) as entries:
@@ -213,6 +215,7 @@ def _read_recent_genesis_log(
     hint = hint_path if hint_path is not None else cursor
     if hint is None:
         hint = _ACTIVE_LOG_HINT.get()
+    resolved_hint: Path | None
     if isinstance(hint, (str, os.PathLike)):
         resolved_hint, cursor = Path(hint), None
     else:
@@ -316,13 +319,13 @@ def _split_words(value: str) -> List[str]:
         return value.split()
     if "\\" in value:
         return shlex.split(value)
-    words = []
+    words: list[str] = []
     end = 0
     for match in _WORD.finditer(value):
         gap = value[end:match.start()]
         if (words and not gap) or gap.strip():
             return shlex.split(value)
-        words.append(match[match.lastindex])
+        words.append(match[cast(int, match.lastindex)])
         end = match.end()
     return shlex.split(value) if value[end:].strip() else words
 

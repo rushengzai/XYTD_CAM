@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import os
 from contextlib import contextmanager, nullcontext
-from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional, Sequence, Tuple, Union
+from typing import TYPE_CHECKING, Any, Callable, Dict, Iterable, Iterator, List, Optional, Sequence, Tuple, Union
 from xytd_cam.contracts import LayerMeta
 
 from .genesis_transport import GenesisCommunicationError, logger, _NO_ACTIVE_EDITOR
+
+if TYPE_CHECKING:
+    from .genesis_transport import Info
 
 _UNITS_CACHE_KEY = ("get_units",)
 _READONLY_PROTO_KINDS = frozenset({"VOF", "VON", "DO_INFO"})
@@ -50,6 +53,21 @@ def _is_readonly_command(kind: str, payload: str = "", command: str = "") -> boo
 
 
 class _GenesisEditor:
+    if TYPE_CHECKING:
+        _editor_restore_pending: bool | None
+        _restore_guard: Callable[[], None] | None
+
+        @property
+        def communication_failed(self) -> bool: ...
+        def get_units(self, *, fresh: bool = False) -> str: ...
+        def com(self, command: str, **params: object) -> tuple[str, str]: ...
+        def aux(self, command: str, **params: object) -> tuple[str, str]: ...
+        def checked_com(self, command: str, **params: object) -> str: ...
+        def vof(self) -> None: ...
+        def von(self) -> None: ...
+        def get_active_context(self, *, live: bool = False) -> tuple[str, str]: ...
+        def do_info(self, args: str, units: str | None = "mm") -> Info: ...
+
     _base_tx_methods: Tuple[Any, ...] = ()
     _runner_job = None
 
@@ -453,7 +471,7 @@ class _GenesisEditor:
             check_metadata = strict_metadata or (check_optional_metadata and any(col in matrix for col in metadata))
             if strict_types or strict_metadata or check_optional_metadata:
                 # 检查归属时保留空值，避免将默认的 misc/document/none 误当成实读属性。
-                columns = ("gROWlayer_type",) if strict_types else ()
+                columns: tuple[str, ...] = ("gROWlayer_type",) if strict_types else ()
                 if check_metadata:
                     columns = metadata
                 for col in columns:
@@ -473,6 +491,8 @@ class _GenesisEditor:
             def field(col: str, index: int, default: str) -> str:
                 values = matrix.get(col)
                 if check_metadata:
+                    if TYPE_CHECKING:
+                        assert isinstance(values, list)
                     return values[index].strip().lower()
                 if check_optional_metadata:
                     return ""

@@ -21,7 +21,8 @@ from .drill_resize_rows import (
 )
 
 
-__all__ = ["DrillResizeContext", "DrillResizePick", "DrillResizeRequest", "DrillResizeResult", "DrillResizeWindow"]
+__all__ = ["DrillResizeContext", "DrillResizePick", "DrillResizeRequest", "DrillResizeResult", "DrillResizeWindow",
+           "_ToolCheckBox"]
 logger = logging.getLogger(__name__)
 
 
@@ -370,7 +371,6 @@ class DrillResizeWindow(_DrillResizeInteractionMixin, _DrillResizeLayout, BaseTo
 
     def _on_apply(self) -> None:
         from xytd_cam.modules.drill.resize import plan_compensation, write_order
-        from xytd_cam.modules.drill.table import verify_slot_table
 
         if self._busy or self._needs_refresh or not self._context.ready:
             return

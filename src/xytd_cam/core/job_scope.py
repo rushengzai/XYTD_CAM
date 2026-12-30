@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
+from typing import cast
 
 from xytd_cam.contracts import GEOMETRY_TOOLS, OPERATION_TOOLS
 
@@ -167,7 +168,7 @@ class JobScope:
                                        f"加载结果与工作台锁定的「{self.job}/{self.step}」不符，请重新选择。")
                 if selected or tool not in _ROLE:
                     raise RuntimeError(getattr(context, "error_message", "") or "加载结果与目标 Step 不符，请刷新。")
-                if not step and getattr(context, "error_message", ""):
+                if not step and cast(str, getattr(context, "error_message", "")):
                     return False  # 保留业务提示，允许用户从清单选择 Step。
                 steps = getattr(context, "steps", dict(self.choices)[self.job])
                 if sum(name.casefold() == step.casefold() for name in steps) != 1:
@@ -277,7 +278,7 @@ class RunnerJob:
 
     def try_group(self, client, group):
         # 已关闭的组可能令 AUX 返回非零。临时关闭 VON，保留后续重新打开目标的管道。
-        notes = []
+        notes: list[str] = []
         with client.command_scope(notes):
             status, _ = client.aux("set_group", group=group)
             if not isinstance(status, str) or not status.isascii() or not status.isdigit():

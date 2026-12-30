@@ -164,6 +164,46 @@ class DocumentSyncTests(unittest.TestCase):
 
 
 class CheckReleaseTests(_ReleasePolicyCases, unittest.TestCase):
+    @patch("scripts.check_release.find_spec", return_value=object())
+    @patch("scripts.check_release._run")
+    def test_static_analysis_commands_and_config(self, run, find):
+        run.return_value = subprocess.CompletedProcess([], 0, "", "")
+        with check_release.scratch_dir(ROOT) as root:
+            self.assertTrue(check_release.check_static_analysis(root).ok)
+            find.assert_not_called()
+            run.assert_not_called()
+            (root / "pyproject.toml").touch()
+            prefix = [check_release.sys.executable, "-m"]
+            ruff = [*prefix, "ruff", "check", "src", "scripts"]
+            mypy = [*prefix, "mypy", "src/xytd_cam/contracts", "src/xytd_cam/core"]
+            for fast, commands in ((True, [ruff]), (False, [ruff, mypy])):
+                run.reset_mock()
+                result = check_release.check_static_analysis(root, fast=fast)
+                self.assertTrue(result.ok, result.detail)
+                self.assertEqual(result.name, "static_analysis")
+                self.assertEqual([c.args for c in run.call_args_list], [(cmd, root) for cmd in commands])
+
+    @patch("scripts.check_release.find_spec")
+    @patch("scripts.check_release._run")
+    def test_static_analysis_reports_missing_tools_and_failures(self, run, find):
+        find.return_value = None
+        result = check_release.check_static_analysis(ROOT)
+        self.assertFalse(result.ok)
+        for message in ("缺少 ruff", "缺少 mypy", r"uv pip install --python .venv312\Scripts\python.exe ruff mypy"):
+            self.assertIn(message, result.detail)
+        run.assert_not_called()
+        find.return_value = object()
+        run.side_effect = [subprocess.CompletedProcess([], 1, "F821", "配置错误"), subprocess.TimeoutExpired("mypy", 120)]
+        result = check_release.check_static_analysis(ROOT)
+        self.assertFalse(result.ok)
+        for message in ("F821", "配置错误", "mypy"):
+            self.assertIn(message, result.detail)
+
+    def test_skip_static_cli(self):
+        with patch.object(check_release, "run_checks", return_value=()) as checks:
+            self.assertEqual(check_release.main(["--fast", "--skip-static"]), 0)
+            self.assertTrue(checks.call_args.kwargs["skip_static"])
+
     @patch("scripts.check_release._run")
     def test_ui_layout_requires_valid_report_and_successful_process(self, run):
         self.assertFalse(check_release.check_ui_layout(ROOT / "tests").ok)
@@ -179,10 +219,12 @@ class CheckReleaseTests(_ReleasePolicyCases, unittest.TestCase):
     def test_ui_layout_gate_and_fast_mode(self):
         names = ("forbidden_terms version_sync import_cycles runner_no_qt hiddenimports_sync readme_links "
                  "rpc_contracts_sync code_guardrails core_allowlist layer_boundaries contracts_dataclass "
-                 "no_private_reexports unit_tests ui_layout").split()
+                 "no_private_reexports static_analysis unit_tests ui_layout").split()
         with patch.multiple(check_release, **{"check_" + k: lambda root, n=k, **kwargs: n for k in names}):
-            for options, end in (({}, 14), ({"skip_ui": True}, 13), ({"skip_tests": True}, 12), ({"fast": True}, 13)):
+            for options, end in (({}, 15), ({"skip_ui": True}, 14), ({"skip_tests": True}, 13), ({"fast": True}, 14)):
                 self.assertEqual(check_release.run_checks(ROOT, **options), tuple(names[:end]))
+            self.assertEqual(check_release.run_checks(ROOT, skip_static=True),
+                             tuple(name for name in names if name != "static_analysis"))
 
     def test_release_cli_requires_python312_x64_before_any_checks(self):
         for version, bits in (((3, 8), 64), ((3, 13), 64), ((3, 12), 32)):
@@ -205,7 +247,8 @@ class CheckReleaseTests(_ReleasePolicyCases, unittest.TestCase):
             ) as checks, redirect_stdout(io.StringIO()) as output:
                 self.assertEqual(check_release.main(args + (["--skip-ui"] if skip_ui else [])), 0 if ok else 1)
                 checks.assert_called_once_with(ROOT, check_dist=True, strict_git=True,
-                                               fast=False, skip_tests=True, skip_ui=skip_ui, build_record=record)
+                                               fast=False, skip_tests=True, skip_ui=skip_ui, skip_static=False,
+                                               build_record=record)
                 self.assertIn("[PASS]" if ok else "[FAIL]", output.getvalue())
                 self.assertIn("dist_artifacts", output.getvalue())
 

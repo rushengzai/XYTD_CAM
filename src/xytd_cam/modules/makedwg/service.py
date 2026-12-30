@@ -40,6 +40,11 @@ from .drawing import (
 )
 
 
+__all__ = [
+    "MakeDwgService", "build_layout_preview", "build_adaptive_layout_plan", "build_layout_plan",
+    "classify_makedwg_layer", "group_layers_for_makedwg", "sort_layers_for_makedwg",
+]
+
 logger = logging.getLogger("xytd_cam.modules.makedwg")
 REFERENCE_FRAME_SYMBOL = "r10"
 _GENESIS_TEMP_ROOT = Path("C:/tmp")

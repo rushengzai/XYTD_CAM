@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Tuple
+from typing import Iterable, Tuple
 
 from .artwork import LayerMeta
 
@@ -109,6 +109,7 @@ class FengbianContext:
 
     @property
     def missing_layers(self) -> Tuple[str, ...]:
+        names: Iterable[str]
         if self.mode in FENGBIAN_TITLES:
             names = [
                 pair.target_layer if pair.source_exists else pair.source_layer

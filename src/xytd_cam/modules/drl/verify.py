@@ -18,14 +18,18 @@ from .measured import measure
 from .basics import DrlFile
 from .registration import (
     AmbiguousPosition, DrillRegistration, DrillRepeat,
-    _PER_INCH, _PER_MM, _axis_ticks, _check_mm_mil, _decimal, _lines, _lt_um,
-    _is_canned_text_dot, _parse_scaled12, _um,
+    _PER_INCH, _PER_MM, _axis_ticks, _check_mm_mil, _decimal, _lines, _is_canned_text_dot, _parse_scaled12, _um,
 )
 from .basics import _TEXT_FEATURE, _text_origin, expand_lt_text, paired_text_origins
 from .verify_tools import (
     _ALLOWED_NC_SHAPES, _ALLOWED_NC_TYPES, _ALLOWED_TOOL_TYPES, _ALLOWED_TOOL_TYPE2,
     HoleTools, _field_value, _slot_conversion, _source_rows, _tool_map, check_source_types,
 )
+
+__all__ = [
+    "DrillRegistration", "DrillRepeat", "has_drill_text", "preflight_drill_features", "verify_drl",
+    "_ALLOWED_NC_SHAPES", "_ALLOWED_NC_TYPES", "_ALLOWED_TOOL_TYPES", "_ALLOWED_TOOL_TYPE2",
+]
 
 logger = logging.getLogger(__name__)
 

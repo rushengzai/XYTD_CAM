@@ -367,6 +367,7 @@ def parse_drl(data: bytes, source: str = "<memory>") -> DrlFile:
     tools: Dict[str, DrlTool] = {}
     sections: List[DrlSection] = []
     active: Optional[str] = None
+    section_line = 0  # 选刀时与 active 一起更新为实际行号。
 
     def take(expected: str) -> DrlLine:
         raw = stream.readline()

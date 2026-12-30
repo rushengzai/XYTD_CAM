@@ -488,7 +488,7 @@ def resolve_editor(instance: GenesisInstance, jobs: tuple[str, ...], choices: Ch
     view = window_view(instance)
     visible = view is None or bool(view.editors - view.iconic)
     hidden = {_key(*page) for page in view.icon_pages} if view else set()
-    groups = ()
+    groups: tuple[EditorGroup, ...] = ()
     job = step = source = ""
     group = None
     if visible:

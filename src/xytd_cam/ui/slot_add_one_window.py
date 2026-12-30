@@ -6,7 +6,7 @@ import logging
 import os
 import sys
 from dataclasses import replace
-from typing import Any, Dict, Optional, Set, Tuple
+from typing import TYPE_CHECKING, Any, Dict, Optional, Set, Tuple
 
 from PyQt5.QtCore import QEvent
 from PyQt5.QtWidgets import QApplication, QWidget
@@ -22,6 +22,10 @@ from xytd_cam.contracts import (
 from .slot_add_one_layout import _SlotAddOneLayout, _SlotLayerRow
 from .tokens import module_version
 from .window_utils import ensure_qt_app
+
+
+if TYPE_CHECKING:
+    from xytd_cam.modules.slot_add_one import plan_increment
 
 
 __all__ = [
@@ -324,15 +328,7 @@ class SlotAddOneWindow(_SlotAddOneLayout, BaseToolDialog):
         self._preview_header.setVisible(False)
         self._pick_initial_preview()
 
-    def on_theme_changed(self, _theme: str) -> None:
-        for row in self._rows.values():
-            row.refresh_visuals()
-        if self._preview_layer:
-            self._render_preview(self._preview_layer, self._preview_tools, unread=self._preview_unread)
-
     def _on_apply(self) -> None:
-        from xytd_cam.modules.drill.table import verify_slot_table
-
         if not self._can_apply():
             return
         layers = self._selected_layers()

@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 import sys
 from decimal import Decimal
-from typing import Any, Dict, List, Optional, Tuple
+from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
 
 from PyQt5.QtCore import QEvent, QSize, Qt
 from PyQt5.QtWidgets import (
@@ -28,6 +28,10 @@ from .tokens import SPACING, module_version
 from .window_utils import ensure_qt_app
 
 from .endhole_layout import _DrillLayerRow, _EndholeLayout
+
+
+if TYPE_CHECKING:
+    from xytd_cam.modules.endhole import calculate_placements as compute_endhole_placements
 
 
 __all__ = [

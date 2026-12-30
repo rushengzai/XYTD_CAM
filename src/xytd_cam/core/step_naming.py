@@ -155,7 +155,7 @@ def load_step_naming_config(install_dir: Optional[Path] = None) -> StepNamingCon
 
 
 def save_step_naming_config(config: StepNamingConfig) -> None:
-    owners = {}
+    owners: dict[str, str] = {}
     for role in STEP_ROLES:
         for name in config.aliases_for(role):
             if name in owners:
@@ -312,7 +312,7 @@ def resolve_step_by_role(
 ) -> Optional[str]:
     config = config if config is not None else load_step_naming_config()
     candidates = config.candidates_for(role)
-    names = {}
+    names: dict[str, str] = {}
     for step in steps:
         names.setdefault(step.strip().lower(), step)
     for alias in candidates:

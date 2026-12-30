@@ -15,6 +15,10 @@ from .line_check_state import _LineCheckStateMixin, format_limit_mm
 from .tokens import COLORS, MOTION, SPACING
 from .window_utils import CollapsibleReveal, make_vector_icon
 
+__all__ = [
+    "_LineCheckLayout", "format_limit_mm",
+]
+
 
 _RULE_TOOLTIP = (
     "结合 Genesis 信号层分析 valor_analysis_signal 与铜面几何检查。\n"

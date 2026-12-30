@@ -2,35 +2,31 @@
 
 from __future__ import annotations
 
-from functools import lru_cache
 from io import TextIOWrapper
-import locale
 import logging
 import os
 import re
-import shlex
-import socket
 import sys
 import time
-from contextlib import ExitStack, contextmanager, nullcontext, suppress
+from contextlib import contextmanager, suppress
 from pathlib import Path
-from typing import Any, BinaryIO, Callable, Dict, Iterable, Iterator, List, Optional, Protocol, Sequence, Tuple, Union
-
-from xytd_cam.core.gateway_client import DEFAULT_ROOT, configured_genesis_dir
-from xytd_cam.contracts import LayerMeta
+from typing import TYPE_CHECKING, Any, BinaryIO, Callable, Dict, Iterable, Iterator, List, Optional, Tuple
 
 from .diagnostic_trace import command_start, command_end
 from .genesis_transport import (
     _CommandTiming, ENCODING, GenesisCommunicationError, GenesisTransport, Info, logger,
-    _NO_ACTIVE_EDITOR, PipeTransport, _info_encoding, _read_genesis_text, _read_line, SocketTransport, _temp_path,
-    _windows_pipe,
+    _NO_ACTIVE_EDITOR, PipeTransport, _info_encoding, _read_genesis_text, SocketTransport, _temp_path,
 )
 from .genesis_log import (
-    _COMMAND, _default_genesis_log_dirs, _genesis_log_prefix, _GENESIS_LOG_PREFIX_RE, _GROUP, _LOG_CACHE,
-    _log_signature, _NAME, _NON_INTERACTIVE_COMMANDS, parse_active_step_from_log, _parse_command_body,
-    parse_csh_info, _read_recent_genesis_log, _split_words, _WORD,
+    _default_genesis_log_dirs, parse_active_step_from_log, parse_csh_info, _read_recent_genesis_log,
 )
 from .genesis_editor import _GenesisEditor, _is_readonly_command, _UNITS_CACHE_KEY
+
+if TYPE_CHECKING:
+    from typing import Protocol
+
+    class _InfoReader(Protocol):
+        def do_info_text(self, args: str, units: str | None = "mm") -> str: ...
 
 
 def _iter_binary_lines(stream: BinaryIO, *, pipe_features: bool = False) -> Iterator[str]:
@@ -47,7 +43,7 @@ def _iter_binary_lines(stream: BinaryIO, *, pipe_features: bool = False) -> Iter
 
 
 @contextmanager
-def info_lines(client: object, args: str, units: Optional[str] = "mm") -> Iterator[Iterator[str]]:
+def info_lines(client: _InfoReader, args: str, units: Optional[str] = "mm") -> Iterator[Iterator[str]]:
     """优先走流式行读取；若测试替身仅实现 do_info_text 则平滑回退。"""
     reader = getattr(client, "iter_info_lines", None)
     if callable(reader):
@@ -73,6 +69,7 @@ class GenesisClient(_GenesisEditor):
             self._transport = SocketTransport(host or "localhost", port)
         else:
             self._transport = PipeTransport()
+        self._log_dirs: tuple[Path, ...]
         if log_dir is not None:
             self._log_dirs = (Path(log_dir),)
         elif transport is not None:
@@ -474,6 +471,9 @@ class StepService:
 
 
 class ExportService(StepService):
+    if TYPE_CHECKING:
+        _format: str
+
     def __init__(self, client: GenesisClient, job: Optional[str] = None, step: Optional[str] = None,
                  export_root: Optional[str] = None):
         super().__init__(client, job, step)

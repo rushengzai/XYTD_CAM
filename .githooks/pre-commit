@@ -16,4 +16,22 @@ if ! "$@" -I -S -c 'import sys; sys.exit(0 if sys.version_info[:2] == (3, 12) an
     echo "提交检查需要 64 位 Python 3.12，请检查 $*。" >&2
     exit 1
 fi
-exec "$@" -B scripts/lint.py --staged
+"$@" -B scripts/lint.py --staged || exit $?
+exec "$@" -B -c '
+from importlib.util import find_spec
+import subprocess
+import sys
+
+if find_spec("ruff") is None:
+    sys.exit(0)
+
+from scripts.lint import ROOT, code_paths, git
+
+# Read the index so partially staged files are checked exactly as committed.
+for path in code_paths(ROOT, staged=True):
+    if path.startswith(("src/", "scripts/")) and path.endswith(".py"):
+        data = git(ROOT, "cat-file", "blob", ":" + path)
+        result = subprocess.run([sys.executable, "-m", "ruff", "check", "--stdin-filename", path, "-"], input=data)
+        if result.returncode:
+            sys.exit(result.returncode)
+'

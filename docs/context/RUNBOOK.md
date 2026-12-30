@@ -17,7 +17,19 @@ $env:XYTD_THEME_PREFS_PATH = Join-Path $PWD "build/test-$([guid]::NewGuid())/doc
 .venv312\Scripts\python.exe scripts/check_release.py
 ```
 
-查看用例汇总及退出码。[发布检查](../../scripts/check_release.py)为各检查子进程分配独立临时偏好路径。默认执行 **14 项**检查：12 项静态检查（禁用词、版本与工具登记、循环导入、Runner 的 Qt 依赖、打包隐式导入、项目文档链接与锚点、RPC 契约、宿主操作限制及[四项架构门禁](../../AGENTS.md#架构分层与门禁铁律)）+ 分组单元测试（`unit_tests`）+ 离屏 UI 布局与 Token 巡检（`ui_layout`）；加 `--check-dist --build-record <文件> --strict-git` 时共 **16 项**。日常开发可先跑 `--fast`（12 项静态检查 + 核心与改动相关单测，≤ 30s，不可与 `--skip-tests` / `--check-dist` 同用）；纯后端验证可传 `--skip-ui` 仅跳过 `ui_layout`，`--skip-tests` 同时跳过 `unit_tests` 与 `ui_layout`（仅跑 12 项静态检查）。失败时按检查名定位[对应测试](../../tests/test_check_release.py)。
+查看用例汇总及退出码。[发布检查](../../scripts/check_release.py)为各检查子进程分配独立临时偏好路径。默认执行 **15 项**检查，包括 13 项静态检查（禁用词、版本与工具登记、循环导入、Runner 的 Qt 依赖、打包隐式导入、项目文档链接与锚点、RPC 契约、宿主操作限制、[四项架构门禁](../../AGENTS.md#架构分层与门禁铁律)和 `static_analysis`）、分组单元测试（`unit_tests`）和离屏 UI 布局与 Token 巡检（`ui_layout`）。加 `--check-dist --build-record <文件> --strict-git` 时共 **17 项**。日常开发可先跑 `--fast`（13 项静态检查 + 核心与改动相关单测，目标 ≤ 30s，不可与 `--skip-tests` / `--check-dist` 同用）。纯后端验证可传 `--skip-ui` 仅跳过 `ui_layout`，`--skip-tests` 同时跳过 `unit_tests` 与 `ui_layout`。失败时按检查名定位[对应测试](../../tests/test_check_release.py)。
+
+### 静态分析
+
+2026-12-30 核对开发工具配置。Ruff 和 mypy 单独登记在 [pyproject.toml](../../pyproject.toml) 的 `dev` 依赖组，与运行时依赖隔离。仅在缺少工具且已获安装授权时执行第一条命令。
+
+```powershell
+uv pip install --python .venv312\Scripts\python.exe ruff mypy
+.venv312\Scripts\python.exe -m ruff check src scripts
+.venv312\Scripts\python.exe -m mypy src/xytd_cam/contracts src/xytd_cam/core
+```
+
+根目录存在 `pyproject.toml` 时启用 `static_analysis`。快速模式只跑 Ruff，默认模式还用 mypy 检查契约和底座，包括未标注函数体。缺少所需工具时检查失败。离线无工具机可用 `--skip-static` 应急跳过这一项，其余门禁照常执行，恢复环境后补跑。
 
 2026-12-28 核对 Runner 依赖。收到 `runner_no_qt` 报错时，沿[导入检查](../../scripts/release_imports.py)给出的最短路径和行号排查。扫描从 Runner、RPC 和注册服务开始，包含函数内导入，排除可确定的类型检查和被导入模块的独立预览分支。若报 `hiddenimports_sync`，单独核对[套件清单](../../scripts/build_installer.py)的 `runner_ui` 与允许的共享模块、源码及重复项。检查 `a_runner` 按包名直接展开 `runner_ui`、`contracts`、`modules` 和 `core`，各一次。不要在清单外拼入 Qt 或窗口。调整服务登记方式时，用[独立解释器自检](../../tests/test_runner_geometry.py)比对静态扫描起点与实际加载的服务。仅运行静态检查不能覆盖任意动态导入。
 
@@ -36,7 +48,7 @@ $env:XYTD_THEME_PREFS_PATH = Join-Path $PWD "build/test-$([guid]::NewGuid())/doc
 
 - 仅在 Git 提交时自动运行 lint，错误显示在提交输出中。保存文件时不检查，也不弹窗。
 - [提交钩子](../../.githooks/pre-commit)由 Git 的 `sh` 执行：先检查仓库根是否存在 `.agent_no_commit` 锁文件及是否启用 `XYTD_PROTECT_MAIN=1`（命中即阻断直提 `main`），再检查项目解释器，仅在文件不存在时回退 `py -3.12`。无法启动、版本或位数不符时阻止提交，见[解释器选择测试](../../tests/test_pre_commit.py)。
-- 钩子只读本次暂存的新增、修改或改名后代码，检查暂存区完整内容。删除文件不检查。违规或读取失败会阻止普通提交。新克隆先确认没有其他自定义钩子，再运行 `git config --local core.hooksPath .githooks`。本地配置由同一仓库的工作树共享，钩子文件取自各工作树当前检出的版本。
+- 钩子只读本次暂存的新增、修改或改名后代码，检查暂存区完整内容。删除文件不检查。通过 `scripts/lint.py --staged` 后，若所选解释器已安装 Ruff，继续对 `src/` 和 `scripts/` 下暂存的 `.py` 内容运行 `ruff check`。未安装 Ruff 时跳过这一步。违规或读取失败会阻止普通提交。新克隆先确认没有其他自定义钩子，再运行 `git config --local core.hooksPath .githooks`。本地配置由同一仓库的工作树共享，钩子文件取自各工作树当前检出的版本。
 - 手动预检用 `.venv312\Scripts\python.exe scripts/lint.py --staged`，全仓盘点用 `.venv312\Scripts\python.exe scripts/lint.py --all`。通过返回 0，违规返回 1。全仓盘点不作为无关提交的前置条件。回归用例见[检查测试](../../tests/test_lint.py)。
 
 ## 文档核验
@@ -49,7 +61,7 @@ $env:XYTD_THEME_PREFS_PATH = Join-Path $PWD "build/test-$([guid]::NewGuid())/doc
 4. 按源码、测试及确认的工艺定点修订说明。检查失败处理、受影响的实机清单和风险。迁移时对照原文核实表格、示例、链接目标和验收范围。仅重构、测试或注释变化可用 `--reason "仅调整测试夹具，入口和工艺不变"` 输出人工说明，交付时保留判断依据。该参数不写记录、不豁免错误。文档改过仍须人工核实语义。脚本不改历史测试数、验收勾选或发布结论。
 5. 运行 `git diff --check`、`git status --short`，另查新增文件与已暂存内容。最后执行上节全量测试和默认发布检查。
 
-**默认门禁**　`.venv312\Scripts\python.exe scripts/check_release.py`（以及 `--skip-tests` / `--skip-ui`）均只读执行 `version_sync` 和 `readme_links` 等 12 项静态检查，无需 Git 差异。前者按 ID 逐项核验登记及两种组件产物名。后者扫描 README、AGENTS、PROJECT_INDEX、design 及 `docs/context/`（含历史）、`specs/` 下的 Markdown，按引用文件所在位置查本地路径和 Markdown 标题锚点。使用常规行内链接和井号标题，重复标题依次加 `-1`、`-2`。不访问外部网址。影响分析和人工复核由开发助手另行执行。
+**默认门禁**　`.venv312\Scripts\python.exe scripts/check_release.py`（以及 `--skip-tests` / `--skip-ui`）均只读执行 `version_sync` 和 `readme_links` 等 13 项静态检查，无需 Git 差异。前者按 ID 逐项核验登记及两种组件产物名。后者扫描 README、AGENTS、PROJECT_INDEX、design 及 `docs/context/`（含历史）、`specs/` 下的 Markdown，按引用文件所在位置查本地路径和 Markdown 标题锚点。使用常规行内链接和井号标题，重复标题依次加 `-1`、`-2`。不访问外部网址。影响分析和人工复核由开发助手另行执行。
 
 **退出码**　0 表示静态检查通过或指定写入完成，人工待核实项不影响退出码。1 表示检查失败、预览发现待同步字段或写入失败，按文件、行号或 ID 处理。2 表示命令行参数错误。回归用例见[发布检查测试](../../tests/test_check_release.py)与[影响分析测试](../../tests/test_doc_impact.py)。
 

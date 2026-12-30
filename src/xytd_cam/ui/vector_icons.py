@@ -16,6 +16,11 @@ from PyQt5.QtWidgets import QApplication
 from .tokens import COLORS, ThemeSpec, get_active_theme, get_theme_colors, normalize_theme
 from .window_effects import _RefreshSpinController, install_refresh_spin
 
+__all__ = [
+    "ensure_qss_arrow_icons", "render_vector_pixmap", "make_vector_icon", "_RefreshSpinController",
+    "install_refresh_spin",
+]
+
 
 _ARROW_CACHE: Dict[Tuple[Path, str, str, str], Dict[str, str]] = {}
 

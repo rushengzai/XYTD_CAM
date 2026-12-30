@@ -7,7 +7,6 @@ import hashlib
 import json
 import os
 import re
-import sys
 from pathlib import Path, PureWindowsPath
 from typing import Optional
 from scripts.drl_hook_check import Report

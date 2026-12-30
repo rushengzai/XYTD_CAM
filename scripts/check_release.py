@@ -7,6 +7,7 @@ import argparse
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 import ast
+from importlib.util import find_spec
 import json
 import os
 import re
@@ -22,11 +23,10 @@ if __package__:
     from . import release_evidence, sync_docs
     from .release_imports import RUNNER_UI, check_runner_analysis, import_names, runner_import_failures
     from .release_carchive import (
-        CArchiveEntry, _EXCLUDED_SUITE_DLLS, _find_pyz_entry,
-        _FORBIDDEN_RUNNER_SCRIPTS, inspect_suite_carchive_and_dlls, read_carchive_toc, verify_payload,
+        CArchiveEntry as CArchiveEntry, inspect_suite_carchive_and_dlls, read_carchive_toc, verify_payload,
     )
     from .release_guardrails import (
-        _call_guardrail_failures, _E105_FIELDS, _info_args_text, _is_layer_scope, _ISOLATED_WRITE_COMMANDS,
+        _call_guardrail_failures,
         _ORIGIN_SOURCES, _protocol_failures, _walk_guardrail_nodes,
         contracts_dataclass_failures, core_allowlist_failures, layer_boundary_failures,
         no_private_reexports_failures,
@@ -35,11 +35,10 @@ else:
     import release_evidence, sync_docs
     from release_imports import RUNNER_UI, check_runner_analysis, import_names, runner_import_failures
     from release_carchive import (
-        CArchiveEntry, _EXCLUDED_SUITE_DLLS, _find_pyz_entry,
-        _FORBIDDEN_RUNNER_SCRIPTS, inspect_suite_carchive_and_dlls, read_carchive_toc, verify_payload,
+        CArchiveEntry as CArchiveEntry, inspect_suite_carchive_and_dlls, read_carchive_toc, verify_payload,
     )
     from release_guardrails import (
-        _call_guardrail_failures, _E105_FIELDS, _info_args_text, _is_layer_scope, _ISOLATED_WRITE_COMMANDS,
+        _call_guardrail_failures,
         _ORIGIN_SOURCES, _protocol_failures, _walk_guardrail_nodes,
         contracts_dataclass_failures, core_allowlist_failures, layer_boundary_failures,
         no_private_reexports_failures,
@@ -124,6 +123,32 @@ def _run(cmd, root: Path, timeout: int) -> subprocess.CompletedProcess:
         env["XYTD_THEME_PREFS_PATH"] = str(scratch / "dock_prefs.json")
         env["XYTD_ICON_CACHE_DIR"] = str(scratch / "icons")
         return subprocess.run(cmd, cwd=str(root), env=env, capture_output=True, encoding="utf-8", timeout=timeout)
+
+
+def check_static_analysis(root: Path, *, fast: bool = False) -> CheckResult:
+    name = "static_analysis"
+    if not (root / "pyproject.toml").is_file():
+        return CheckResult(name, True, "无 pyproject.toml，跳过静态分析")
+    commands = [["ruff", "check", "src", "scripts"]]
+    if not fast:
+        commands.append(["mypy", "src/xytd_cam/contracts", "src/xytd_cam/core"])
+    failures = []
+    for command in commands:
+        tool = command[0]
+        if find_spec(tool) is None:
+            failures.append(f"缺少 {tool}，请运行 " + r"uv pip install --python .venv312\Scripts\python.exe ruff mypy")
+            continue
+        try:
+            proc = _run([sys.executable, "-m", *command], root, timeout=120)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            failures.append(f"{tool} 执行失败：{exc}")
+            continue
+        if proc.returncode:
+            detail = "\n".join(filter(None, (proc.stdout.strip(), proc.stderr.strip())))
+            failures.append(f"{tool} 退出码 {proc.returncode}\n{detail}")
+    if failures:
+        return CheckResult(name, False, "\n".join(failures))
+    return CheckResult(name, True, "、".join(cmd[0] for cmd in commands) + " 检查通过")
 
 
 def discover_import_pairs(root: Path) -> Tuple[Tuple[str, str], ...]:
@@ -560,13 +585,16 @@ def check_git_clean(root: Path) -> CheckResult:
 
 def run_checks(root: Path, *, check_dist: bool = False, strict_git: bool = False,
                fast: bool = False, skip_tests: bool = False, skip_ui: bool = False,
-               build_record: Path | None = None) -> Tuple[CheckResult, ...]:
+               skip_static: bool = False, build_record: Path | None = None) -> Tuple[CheckResult, ...]:
     def static_checks():
-        return [check_forbidden_terms(root), check_version_sync(root), check_import_cycles(root),
+        checks = [check_forbidden_terms(root), check_version_sync(root), check_import_cycles(root),
                 check_runner_no_qt(root), check_hiddenimports_sync(root), check_readme_links(root),
                 check_rpc_contracts_sync(root), check_code_guardrails(root),
                 check_core_allowlist(root), check_layer_boundaries(root), check_contracts_dataclass(root),
                 check_no_private_reexports(root)]
+        if not skip_static and (root / "pyproject.toml").is_file():
+            checks.append(check_static_analysis(root, fast=fast))
+        return checks
 
     if fast and not skip_tests:
         # 日常检查允许只读静态扫描与普通单测重叠，结果仍按原顺序展示。
@@ -599,6 +627,7 @@ def main(argv=None) -> int:
     parser.add_argument("--strict-git", action="store_true", help="校验工作区无未提交改动")
     parser.add_argument("--skip-tests", action="store_true", help="跳过单元测试和 UI 布局巡检")
     parser.add_argument("--skip-ui", action="store_true", help="仅跳过独立的 UI 布局巡检")
+    parser.add_argument("--skip-static", action="store_true", help="离线缺工具时仅跳过 Ruff 和 mypy")
     parser.add_argument("--fast", action="store_true", help="静态检查及核心和变更相关单测，省略独立 UI 巡检")
     args = parser.parse_args(argv)
     if args.fast and (args.skip_tests or args.check_dist):
@@ -609,7 +638,8 @@ def main(argv=None) -> int:
         print("发布检查需要 64 位 Python 3.12，请用 .venv312\\Scripts\\python.exe 或 py -3.12。", file=sys.stderr)
         return 1
     results = run_checks(ROOT, check_dist=args.check_dist, strict_git=args.strict_git,
-                         fast=args.fast, skip_tests=args.skip_tests, skip_ui=args.skip_ui, build_record=args.build_record)
+                         fast=args.fast, skip_tests=args.skip_tests, skip_ui=args.skip_ui,
+                         skip_static=args.skip_static, build_record=args.build_record)
     for result in results:
         print(f"{'[PASS]' if result.ok else '[FAIL]'} {result.name}: {result.detail}")
     return 0 if all(result.ok for result in results) else 1

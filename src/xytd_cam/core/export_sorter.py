@@ -281,13 +281,14 @@ def _save_original(path, stamp, saved, repair_to=None):
 
 def _publish(plans, repairs, overwrite):
     """同批先验证全部目标、完成副本，再移动旧件。出错只撤销仍能确认归属的文件。"""
-    targets = {}
+    targets: dict[str, Path] = {}
     for source, target, _ in plans:
         validate_export_names((target.name,))
         key = target.as_posix().casefold()
         if key in targets:
             raise OSError(f"同批分拣目标冲突：{targets[key].name} 和 {source.name} → {target}")
         targets[key] = source
+    saved: list[tuple[Path, Path, tuple[int, int, int, int]]]
     pending, saved, written = {}, [], []
     prepared, sources, digests = {}, {}, {}
     try:
@@ -420,8 +421,8 @@ def sort_exported_files(
     classified = [(path, has_part_prefix(path.stem, job)) for path in files]
     stencils = {path for path, prefixed in classified if not prefixed and is_stencil_name(path.stem)}
     jg = root / "JG"
-    dxf_names = {}
-    repairs = ()
+    dxf_names: dict[str, str] = {}
+    repairs: tuple[tuple[Path, Path], ...] = ()
     if kind == "dxf":
         dxf_names, repairs = compute_dxf_name_map([path.name for path in files if path not in stencils], jg)
 
