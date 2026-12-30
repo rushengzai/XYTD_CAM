@@ -16,7 +16,7 @@ from PyQt5.QtWidgets import QApplication, QLabel, QWidget
 
 from xytd_cam.ui.theme import liquid_theme, window_effects
 from xytd_cam.contracts import DockToolItem, GenesisConnectionStatus
-from xytd_cam.ui.dock.dock_controls import _CollapsibleSection, _StatusDot, _ToolCardButton
+from xytd_cam.ui.dock.dock_controls import _StatusDot, _ToolButton
 from xytd_cam.ui.dock.dock_window import DockWindow
 from xytd_cam.ui.theme.liquid_geometry import LiquidFrameState, LiquidGeometryEngine, LiquidRevealConfig
 from xytd_cam.ui.previews.preview import _PreviewDockService
@@ -300,46 +300,20 @@ class DockAndLiquidMotionTests(unittest.TestCase):
             dock._apply_connection_status(GenesisConnectionStatus(connected=True, message="上线"))
             self.assertFalse(dock.status_dot.is_pulsing)
 
-    def test_collapsible_section_and_tool_bar_respect_reduced_motion(self) -> None:
-        host = self._track(QWidget())
-        host.resize(260, 200)
-        section = _CollapsibleSection(host)
-        tool = DockToolItem("demo", "演示工具", "测试", enabled=True, badge="V1.0")
-        btn = _ToolCardButton(tool, section.content_widget)
-        section.content_layout.addWidget(btn)
-        section.sync_static_state(expanded=True)
-        host.show()
+    def test_tool_bar_respects_reduced_motion(self) -> None:
+        tool = DockToolItem("demo", "演示工具", "单片处理", enabled=True, badge="V1.0")
+        btn = self._track(_ToolButton(tool))
+        btn.show()
         self._app.processEvents()
-
         with mock.patch("xytd_cam.ui.dock.dock_controls.is_reduced_motion_enabled", return_value=True), \
              mock.patch("xytd_cam.ui.theme.window_effects.is_reduced_motion_enabled", return_value=True):
-            section.set_expanded(False, animate=True)
-            self.assertEqual(section._anim.state(), QVariantAnimation.Stopped)
-            self.assertTrue(section.isHidden())
-
-            section.set_expanded(True, animate=True)
-            self.assertEqual(section._anim.state(), QVariantAnimation.Stopped)
-            self.assertFalse(section.isHidden())
-
-            btn.set_keyboard_active(True)
+            QApplication.sendEvent(btn, QEvent(QEvent.Enter))
             self.assertEqual(btn._bar_anim.state(), QVariantAnimation.Stopped)
             self.assertEqual(btn._accent_bar.height(), 20)
 
         with mock.patch("xytd_cam.ui.dock.dock_controls.is_reduced_motion_enabled", return_value=False), \
              mock.patch("xytd_cam.ui.theme.window_effects.is_reduced_motion_enabled", return_value=False):
-            section.set_expanded(False, animate=True)
-            self.assertEqual(section._anim.state(), QVariantAnimation.Running)
-            self.assertLessEqual(section._anim.duration(), MOTION.fast + 45)
-            section._anim.stop()
-            section.sync_static_state(expanded=False)
-
-            section.set_expanded(True, animate=True)
-            self.assertEqual(section._anim.state(), QVariantAnimation.Running)
-            self.assertGreaterEqual(section._anim.duration(), MOTION.panel)
-            section._anim.stop()
-            section.sync_static_state(expanded=True)
-
-            btn.set_keyboard_active(False)
+            QApplication.sendEvent(btn, QEvent(QEvent.Leave))
             self.assertEqual(btn._bar_anim.state(), QVariantAnimation.Running)
             self.assertEqual(btn._bar_anim.duration(), MOTION.fast)
             btn._bar_anim.stop()

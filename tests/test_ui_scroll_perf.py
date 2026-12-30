@@ -7,7 +7,7 @@ from unittest.mock import patch
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PyQt5.QtCore import QAbstractAnimation, QEvent, QPoint, QPointF, QSize, Qt, QTimer
-from PyQt5.QtGui import QColor, QPalette, QWheelEvent
+from PyQt5.QtGui import QColor, QFocusEvent, QPalette, QWheelEvent
 from PyQt5.QtTest import QTest
 from PyQt5.QtWidgets import (
     QApplication, QComboBox, QPushButton, QScrollArea, QSpinBox, QVBoxLayout, QWidget,
@@ -18,7 +18,7 @@ from xytd_cam.ui.widgets import window_utils
 from xytd_cam.ui.theme import window_effects
 from xytd_cam.ui.widgets.compact_tool_body import _wrap_body
 from xytd_cam.contracts import DockToolItem
-from xytd_cam.ui.dock.dock_controls import _ToolCardButton
+from xytd_cam.ui.dock.dock_controls import _ToolButton
 from xytd_cam.ui.dock.dock_window import DockWindow
 from xytd_cam.ui.theme.liquid_theme import get_theme_manager
 from xytd_cam.ui.previews.preview import _PreviewDockService
@@ -48,7 +48,7 @@ class UiScrollPerfTests(unittest.TestCase):
         return widget
 
     def _button(self):
-        return _ToolCardButton(DockToolItem("demo", "测试工具", "单片处理", enabled=True, badge=""))
+        return _ToolButton(DockToolItem("demo", "测试工具", "单片处理", enabled=True, badge=""))
 
     def test_tool_states_never_repolish_or_replace_stylesheet(self):
         btn = self._show(self._button())
@@ -63,8 +63,12 @@ class UiScrollPerfTests(unittest.TestCase):
         ):
             for kind in (QEvent.Enter, QEvent.Leave):
                 QApplication.sendEvent(btn, QEvent(kind))
-            btn.set_keyboard_active(True)
-            btn.set_keyboard_active(False)
+            QTest.keyPress(btn, Qt.Key_Tab)
+            QApplication.sendEvent(btn, QFocusEvent(QEvent.FocusIn, Qt.TabFocusReason))
+            self.assertTrue(btn.property("tabFocus"))
+            QApplication.sendEvent(btn, QFocusEvent(QEvent.FocusOut))
+            self.assertFalse(btn.property("tabFocus"))
+            QTest.keyRelease(btn, Qt.Key_Tab)
             btn.set_runtime_state(opened=True)
             btn.set_runtime_state(loading=True)
             btn.set_runtime_state()
@@ -97,7 +101,7 @@ class UiScrollPerfTests(unittest.TestCase):
         self.addCleanup(manager.apply_theme_spec, manager.current_spec, persist=False)
         dock = self._show(DockWindow(_PreviewDockService(), preview_mode=True))
         dock._poll_timer.stop()
-        self.assertLess(len(dock.menu_container.findChildren(QWidget)), 80)
+        self.assertLess(len(dock.stage_body.findChildren(QWidget)), 80)
         dialog = QWidget()
         root = QVBoxLayout(dialog)
         root.addWidget(QPushButton("参数"))
@@ -107,7 +111,7 @@ class UiScrollPerfTests(unittest.TestCase):
         for theme in (THEME_LIGHT, THEME_DARK, THEME_LIGHT):
             manager.apply_theme(theme, persist=False)
             self.app.processEvents()
-            for widget in (dock._menu_scroll.viewport(), dock.menu_container, compact.viewport(), compact.widget()):
+            for widget in (compact.viewport(), compact.widget()):
                 with self.subTest(theme=theme, widget=widget):
                     self.assertTrue(widget.autoFillBackground())
                     self.assertEqual(widget.palette().color(QPalette.Window), QColor(COLORS.bg_canvas))

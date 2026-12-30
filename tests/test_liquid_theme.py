@@ -210,8 +210,9 @@ class LiquidThemeControllerAndIntegrationTests(unittest.TestCase):
         w.show()
         QApplication.processEvents()
 
-        # 设置搜索关键词，验证液体切换后完整保留业务状态
-        w.search_input.setText("gbr")
+        # 设置阶段与固定工具，验证液体切换后完整保留业务状态
+        w._select_stage("资料导出")
+        w._toggle_pin("output_gerber")
         QApplication.processEvents()
 
         # 打开代表性子窗体（含全部列表类窗体），验证主题切换同步与深色构造无报错
@@ -232,7 +233,8 @@ class LiquidThemeControllerAndIntegrationTests(unittest.TestCase):
         w._liquid_controller.set_config(LiquidRevealConfig(duration_ms=800, reduced_motion=False))
         w.btn_theme.click()
         self.assertEqual(get_active_theme(), THEME_DARK)
-        self.assertEqual(w.search_input.text(), "gbr")
+        self.assertEqual(w._active_stage, "资料导出")
+        self.assertEqual(w._pinned_tools, ["output_gerber"])
         self.assertTrue(w._liquid_controller.is_animating)
         self.assertEqual(load_persisted_theme_spec().mode, THEME_DARK)
         # 防回归：确认双层快照包含真实子控件像素（非纯色空画布）
@@ -255,7 +257,8 @@ class LiquidThemeControllerAndIntegrationTests(unittest.TestCase):
         w._set_collapsed(False)
         w.btn_theme.click()
         self.assertEqual(get_active_theme(), THEME_LIGHT)
-        self.assertEqual(w.search_input.text(), "gbr")
+        self.assertEqual(w._active_stage, "资料导出")
+        self.assertEqual(w._pinned_tools, ["output_gerber"])
         w._liquid_controller.cancel_and_commit()
 
         for win in sub_windows:

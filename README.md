@@ -8,7 +8,7 @@ XYTD_CAM 为 Genesis 2000 提供 38 个 CAM 工具，覆盖原稿、单片、钻
 
 | 组件 | 版本 | 构建产物 |
 | --- | --- | --- |
-| CAM 套件 | **V3.73** | `dist/XYTD_CAM_Setup_V3.73.exe` |
+| CAM 套件 | **V3.74** | `dist/XYTD_CAM_Setup_V3.74.exe` |
 | 需求采集器 | **V1.10** | `dist/XYTD_Recorder_V1.10.exe` |
 
 版本由 [contracts/tools.py](src/xytd_cam/contracts/tools.py) 定义，经 [ui/theme/tokens.py](src/xytd_cam/ui/theme/tokens.py) 导出。支持 Windows 10/11 x64，开发与构建使用 64 位 Python 3.12。表中列出预期文件名，同名旧包仍需按[构建记录](docs/context/RUNBOOK.md#构建与发布检查)核实来源。部署前核对[实机验证缺口](docs/context/RISKS.md)和[冒烟清单](specs/release_checklist.md)。
@@ -52,7 +52,7 @@ XYTD_CAM 为 Genesis 2000 提供 38 个 CAM 工具，覆盖原稿、单片、钻
 
 ## 工具清单
 
-工作台支持按新旧工具名、新旧分组名或 `tool_id` 搜索。最后一列链接到行为规格，暂未单列规格的工具链接到实现。
+工作台采用左侧工艺阶段轨与右侧单屏双列磁贴布局（资料导出沉底、随 Step 变更自动切轨且不抢回手动浏览），支持右键任意工具固定至顶部常用槽，并保留 `Ctrl+K` 快捷搜索（支持新旧工具名、新旧分组名或 `tool_id`）。最后一列链接到行为规格，暂未单列规格的工具链接到实现。
 
 | 分组 | 模块 | `tool_id` | 模块版本 | 核心能力与交互约定 | 行为规格 |
 | :--- | :--- | :--- | :---: | :--- | :--- |

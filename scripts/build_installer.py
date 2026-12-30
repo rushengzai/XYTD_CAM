@@ -74,7 +74,7 @@ assets.extend((str(src / 'xytd_cam/modules/drl' / name), 'xytd_cam/modules/drl')
 contracts = ('artwork', 'copper', 'drill', 'exports', 'tools')
 ui = (
     'apps.recorder_layout', 'dock.dock_ball', 'dock.dock_controls', 'dock.dock_job_picker',
-    'dock.dock_layout', 'dock.dock_menu', 'dock.dock_status', 'dock.dock_window', 'dock.line_check_placement',
+    'dock.dock_layout', 'dock.dock_menu', 'dock.dock_overlays', 'dock.dock_status', 'dock.dock_window', 'dock.line_check_placement',
     'dock.tool_skeleton_dialog', 'theme.liquid_geometry', 'theme.liquid_theme', 'theme.stylesheet_actions',
     'theme.stylesheet_inputs', 'theme.theme_palette', 'theme.tokens', 'theme.vector_icons',
     'theme.window_effects', 'theme.window_presentation', 'tools.add_mark_smt_window',

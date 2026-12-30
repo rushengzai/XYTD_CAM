@@ -196,28 +196,20 @@ class ThemeCustomAndPlanBTests(unittest.TestCase):
         self._app.processEvents()
         self.assertEqual(self._mgr.current_theme, THEME_DARK)
 
-    def test_dock_plan_b_tabs_recent_context_and_palette(self) -> None:
+    def test_dock_pins_open_context_and_palette(self) -> None:
         dock = self._track(DockWindow(_PreviewDockService(), preview_mode=True))
         dock.show()
         self.assertTrue(hasattr(dock, "btn_palette"))
-        self.assertTrue(hasattr(dock, "view_tabs"))
-
-        # 记录常用工具后「常用」分段仅显示该工具
-        dock._record_recent_tool("line_check")
-        dock.view_tabs.setCurrentData("recent", animate=False)
+        dock._toggle_pin("line_check")
         self._app.processEvents()
-        visible = [tid for tid, btn in dock._tool_buttons.items() if not btn.isHidden()]
-        self.assertEqual(visible, ["line_check"])
-
-        # 「已开」分段空态提示，打开后显示对应工具
-        dock.view_tabs.setCurrentData("open", animate=False)
-        self._app.processEvents()
-        self.assertTrue(dock.empty_label.isVisible())
+        self.assertEqual(list(dock._pin_buttons), ["line_check"])
+        self.assertTrue(dock._pin_buttons["line_check"].isVisible())
+        self.assertEqual(dock.open_button.text(), "已开 0")
         dock._open_windows["line_check"] = type("_StubWin", (), {"close": lambda self: None})()
         dock._sync_tool_button_state("line_check")
         self._app.processEvents()
-        visible_open = [tid for tid, btn in dock._tool_buttons.items() if not btn.isHidden()]
-        self.assertEqual(visible_open, ["line_check"])
+        self.assertEqual(dock.open_button.text(), "已开 1")
+        self.assertTrue(dock._pin_buttons["line_check"]._opened)
 
         # 活跃上下文条自动显示 JOB/STEP
         class _Ctx:
@@ -231,7 +223,7 @@ class ThemeCustomAndPlanBTests(unittest.TestCase):
 
         # Ctrl+K 聚焦函数
         dock._focus_search()
-        self.assertEqual(dock.search_input.placeholderText(), "搜索功能…  (Ctrl+K)")
+        self.assertTrue(dock._overlay.search_edit.isVisible())
 
     def test_selection_bar_hud_presets_and_shortcuts(self) -> None:
         win = self._track(CharEditWindow(_PreviewCharEditService()))

@@ -1,16 +1,18 @@
-"""Dock menu."""
+"""悬浮工作台的工艺轨、单屏工具网格与用户固定槽。"""
 
 from __future__ import annotations
 
-from collections import OrderedDict
-from typing import List, Optional, Tuple
-from PyQt5.QtCore import QEvent, Qt
-from PyQt5.QtGui import QCursor
-from PyQt5.QtWidgets import QFrame, QHBoxLayout, QLabel, QVBoxLayout, QWidget
-from xytd_cam.contracts import DockToolItem
-from ..theme.tokens import SPACING
+from PyQt5.QtCore import QPoint, Qt
+from PyQt5.QtWidgets import (
+    QFrame, QGridLayout, QHBoxLayout, QLabel, QMenu, QStackedWidget, QVBoxLayout, QWidget,
+)
 
-from .dock_controls import _ChevronIcon, _CollapsibleSection, _GroupHeaderButton, _ToolCardButton
+from xytd_cam.contracts import DockToolItem
+from xytd_cam.core.step_naming import ROLE_EDIT, ROLE_ORIG, ROLE_PNL, ROLE_SET, is_step_role, load_step_naming_config
+from xytd_cam.modules.dock import GROUP_ORDER
+from ..theme.tokens import COLORS, SPACING
+from ..theme.vector_icons import make_vector_icon, render_vector_pixmap
+from .dock_controls import STAGE_ICONS, _StageButton, _ToolButton
 
 
 _PREVIOUS_GROUP_NAMES = {
@@ -19,289 +21,265 @@ _PREVIOUS_GROUP_NAMES = {
     "PNL 处理": "PNL处理",
     "资料导出": "资料输出",
 }
+_LABELS = dict(zip(GROUP_ORDER, ("原稿", "单片", "钻孔", "SET", "PNL", "导出")))
+_ICONS = dict(zip(GROUP_ORDER, STAGE_ICONS))
+_ROLE_GROUPS = {ROLE_ORIG: GROUP_ORDER[0], ROLE_EDIT: GROUP_ORDER[1], ROLE_SET: GROUP_ORDER[3], ROLE_PNL: GROUP_ORDER[4]}
+_SINGLES = ("tidy_outline", "zero_point", "build_profile")
+
+
+def _target_stage(step: str) -> str | None:
+    if not step:
+        return None
+    config = load_step_naming_config()
+    return next((group for role, group in _ROLE_GROUPS.items() if is_step_role(step, role, config)), None)
 
 
 class _DockMenu:
-    def _init_menu_sections(self) -> None:
-        """一次性构建各功能分组与空态提示，后续筛选/折叠仅切换可见性以保留滚动位置。"""
-        self._clear_layout(self.menu_layout)
-        self._group_sections.clear()
-        self._tool_buttons.clear()
-        self._keyboard_active_btn = None
+    def _build_pinned_bar(self, parent: QWidget) -> QWidget:
+        bar = self.pinned_bar = QFrame(parent)
+        bar.setObjectName("dockPinned")
+        row = QHBoxLayout(bar)
+        row.setContentsMargins(SPACING.xs, 3, SPACING.xs, 3)
+        row.setSpacing(SPACING.xs)
+        self.pin_icon = QLabel(bar)
+        self.pin_hint = QLabel("右键任意工具可固定到此处", bar)
+        self.pin_hint.setProperty("role", "muted")
+        row.addWidget(self.pin_icon)
+        row.addWidget(self.pin_hint)
+        self._pin_grid = QGridLayout()
+        self._pin_grid.setSpacing(SPACING.xs)
+        for column in range(4):
+            self._pin_grid.setColumnStretch(column, 1)
+        # QGridLayout 自动省掉空列间距，保留无绘制的格位使已固定按钮坐标稳定。
+        self._pin_spaces = [QWidget(bar) for _ in range(8)]
+        for index, space in enumerate(self._pin_spaces):
+            space.setFixedHeight(30)
+            self._pin_grid.addWidget(space, *divmod(index, 4))
+        row.addLayout(self._pin_grid, 1)
+        self.pin_expand_btn = self._make_icon_btn("chevron_down", "展开常用")
+        self.pin_expand_btn.setFixedSize(22, 30)
+        self.pin_expand_btn.clicked.connect(self._toggle_pin_rows)
+        row.addWidget(self.pin_expand_btn, 0, Qt.AlignTop)
+        self._pin_buttons = {}
+        self._refresh_pins()
+        return bar
 
-        # 1. 按分组常驻卡片（顺序取服务显式目录；未列出的分组按工具出现顺序追加，空分组保留占位）
-        grouped: "OrderedDict[str, List[DockToolItem]]" = OrderedDict()
-        for tool in self._tools:
-            grouped.setdefault(tool.group, []).append(tool)
-        group_names: List[str] = [name for name in self._group_order]
-        group_names += [name for name in grouped if name not in group_names]
-
-        for group_name in group_names:
-            self._add_menu_section(group_name, grouped.get(group_name, []))
-
-        # 2. 搜索空态提示
-        self.empty_label = QLabel("未匹配到相关功能", self.menu_container)
-        self.empty_label.setAlignment(Qt.AlignCenter)
-        self.empty_label.setProperty("role", "muted")
-        self.empty_label.setContentsMargins(0, 24, 0, 0)
-        self.empty_label.setVisible(False)
-        self.menu_layout.addWidget(self.empty_label)
-        self.menu_layout.addStretch(1)
-
-    def _add_menu_section(self, group_name: str, items: List[DockToolItem]) -> None:
-        is_empty = not items
-        card = QFrame(self.menu_container)
-        if is_empty:
-            card.setObjectName("emptyGroupCard")
-            card_layout = QHBoxLayout(card)
-            card_layout.setContentsMargins(SPACING.sm, 4, SPACING.sm, 4)
-            card_layout.setSpacing(SPACING.xs)
-        else:
-            card.setProperty("dockGroup", True)
-            card_layout = QVBoxLayout(card)
-            # 收起时卡片高度稍后才更新，避免多余空间把标题和工具项往下推。
-            card_layout.setAlignment(Qt.AlignTop)
-            card_layout.setContentsMargins(SPACING.sm, 6, SPACING.sm, SPACING.sm)
-            card_layout.setSpacing(0)
-
-        chevron = _ChevronIcon(expanded=True, parent=card)
-        header_btn = _GroupHeaderButton(chevron, card)
-        header_btn.setProperty("variant", "groupHeader")
-        header_btn.setCursor(QCursor(Qt.PointingHandCursor))
-        header_btn.clicked.connect(lambda _checked=False, g=group_name: self._toggle_group(g))
-
-        hdr_inner = QHBoxLayout(header_btn)
-        hdr_inner.setContentsMargins(6, 0, 6, 0)
-        hdr_inner.setSpacing(4)
-        chevron.setParent(header_btn)
-        hdr_inner.addWidget(chevron, 0, Qt.AlignVCenter)
-        name_lbl = QLabel(group_name, header_btn)
-        name_lbl.setProperty("role", "secondary")
-        name_lbl.setAttribute(Qt.WA_TransparentForMouseEvents, True)
-        count_lbl = QLabel(str(len(items)), header_btn)
-        count_lbl.setProperty("role", "muted")
-        count_lbl.setAttribute(Qt.WA_TransparentForMouseEvents, True)
-        hdr_inner.addWidget(name_lbl, 1)
-        hdr_inner.addWidget(count_lbl)
-        header_btn.setMinimumHeight(28)
-
-        buttons: List[Tuple[DockToolItem, _ToolCardButton]] = []
-        if is_empty:
-            # 空分组（如「原稿处理」待接入）收拢为单行轻量占位，保留组头与待接入提示
-            items_host: QWidget = QWidget(card)
-            items_host.setProperty("role", "transparent")
-            items_layout = QHBoxLayout(items_host)
-            items_layout.setContentsMargins(0, 0, 0, 0)
-            items_layout.setSpacing(0)
-            placeholder = QLabel("待接入", items_host)
-            placeholder.setProperty("badge", "planned")
-            items_layout.addWidget(placeholder, 0, Qt.AlignVCenter)
-            card_layout.addWidget(header_btn, 1)
-            card_layout.addWidget(items_host, 0, Qt.AlignVCenter)
-        else:
-            collapsible = _CollapsibleSection(card, on_progress=chevron.set_progress)
-            for tool in items:
-                btn = _ToolCardButton(tool, collapsible.content_widget)
-                if tool.enabled:
-                    btn.clicked.connect(lambda _checked=False, t=tool: self._on_click_tool(t))
-                collapsible.content_layout.addWidget(btn)
-                buttons.append((tool, btn))
-                self._tool_buttons[tool.tool_id] = btn
-                self._sync_tool_button_state(tool.tool_id)
-            card_layout.addWidget(header_btn)
-            card_layout.addWidget(collapsible)
-            items_host = collapsible
-
-        self.menu_layout.addWidget(card)
-        self._group_sections[group_name] = {
-            "card": card,
-            "header_btn": header_btn,
-            "chevron": chevron,
-            "name_lbl": name_lbl,
-            "count_lbl": count_lbl,
-            "items_host": items_host,
-            "buttons": buttons,
-        }
-
-    def _on_view_tab_changed(self, tab: object) -> None:
-        self._active_view_tab = str(tab or "all")
-        self._filter_groups()
-
-    def _sync_view_tab_labels(self) -> None:
-        tabs = getattr(self, "view_tabs", None)
-        if tabs is None:
-            return
-        open_cnt = len(getattr(self, "_open_windows", {}))
-        recent_cnt = len(getattr(self, "_recent_tools", ()))
-        tabs.setItemText(1, f"常用 ({recent_cnt})" if recent_cnt else "常用")
-        tabs.setItemText(2, f"已开 ({open_cnt})" if open_cnt else "已开")
-
-    def _filter_groups(self) -> None:
-        keyword = self.search_input.text().strip().lower() if hasattr(self, "search_input") else ""
-        active_tab = getattr(self, "_active_view_tab", "all") if not keyword else "all"
-        recent_set = set(getattr(self, "_recent_tools", ()))
-        open_set = set(getattr(self, "_open_windows", {}).keys())
-        any_visible = False
-        for group_name, sec in self._group_sections.items():
-            card: QFrame = sec["card"]  # type: ignore[assignment]
-            chevron: _ChevronIcon = sec["chevron"]  # type: ignore[assignment]
-            count_lbl: QLabel = sec["count_lbl"]  # type: ignore[assignment]
-            items_host: QWidget = sec["items_host"]  # type: ignore[assignment]
-            buttons: List[Tuple[DockToolItem, _ToolCardButton]] = sec["buttons"]  # type: ignore[assignment]
-
-            matched_count = 0
-            previous_group = _PREVIOUS_GROUP_NAMES.get(group_name, "").lower()
-            for tool, btn in buttons:
-                matched = True
-                if keyword:
-                    haystack = " ".join((tool.name, tool.tool_id, tool.group, *tool.keywords)).lower()
-                    matched = keyword in haystack or keyword in previous_group
-                elif active_tab == "recent":
-                    matched = tool.tool_id in recent_set
-                elif active_tab == "open":
-                    matched = tool.tool_id in open_set
-                btn.setVisible(matched)
-                if matched:
-                    matched_count += 1
-
-            if not buttons:
-                # 空分组无工具可筛：仅在「全部」且无搜索词时常驻显示
-                show_empty = (not keyword) and active_tab == "all"
-                card.setVisible(show_empty)
-                if show_empty:
-                    any_visible = True
-                    is_folded = self._group_collapsed.get(group_name, False)
-                    items_host.setVisible(not is_folded)
-                    chevron.set_progress(0.0 if is_folded else 1.0)
-                continue
-
-            card.setVisible(matched_count > 0)
-            if matched_count == 0:
-                continue
-            any_visible = True
-            force_expand = bool(keyword) or active_tab != "all"
-            is_folded = self._group_collapsed.get(group_name, False) and not force_expand
-            if isinstance(items_host, _CollapsibleSection):
-                items_host.sync_static_state(expanded=not is_folded)
-            else:
-                items_host.setVisible(not is_folded)
-                chevron.set_progress(0.0 if is_folded else 1.0)
-            count_lbl.setText(str(matched_count))
-        if not any_visible:
-            if keyword:
-                self.empty_label.setText("未匹配到相关功能")
-            elif active_tab == "open":
-                self.empty_label.setText("当前暂无已打开的工具窗体")
-            elif active_tab == "recent":
-                self.empty_label.setText("使用过的常用工具将显示在此处")
-            else:
-                self.empty_label.setText("未匹配到相关功能")
-        self.empty_label.setVisible(not any_visible)
-        if keyword:
-            candidates = self._visible_enabled_buttons()
-            self._set_keyboard_active_button(candidates[0] if candidates else None)
-        else:
-            self._set_keyboard_active_button(None)
-
-    def _visible_enabled_buttons(self) -> List[_ToolCardButton]:
-        result: List[_ToolCardButton] = []
-        for sec in self._group_sections.values():
-            card: QFrame = sec["card"]  # type: ignore[assignment]
-            items_host: QWidget = sec["items_host"]  # type: ignore[assignment]
-            buttons: List[Tuple[DockToolItem, _ToolCardButton]] = sec["buttons"]  # type: ignore[assignment]
-            if card.isHidden() or not buttons:
-                continue
-            if isinstance(items_host, _CollapsibleSection):
-                if not items_host._expanded or items_host.isHidden():
-                    continue
-            elif items_host.isHidden():
-                continue
-            for tool, btn in buttons:
-                if tool.enabled and not btn.isHidden():
-                    result.append(btn)
-        return result
-
-    def _set_keyboard_active_button(self, btn: Optional[_ToolCardButton]) -> None:
-        prev = self._keyboard_active_btn
-        if prev is btn:
-            if btn is not None:
-                btn.set_keyboard_active(True)
-            return
-        if prev is not None:
-            try:
-                prev.set_keyboard_active(False)
-            except RuntimeError:
-                pass
-        self._keyboard_active_btn = btn
-        if btn is not None:
-            btn.set_keyboard_active(True)
-            if hasattr(self, "_menu_scroll"):
-                self._menu_scroll.ensureWidgetVisible(btn, 0, 12)
-
-    def _move_keyboard_selection(self, step: int) -> None:
-        candidates = self._visible_enabled_buttons()
-        if not candidates:
-            self._set_keyboard_active_button(None)
-            return
-        if self._keyboard_active_btn in candidates:
-            idx = (candidates.index(self._keyboard_active_btn) + step) % len(candidates)
-        else:
-            idx = 0 if step > 0 else len(candidates) - 1
-        self._set_keyboard_active_button(candidates[idx])
-
-    def _activate_keyboard_selection(self) -> bool:
-        candidates = self._visible_enabled_buttons()
-        if not candidates:
-            return False
-        target = self._keyboard_active_btn if self._keyboard_active_btn in candidates else candidates[0]
-        self._set_keyboard_active_button(target)
-        self._on_click_tool(target.tool)
-        return True
-
-    def _sync_tool_button_state(self, tool_id: str) -> None:
-        btn = self._tool_buttons.get(tool_id)
-        if btn is not None:
-            btn.set_runtime_state(
-                opened=tool_id in self._open_windows,
-                loading=tool_id in self._loading_tools,
-            )
-        self._sync_view_tab_labels()
-        if getattr(self, "_active_view_tab", "all") == "open":
-            self._filter_groups()
-
-    def eventFilter(self, obj, event) -> bool:
-        if obj is getattr(self, "search_input", None) and event.type() == QEvent.KeyPress:
-            key = event.key()
-            if key == Qt.Key_Down:
-                self._move_keyboard_selection(1)
-                return True
-            if key == Qt.Key_Up:
-                self._move_keyboard_selection(-1)
-                return True
-            if key in (Qt.Key_Return, Qt.Key_Enter):
-                self._activate_keyboard_selection()
-                return True
-            if key == Qt.Key_Escape:
-                if self.search_input.text():
-                    self.search_input.clear()
-                    return True
-        return super().eventFilter(obj, event)
-
-    def _toggle_group(self, group_name: str) -> None:
-        folded = not self._group_collapsed.get(group_name, False)
-        self._group_collapsed[group_name] = folded
+    def _toggle_pin_rows(self) -> None:
+        self._pinned_expanded = not self._pinned_expanded
+        self._refresh_pins()
         self._persist_prefs()
 
-        keyword = self.search_input.text().strip() if hasattr(self, "search_input") else ""
-        sec = self._group_sections.get(group_name)
-        if sec is None or keyword or not sec.get("buttons"):
-            self._filter_groups()
+    def _toggle_pin(self, tool_id: str) -> None:
+        if tool_id not in self._tools_by_id:
             return
-
-        items_host = sec["items_host"]
-        if isinstance(items_host, _CollapsibleSection):
-            items_host.set_expanded(not folded, animate=self.isVisible())
+        if tool_id in self._pinned_tools:
+            self._pinned_tools.remove(tool_id)
+            if not self._pinned_tools:
+                self._pinned_expanded = False
+        elif len(self._pinned_tools) >= 8:
+            self._show_feedback("最多固定 8 项，请先取消一项", is_error=False, auto_hide_ms=3000)
+            return
         else:
-            self._filter_groups()
-        if self._keyboard_active_btn is not None and self._keyboard_active_btn not in self._visible_enabled_buttons():
-            self._set_keyboard_active_button(None)
+            self._pinned_tools.append(tool_id)
+            if len(self._pinned_tools) > 4:
+                self._pinned_expanded = True
+        self._refresh_pins()
+        self._persist_prefs()
+
+    def _refresh_pins(self) -> None:
+        empty = not self._pinned_tools
+        self.pin_hint.setVisible(empty)
+        self.pin_icon.setVisible(empty)
+        self.pin_expand_btn.setVisible(not empty)
+        self.pinned_bar.setFixedHeight(32 if empty else 70 if self._pinned_expanded else 36)
+        limit = 8 if self._pinned_expanded else 4
+        for index, space in enumerate(self._pin_spaces):
+            space.setVisible(not empty and len(self._pinned_tools) <= index < limit)
+        for tool_id, button in tuple(self._pin_buttons.items()):
+            self._pin_grid.removeWidget(button)
+            if tool_id not in self._pinned_tools:
+                self._pin_buttons.pop(tool_id)
+                button.hide()
+                button.deleteLater()
+        for index, tool_id in enumerate(self._pinned_tools):
+            if tool_id not in self._pin_buttons:
+                tool = self._tools_by_id[tool_id]
+                self._pin_buttons[tool_id] = self._make_tile(tool, self.pinned_bar, "pin")
+            button = self._pin_buttons[tool_id]
+            self._pin_grid.addWidget(button, *divmod(index, 4))
+            button.setVisible(index < limit)
+        self._refresh_pin_icons()
+
+    def _refresh_pin_icons(self) -> None:
+        self.pin_icon.setPixmap(render_vector_pixmap("pin", 14, COLORS.text_muted, stroke_width=1.5))
+        icon = "chevron_up" if self._pinned_expanded else "chevron_down"
+        self.pin_expand_btn.setIcon(make_vector_icon(icon, 14, stroke_width=1.5))
+        self.pin_expand_btn.setToolTip("收起常用" if self._pinned_expanded else "展开常用")
+
+    def _show_pin_menu(self, button: _ToolButton, point: QPoint) -> None:
+        tool_id = button.tool.tool_id
+        menu = QMenu(self)
+        action = menu.addAction("取消固定" if tool_id in self._pinned_tools else "固定到常用")
+        action.triggered.connect(lambda: self._toggle_pin(tool_id))
+        menu.aboutToHide.connect(menu.deleteLater)
+        menu.popup(button.mapToGlobal(point))
+
+    def _build_stage_body(self, parent: QWidget) -> QWidget:
+        body = self.stage_body = QWidget(parent)
+        layout = QHBoxLayout(body)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+        self._stage_tools = {name: [] for name in self._group_order}
+        for tool in self._tools:
+            self._stage_tools.setdefault(tool.group, []).append(tool)
+        if not self._stage_tools:
+            self._stage_tools = {group: [] for group in GROUP_ORDER}
+        self._live_stage = None
+        self._active_stage = next(iter(self._stage_tools))
+        layout.addWidget(self._build_rail(body))
+        right = QVBoxLayout()
+        right.setContentsMargins(SPACING.sm, SPACING.xs, SPACING.sm, SPACING.sm)
+        right.setSpacing(SPACING.xs)
+        right.addWidget(self._build_heading(body))
+        self._stage_stack = QStackedWidget(body)
+        self._stage_grids = {}
+        for group, tools in self._stage_tools.items():
+            page = QWidget(self._stage_stack)
+            self._stage_grids[group] = self._build_grid(page, tools)
+            self._stage_stack.addWidget(page)
+        right.addWidget(self._stage_stack, 1)
+        layout.addLayout(right, 1)
+        self._select_stage(self._active_stage)
+        self._sync_stage()
+        return body
+
+    def _build_rail(self, parent: QWidget) -> QWidget:
+        rail = self.stage_rail = QFrame(parent)
+        rail.setObjectName("dockRail")
+        rail.setFixedWidth(62)
+        column = QVBoxLayout(rail)
+        column.setContentsMargins(SPACING.xs, SPACING.xs, SPACING.xs, SPACING.xs)
+        column.setSpacing(SPACING.xs)
+        self._stage_buttons = {}
+        for group in self._stage_tools:
+            if group == GROUP_ORDER[-1]:
+                column.addStretch(1)
+                line = QFrame(rail)
+                line.setObjectName("dockRailDivider")
+                line.setFixedHeight(1)
+                column.addWidget(line)
+            button = _StageButton(_LABELS.get(group, group[:3]), _ICONS.get(group, STAGE_ICONS[0]), rail)
+            button.setToolTip(group)
+            button.clicked.connect(lambda checked=False, g=group: self._select_stage(g))
+            column.addWidget(button)
+            self._stage_buttons[group] = button
+        if GROUP_ORDER[-1] not in self._stage_tools:
+            column.addStretch(1)
+        return rail
+
+    def _build_heading(self, parent: QWidget) -> QWidget:
+        header = QWidget(parent)
+        header.setFixedHeight(32)
+        layout = QHBoxLayout(header)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(SPACING.xs)
+        self.stage_icon = QLabel(header)
+        self.stage_title = QLabel(header)
+        self.stage_title.setObjectName("dockStageTitle")
+        self.stage_count = QLabel(header)
+        self.stage_count.setProperty("role", "muted")
+        self.step_badge = QLabel("STEP", header)
+        self.step_badge.setObjectName("dockStepBadge")
+        layout.addWidget(self.stage_icon)
+        layout.addWidget(self.stage_title)
+        layout.addWidget(self.stage_count)
+        layout.addStretch(1)
+        layout.addWidget(self.step_badge, 0, Qt.AlignVCenter)
+        return header
+
+    def _make_tile(self, tool: DockToolItem, parent: QWidget, kind: str) -> _ToolButton:
+        button = _ToolButton(tool, parent, kind=kind)
+        if tool.enabled:
+            button.clicked.connect(lambda: self._on_click_tool(tool))
+        button.customContextMenuRequested.connect(lambda point: self._show_pin_menu(button, point))
+        button.set_running(tool.tool_id in self._open_windows)
+        button.set_loading(tool.tool_id in self._loading_tools)
+        if kind != "pin":
+            self._tool_buttons[tool.tool_id] = button
+        return button
+
+    def _build_grid(self, page: QWidget, tools: list[DockToolItem]) -> QGridLayout:
+        grid = QGridLayout(page)
+        grid.setAlignment(Qt.AlignTop)
+        grid.setContentsMargins(0, 0, 0, 0)
+        grid.setSpacing(SPACING.xs)
+        for column in range(2):
+            grid.setColumnStretch(column, 1)
+        remaining = {tool.tool_id: tool for tool in tools}
+        row = 0
+        if "prepare_origin" in remaining:
+            primary = self._make_tile(remaining.pop("prepare_origin"), page, "primary")
+            grid.addWidget(primary, row, 0, 1, 2)
+            row += 1
+            singles = QHBoxLayout()
+            singles.setSpacing(SPACING.xs)
+            for key in _SINGLES:
+                if key in remaining:
+                    singles.addWidget(self._make_tile(remaining.pop(key), page, "single"), 1)
+            if singles.count():
+                grid.addLayout(singles, row, 0, 1, 2)
+                row += 1
+        for index, tool in enumerate(remaining.values()):
+            grid.addWidget(self._make_tile(tool, page, "tile"), row + index // 2, index % 2)
+        return grid
+
+    def _select_stage(self, group: str) -> None:
+        if group not in self._stage_tools:
+            return
+        self._active_stage = group
+        self._stage_stack.setCurrentWidget(self._stage_grids[group].parentWidget())
+        self.stage_title.setText(group)
+        self.stage_count.setText(str(len(self._stage_tools[group])))
+        self._refresh_stage_icon()
+        self._refresh_stage_markers()
+
+    def _sync_stage(self) -> None:
+        if not hasattr(self, "_stage_stack"):
+            return
+        target = self._locked_target or self._auto_target
+        group = _target_stage(target[1] if target else "")
+        # 只比较上一次目标角色，不能拿用户当前浏览的阶段判断是否需要跳转。
+        if group == self._live_stage:
+            return
+        self._live_stage = group
+        if group in self._stage_tools:
+            self._select_stage(group)
+        else:
+            self._refresh_stage_markers()
+
+    def _refresh_stage_markers(self) -> None:
+        target = self._locked_target or self._auto_target
+        step_text = (target[1].upper() if target and target[1] else "STEP")[:8]
+        self.step_badge.setText(step_text)
+        self.step_badge.setVisible(self._active_stage == self._live_stage)
+        for group, button in self._stage_buttons.items():
+            running = any(tool.tool_id in self._open_windows for tool in self._stage_tools[group])
+            button.set_state(group == self._active_stage, group == self._live_stage, running)
+
+    def _refresh_stage_icon(self) -> None:
+        icon = _ICONS.get(self._active_stage, STAGE_ICONS[0])
+        self.stage_icon.setPixmap(render_vector_pixmap(icon, 16, COLORS.brand_fg, stroke_width=1.5))
+
+    def _refresh_stage_theme(self) -> None:
+        self._refresh_pin_icons()
+        self._refresh_stage_icon()
+        for button in (*self._stage_buttons.values(), *self._tool_buttons.values(), *self._pin_buttons.values()):
+            button.update()
+
+    def _sync_tool_button_state(self, tool_id: str) -> None:
+        for button in (self._tool_buttons.get(tool_id), self._pin_buttons.get(tool_id)):
+            if button is not None:
+                button.set_running(tool_id in self._open_windows)
+                button.set_loading(tool_id in self._loading_tools)
+        self.open_button.setText(f"已开 {len(self._open_windows)}")
+        self._refresh_stage_markers()

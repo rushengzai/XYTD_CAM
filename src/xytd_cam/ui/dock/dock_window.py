@@ -5,7 +5,6 @@ from __future__ import annotations
 import importlib
 import logging
 import threading
-from collections import OrderedDict
 from contextlib import suppress
 from ctypes import wintypes
 from typing import Any, Dict, List, Optional, Set, Tuple
@@ -24,10 +23,10 @@ from xytd_cam.contracts import (
 )
 from ..widgets.diagnostic_center import new_task
 from .dock_ball import _FloatingBallWidget
-from .dock_controls import _ToolCardButton
 from .dock_job_picker import JobChoice, JobPickerDialog, TargetPickerMixin
 from .dock_layout import _DockLayout
-from .dock_menu import _DockMenu, _PREVIOUS_GROUP_NAMES
+from .dock_menu import _DockMenu
+from .dock_overlays import _DockOverlays
 from .dock_status import _DockStatus, _restore_line_check_context
 from .line_check_placement import DisplayBinding, place_line_dialog
 from ..theme.liquid_theme import (
@@ -210,7 +209,7 @@ def _default_window_factory(tool_id: str):
     return factory
 
 
-class DockWindow(_DockLayout, _DockMenu, _DockStatus, _DockSkeletonMixin, TargetPickerMixin, QWidget):
+class DockWindow(_DockLayout, _DockMenu, _DockOverlays, _DockStatus, _DockSkeletonMixin, TargetPickerMixin, QWidget):
     """无边框始终置顶工作台主窗口，支持自由拖动停放、半透明悬浮球收展、搜索与非模态多窗体调度。"""
 
     connection_updated = pyqtSignal(object)
@@ -244,7 +243,6 @@ class DockWindow(_DockLayout, _DockMenu, _DockStatus, _DockSkeletonMixin, Target
         self._skeleton_delay_ms: int = SKELETON_SHOW_DELAY_MS
         self._skeleton_windows: Dict[str, _ToolLoadingSkeletonDialog] = {}
         self._launch_generations: Dict[str, int] = {}
-        self._keyboard_active_btn: Optional[_ToolCardButton] = None
         # RPC 每次启动工具都会新建服务。进度随工作台存活，关子窗时不保留窗口或服务。
         self._tool_progress = {k: {} for k in (*RESUME_TOOLS, *LINE_TOOLS)}
         self._closed = self._brought_once = self._last_connected = self._feedback_is_error = self._conn_check_in_flight = False
@@ -256,19 +254,14 @@ class DockWindow(_DockLayout, _DockMenu, _DockStatus, _DockSkeletonMixin, Target
         self._init_prefs_persistence()
         self._raw_status_text = "检测连接中…"
         self._drag_offset: Optional[QPoint] = None
-        self._group_sections: "OrderedDict[str, Dict[str, object]]" = OrderedDict()
-        raw_folded, raw_recent = prefs.get("group_collapsed"), prefs.get("recent_tools")
-        self._group_collapsed: Dict[str, bool] = (
-            {str(k): bool(v) for k, v in raw_folded.items()} if isinstance(raw_folded, dict) else {}
-        )
-        self._recent_tools: List[str] = (
-            [str(tid) for tid in raw_recent if isinstance(tid, str) and tid in self._tools_by_id][:8]
-            if isinstance(raw_recent, list) else []
-        )
-        self._active_view_tab: str = "all"
-        for group, previous in _PREVIOUS_GROUP_NAMES.items():
-            if previous in self._group_collapsed:
-                self._group_collapsed.setdefault(group, self._group_collapsed.pop(previous))
+        raw_pins = prefs.get("pinned_tools")
+        self._pinned_tools: List[str] = []
+        if isinstance(raw_pins, list):
+            self._pinned_tools = list(dict.fromkeys(
+                key for key in raw_pins if isinstance(key, str) and key in self._tools_by_id
+            ))[:8]
+        self._pinned_expanded = prefs.get("pinned_expanded", len(self._pinned_tools) > 4) is True
+        self._overlay = None
 
         self._display_sync = DockDisplay(self)
         self.setWindowTitle(APP_TITLE_DOCK)
@@ -284,9 +277,6 @@ class DockWindow(_DockLayout, _DockMenu, _DockStatus, _DockSkeletonMixin, Target
         self.floating_ball.exit_requested.connect(self.close)
         self.floating_ball.position_changed.connect(self._on_ball_moved)
         self.floating_ball.set_status(self._last_connected, self._raw_status_text)
-        self._init_menu_sections()
-        self._sync_view_tab_labels()
-        self._filter_groups()
         QShortcut(QKeySequence("Ctrl+K"), self, activated=self._focus_search)
         self._liquid_controller = LiquidThemeController(
             self, initial_theme=get_theme_manager().current_theme, apply_theme_fn=self._apply_theme_from_controller,
@@ -457,7 +447,6 @@ class DockWindow(_DockLayout, _DockMenu, _DockStatus, _DockSkeletonMixin, Target
 
         self._record_context_error(task, context)
         self._update_active_context_strip(context)
-        self._record_recent_tool(tool_id)
         self._open_windows[tool_id] = win
         self._sync_tool_button_state(tool_id)
         attach_modeless_cleanup(self, tool_id, win, dlg)
@@ -480,6 +469,7 @@ class DockWindow(_DockLayout, _DockMenu, _DockStatus, _DockSkeletonMixin, Target
     def _open_step_naming_dialog(self) -> None:
         dlg = StepNamingDialog(parent=self)
         if dlg.show_modal() and dlg.saved_config is not None:
+            self._sync_stage()
             summary = " / ".join(dlg.saved_config.primary_name(r).upper() for r in STEP_ROLES)
             self._show_feedback(f"已更新 Step 命名规范：{summary}", is_error=False, auto_hide_ms=3000)
 
@@ -489,10 +479,6 @@ class DockWindow(_DockLayout, _DockMenu, _DockStatus, _DockSkeletonMixin, Target
     def _on_theme_changed(self, theme: str) -> None:
         self._liquid_controller.sync_theme_state(theme)
         self._refresh_theme_styles()
-
-    def _on_menu_scrolled(self, _value: int) -> None:
-        if hasattr(self, "_liquid_controller") and self._liquid_controller.is_animating:
-            self._liquid_controller.cancel_and_commit()
 
     def _blocking_busy_window(self) -> Optional[Tuple[str, Any]]:
         for tool_id, win in list(self._open_windows.items()):

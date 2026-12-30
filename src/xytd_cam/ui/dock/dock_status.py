@@ -21,14 +21,12 @@ from ..theme.tokens import COLORS, RADII
 from ..widgets.window_utils import bring_to_front, repolish, set_window_topmost
 
 
-_EXPANDED_WIDTH = 308
+_EXPANDED_WIDTH = 356
 _EDGE_MARGIN = 10
 _POLL_INTERVAL_ACTIVE_MS = 15000
 _POLL_INTERVAL_IDLE_MS = 45000
 _PREFS_DEBOUNCE_MS = 500
 _LOGGER = logging.getLogger(__name__)
-
-# 旧分组名也用于侧栏搜索和已保存的折叠状态。
 
 
 class _DockStatus:
@@ -42,8 +40,8 @@ class _DockStatus:
 
     def _build_prefs_payload(self) -> Dict[str, object]:
         payload: Dict[str, object] = {
-            "group_collapsed": dict(self._group_collapsed),
-            "recent_tools": list(self._recent_tools[:8]),
+            "pinned_tools": self._pinned_tools[:8],
+            "pinned_expanded": self._pinned_expanded,
         }
         if self._dock_pos is not None:
             payload["dock_pos"] = [self._dock_pos.x(), self._dock_pos.y()]
@@ -89,17 +87,7 @@ class _DockStatus:
     def _focus_search(self) -> None:
         if self._collapsed:
             self._set_collapsed(False)
-        self.search_input.setFocus()
-        self.search_input.selectAll()
-
-    def _record_recent_tool(self, tool_id: str) -> None:
-        if tool_id not in self._tools_by_id:
-            return
-        self._recent_tools = ([tool_id] + [tid for tid in self._recent_tools if tid != tool_id])[:8]
-        self._sync_view_tab_labels()
-        self._persist_prefs()
-        if self._active_view_tab == "recent":
-            self._filter_groups()
+        self._show_search()
 
     def _update_active_context_strip(self, context: object) -> None:
         if not hasattr(self, "context_strip") or self._locked_target is not None:
@@ -177,6 +165,7 @@ class _DockStatus:
         self._feedback_is_error = bool(is_error)
         repolish(self.feedback_label, role="secondary", feedback="danger" if is_error else "success")
         self.feedback_label.setText(text)
+        self.feedback_label.setToolTip(text)
         if hasattr(self, "_feedback_reveal"):
             was_revealed = self._feedback_reveal.is_revealed()
             self._feedback_reveal.set_revealed(True)
@@ -225,8 +214,7 @@ class _DockStatus:
         elif not is_connected and hasattr(self.status_dot, "stop_pulse"):
             self.status_dot.stop_pulse()
         self._raw_status_text = raw_text
-        self.status_text.setText(raw_text)
-        self.status_text.setToolTip(f"{raw_text}\n{session_id}" if session_id else raw_text)
+        self.status_dot.setToolTip(f"{raw_text}\n{session_id}" if session_id else raw_text)
         if hasattr(self, "floating_ball") and self.floating_ball is not None:
             self.floating_ball.set_status(is_connected, self._raw_status_text)
 
@@ -280,7 +268,7 @@ class _DockStatus:
         geo = screen.availableGeometry()
         # 高缩放会减少逻辑像素，屏幕放得下时保留底栏所需的默认宽度。
         width = min(_EXPANDED_WIDTH, max(1, geo.width() - _EDGE_MARGIN * 2))
-        height = min(geo.height() - _EDGE_MARGIN * 2, max(520, int(geo.height() * 0.84)))
+        height = min(geo.height() - _EDGE_MARGIN * 2, 588)
         return width, height
 
     @staticmethod

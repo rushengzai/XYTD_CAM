@@ -97,9 +97,9 @@ def _check_status():
         dock = DockWindow(_PreviewDockService(), preview_mode=True)
         dock.setAttribute(Qt.WA_DontShowOnScreen)
         dock.show()
-        label = dock.status_text
+        label = dock.status_dot
 
-        def painted(label=label):
+        def painted(label):
             app.processEvents()
             with mock.patch("xytd_cam.ui.widgets.dialog_layout.QPainter") as painter:
                 label.paintEvent(None)
@@ -108,16 +108,16 @@ def _check_status():
         try:
             app.processEvents()
             if scale == 2:
-                check.assertEqual((dock.width(), dock.height()), (308, 500))
+                check.assertEqual((dock.width(), dock.height()), (356, 500))
             for theme in (THEME_LIGHT, THEME_DARK):
                 get_theme_manager().apply_theme(theme, persist=False)
                 _check_target_strip(check, dock, painted)
                 for message in ("已连接", "Genesis 已连接"):
                     dock._apply_connection_status(GenesisConnectionStatus(True, "1@HOST", message))
-                    check.assertEqual(painted(), message)
-                    check.assertGreaterEqual(label.contentsRect().width(), label.fontMetrics().horizontalAdvance(message))
+                    check.assertIn(message, label.toolTip())
+                    check.assertTrue(label.isVisible())
                     check.assertIn("1@HOST", label.toolTip())
-                for button in (dock.btn_diagnostics, dock.btn_settings, dock.btn_refresh):
+                for button in (dock.open_button, dock.search_button, dock.btn_diagnostics, dock.btn_settings, dock.btn_refresh):
                     check.assertTrue(button.isVisible())
                     check.assertGreaterEqual(button.width(), 28)
                     check.assertTrue(dock.status_card.rect().contains(button.geometry()))
@@ -126,21 +126,13 @@ def _check_status():
                 check.assertTrue(dock.status_card.rect().contains(badge.geometry()))
                 check.assertGreaterEqual(badge.contentsRect().width(), badge.fontMetrics().horizontalAdvance(APP_VERSION))
 
-                # 窄窗及恢复原宽时不重新发送连接状态，确保重布局后按实际可绘宽度省略。
-                dock.setFixedWidth(_EXPANDED_WIDTH - 40)
-                check.assertTrue(painted().endswith("…"))
-                check.assertIn("Genesis 已连接", label.toolTip())
-                dock.setFixedWidth(_EXPANDED_WIDTH)
-                check.assertEqual(painted(), "Genesis 已连接")
-
+                check.assertEqual(_EXPANDED_WIDTH, 356)
+                check.assertEqual(dock.width(), _EXPANDED_WIDTH)
                 error = "Gateway 不可用：未检测到运行中的 Genesis"
                 dock._apply_connection_status(GenesisConnectionStatus(False, message=error))
                 check.assertEqual(painted(dock.ctx_summary), "自动跟随活动页")
-                visible = painted()
-                check.assertTrue(visible.endswith("…"))
-                check.assertEqual(visible, label.fontMetrics().elidedText(error, Qt.ElideRight, label.contentsRect().width()))
                 check.assertEqual(label.toolTip(), error)
-                check.assertEqual(dock.width(), 308)
+                check.assertTrue(label.isVisible())
         finally:
             dock.close()
             app.processEvents()

@@ -2,29 +2,24 @@
 
 from __future__ import annotations
 
-from typing import List, Tuple
 from PyQt5.QtCore import QSize, Qt
 from PyQt5.QtGui import QCursor
 from PyQt5.QtWidgets import (
-    QFrame, QHBoxLayout, QLabel, QLineEdit, QPushButton, QSizePolicy, QVBoxLayout, QWidget,
+    QFrame, QHBoxLayout, QLabel, QPushButton, QSizePolicy, QVBoxLayout, QWidget,
 )
-from ..widgets.choice_controls import SegmentedControl
-from ..widgets.compact_tool_body import CanvasScrollArea
-from xytd_cam.contracts import DockToolItem
 from ..widgets.dialog_layout import _ElidedStatusLabel, _HeaderCard
 from ..theme.liquid_theme import get_theme_manager
 from ..theme.tokens import APP_VERSION, BRAND_SHORT, COLORS, MOTION, SPACING, THEME_DARK
 from ..widgets.window_utils import (
     CollapsibleReveal,
     install_refresh_spin,
-    install_smooth_scroll,
     load_logo_pixmap,
     make_vector_icon,
     render_vector_pixmap,
     repolish,
 )
 
-from .dock_controls import _ChevronIcon, _StatusDot, _ToolCardButton
+from .dock_controls import _StatusDot
 
 
 class _DockLayout:
@@ -75,51 +70,15 @@ class _DockLayout:
     def _build_expanded_panel(self) -> QWidget:
         panel = QWidget(self.shell)
         layout = QVBoxLayout(panel)
-        layout.setContentsMargins(SPACING.sm, SPACING.sm, SPACING.sm, SPACING.sm)
-        layout.setSpacing(SPACING.md)
-
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(SPACING.xs)
         layout.addWidget(self._build_dock_header(panel))
+        layout.addWidget(self._build_pinned_bar(panel))
+        self.stage_body = self._build_stage_body(panel)
+        layout.addWidget(self.stage_body, 1)
 
-        # 2. 即时命令搜索框（支持 Ctrl+K 聚焦、拼音/旧名筛选与键盘上下回车）
-        search_group = QWidget(panel)
-        search_layout = QVBoxLayout(search_group)
-        search_layout.setContentsMargins(0, 0, 0, 0)
-        search_layout.setSpacing(6)
-        self.search_input = QLineEdit(search_group)
-        self.search_input.setPlaceholderText("搜索功能…  (Ctrl+K)")
-        self.search_input.setClearButtonEnabled(True)
-        self.search_input.textChanged.connect(self._filter_groups)
-        self.search_input.installEventFilter(self)
-        search_layout.addWidget(self.search_input)
-
-        # 2.5 方案 B 三分段视图切换：全部 / 常用 / 已开
-        self.view_tabs = SegmentedControl(
-            (("全部", "all"), ("常用", "recent"), ("已开", "open")),
-            search_group,
-        )
-        self.view_tabs.changed.connect(self._on_view_tab_changed)
-        search_layout.addWidget(self.view_tabs)
-        layout.addWidget(search_group)
-
-        # 3. 可滚动分组菜单区
-        scroll = CanvasScrollArea(panel)
-        self._menu_scroll = scroll
-        scroll.setWidgetResizable(True)
-        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        # 恒定预留透明滚动条槽宽，避免长分组展开/收起时滚动条显隐引发整栏横向跳动 7px
-        scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOn)
-        install_smooth_scroll(scroll, step_px=48)
-        scroll.verticalScrollBar().valueChanged.connect(self._on_menu_scrolled)
-        self.menu_container = QWidget()
-        self.menu_layout = QVBoxLayout(self.menu_container)
-        self.menu_layout.setContentsMargins(0, 0, 2, 0)
-        self.menu_layout.setSpacing(SPACING.md)
-        scroll.setWidget(self.menu_container)
-        layout.addWidget(scroll, 1)
-
-        # 4. 轻量操作反馈条（仅在触发/报错时提示）
-        self.feedback_label = QLabel("", panel)
-        self.feedback_label.setWordWrap(True)
+        self.feedback_label = _ElidedStatusLabel(parent=panel)
+        self.feedback_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         self._feedback_reveal = CollapsibleReveal(
             self.feedback_label,
             panel,
@@ -135,7 +94,7 @@ class _DockLayout:
         # 1. 顶部精密仪控抬头（带 2px 品牌识别顶边，可拖拽 + 动态活跃料号上下文）
         top_card = _HeaderCard(panel)
         top_col = QVBoxLayout(top_card)
-        top_col.setContentsMargins(8, 6, 6, 6)
+        top_col.setContentsMargins(SPACING.sm, 6, SPACING.sm, 6)
         top_col.setSpacing(SPACING.xs)
 
         top_layout = QHBoxLayout()
@@ -187,16 +146,25 @@ class _DockLayout:
         self.status_card = QFrame(panel)
         self.status_card.setProperty("card", True)
         st_layout = QHBoxLayout(self.status_card)
-        st_layout.setContentsMargins(SPACING.sm, 7, SPACING.sm, 7)
+        st_layout.setContentsMargins(SPACING.sm, SPACING.xs, SPACING.sm, SPACING.xs)
         st_layout.setSpacing(SPACING.xs)
 
         self.status_dot = _StatusDot(self.status_card)
         st_layout.addWidget(self.status_dot, 0, Qt.AlignVCenter)
 
-        self.status_text = _ElidedStatusLabel(self._raw_status_text, self.status_card)
-        self.status_text.setProperty("role", "secondary")
-        self.status_text.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-        st_layout.addWidget(self.status_text, 1)
+        self.status_dot.setAttribute(Qt.WA_TransparentForMouseEvents, False)
+        self.status_dot.setToolTip(self._raw_status_text)
+        self.open_button = QPushButton("已开 0", self.status_card)
+        self.search_button = QPushButton("Ctrl+K", self.status_card)
+        self.search_button.setToolTip("搜索全部工具 (Ctrl+K)")
+        self.search_button.setIconSize(QSize(14, 14))
+        self.open_button.clicked.connect(self._show_open_tools)
+        self.search_button.clicked.connect(self._focus_search)
+        for button in (self.open_button, self.search_button):
+            button.setProperty("variant", "inlineChip")
+            button.setCursor(Qt.PointingHandCursor)
+            st_layout.addWidget(button)
+        st_layout.addStretch(1)
 
         self.btn_diagnostics = self._make_icon_btn("pulse", "故障诊断中心")
         self.btn_diagnostics.setAccessibleName("故障诊断中心")
@@ -263,6 +231,7 @@ class _DockLayout:
             self.ctx_arrow.setPixmap(render_vector_pixmap("chevron_down", 14, COLORS.text_secondary))
         self.ctx_arrow.setVisible(not locked)
         self.btn_unlock.setVisible(locked)
+        self._sync_stage()
 
     def _open_diagnostics(self):
         from ..widgets.diagnostic_center import DiagnosticCenter
@@ -302,18 +271,9 @@ class _DockLayout:
             btn.setProperty("checked", "true" if checked else "false")
         return btn
 
-    def _clear_layout(self, layout) -> None:
-        while layout.count():
-            item = layout.takeAt(0)
-            widget = item.widget()
-            if widget is not None:
-                widget.hide()
-                widget.setParent(None)
-                widget.deleteLater()
-
     def _refresh_theme_styles(self) -> None:
         self._refresh_target_strip()
-        self._menu_scroll.refresh_canvas()
+        self.search_button.setIcon(make_vector_icon("search", size=14, color=COLORS.text_secondary))
         is_dark = get_theme_manager().current_theme == THEME_DARK
         if hasattr(self, "btn_palette"):
             self.btn_palette.setIcon(
@@ -357,11 +317,6 @@ class _DockLayout:
             self.floating_ball.refresh_theme()
         if hasattr(self, "drag_bar"):
             self.drag_bar.update()
-        for group_name, sec in self._group_sections.items():
-            chevron: _ChevronIcon = sec["chevron"]  # type: ignore[assignment]
-            buttons: List[Tuple[DockToolItem, _ToolCardButton]] = sec["buttons"]  # type: ignore[assignment]
-            chevron.update()
-            for _tool, btn in buttons:
-                btn._refresh_visuals()
+        self._refresh_stage_theme()
         self._refresh_status_card_style()
         self.update()

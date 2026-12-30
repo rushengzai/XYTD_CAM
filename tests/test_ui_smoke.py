@@ -439,9 +439,10 @@ class UiSmokeTests(
 
         # 3. Dock 收起为 52px 圆形悬浮球，再展开恢复原尺寸，且折叠分组不销毁重建卡片对象
         dock = self._track(DockWindow(_PreviewDockService(), preview_mode=True))
-        first_group_card = next(iter(dock.widget._group_sections.values()))["card"]
-        dock.widget._toggle_group("单片处理")
-        self.assertIs(next(iter(dock.widget._group_sections.values()))["card"], first_group_card)
+        origin = dock.widget._tool_buttons["prepare_origin"]
+        dock.widget._select_stage("单片处理")
+        dock.widget._select_stage("原稿处理")
+        self.assertIs(dock.widget._tool_buttons["prepare_origin"], origin)
         expanded_w, expanded_h = dock.widget.width(), dock.widget.height()
         dock.widget._set_collapsed(True)
         self.assertFalse(dock.widget.isVisible())
