@@ -12,9 +12,9 @@ from unittest.mock import Mock, patch
 from xytd_cam.core.job_scope import JobScope
 from xytd_cam.core.rpc_bridge import GenesisRpcBridge, create_rpc_service
 from xytd_cam.core.rpc_codec import decode_request, encode_response
-from xytd_cam.ui.dock_window import DockWindow
-from xytd_cam.ui.line_check_window import LineCheckWindow
-from xytd_cam.ui.line_check_window import LineCleanupThread, wait_for_line_cleanup
+from xytd_cam.ui.dock.dock_window import DockWindow
+from xytd_cam.ui.tools.line_check_window import LineCheckWindow
+from xytd_cam.ui.tools.line_check_window import LineCleanupThread, wait_for_line_cleanup
 
 if __package__:
     from .rpc_transport_cases import scoped_context
@@ -74,7 +74,7 @@ def _exit_after_response(folder, case):
 class LineCleanupTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        from xytd_cam.ui.window_utils import ensure_qt_app
+        from xytd_cam.ui.widgets.window_utils import ensure_qt_app
 
         scratch = cls.enterClassContext(temp_dir())
         cls.enterClassContext(patch.dict(os.environ, {
@@ -85,7 +85,7 @@ class LineCleanupTests(unittest.TestCase):
 
     def test_dock_keeps_busy_line_window_until_result_can_be_released(self):
         from xytd_cam.contracts import LineCheckContext
-        from xytd_cam.ui.preview import _PreviewDockService
+        from xytd_cam.ui.previews.preview import _PreviewDockService
 
         for tool_id, step in (("line_check", "edit"), ("analyze_width_spacing", "orig")):
             with self.subTest(tool_id=tool_id):
@@ -103,7 +103,7 @@ class LineCleanupTests(unittest.TestCase):
                     self.assertIs(dock._open_windows[tool_id], dlg)
                     service.close_results.assert_not_called()
                     dlg._pending_tasks = 0
-                    with patch("xytd_cam.ui.line_check_window.QApplication.processEvents") as pump:
+                    with patch("xytd_cam.ui.tools.line_check_window.QApplication.processEvents") as pump:
                         dlg._set_busy(False)
                         pump.assert_not_called()
                     dlg._cached_results_target = ("job", step)
@@ -121,7 +121,7 @@ class LineCleanupTests(unittest.TestCase):
     def test_dock_close_handles_deleted_window_other_busy_window_and_loading_line(self):
         from PyQt5 import sip
         from xytd_cam.contracts import LineCheckContext
-        from xytd_cam.ui.preview import _PreviewDockService
+        from xytd_cam.ui.previews.preview import _PreviewDockService
 
         dock = DockWindow(_PreviewDockService(), preview_mode=True)
         try:
@@ -217,14 +217,14 @@ class LineCleanupTests(unittest.TestCase):
         events = []
         dock = Mock()
         dock._app.exec_.side_effect = lambda: events.append("loop") or 0
-        with patch("xytd_cam.ui.dock_window.bring_to_front"), patch(
-                "xytd_cam.ui.dock_window.wait_for_line_cleanup", side_effect=lambda: events.append("cleanup")):
+        with patch("xytd_cam.ui.dock.dock_window.bring_to_front"), patch(
+                "xytd_cam.ui.dock.dock_window.wait_for_line_cleanup", side_effect=lambda: events.append("cleanup")):
             self.assertEqual(DockWindow.run(dock), 0)
         self.assertEqual(events, ["loop", "cleanup"])
 
     def test_failed_cleanup_is_logged_once_and_not_retried(self):
         clear = Mock(side_effect=OSError("gateway offline"))
-        with self.assertLogs("xytd_cam.ui.line_check_window", level="WARNING") as logs:
+        with self.assertLogs("xytd_cam.ui.tools.line_check_window", level="WARNING") as logs:
             worker = LineCleanupThread(target=clear)
             worker.start()
             wait_for_line_cleanup()

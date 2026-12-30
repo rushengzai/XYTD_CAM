@@ -9,12 +9,12 @@ from PyQt5.QtWidgets import QFileDialog, QLineEdit
 from test_makedwg_rules import RuleCase
 from xytd_cam.modules.makedwg.rules import Material, load_rules, write_rules
 from xytd_cam.contracts import LayerMeta, MakeDwgResult
-from xytd_cam.ui.liquid_theme import get_theme_manager
-from xytd_cam.ui.makedwg_rules_dialog import LayerRulesDialog, _ChooseRows
-from xytd_cam.ui.makedwg_window import MakeDwgWindow, MakeDwgLayoutPreviewDialog
-from xytd_cam.ui.preview import _PreviewMockService
-from xytd_cam.ui.tokens import COLORS, get_active_theme
-from xytd_cam.ui.window_utils import ensure_qt_app
+from xytd_cam.ui.theme.liquid_theme import get_theme_manager
+from xytd_cam.ui.tools.makedwg_rules_dialog import LayerRulesDialog, _ChooseRows
+from xytd_cam.ui.tools.makedwg_window import MakeDwgWindow, MakeDwgLayoutPreviewDialog
+from xytd_cam.ui.previews.preview import _PreviewMockService
+from xytd_cam.ui.theme.tokens import COLORS, get_active_theme
+from xytd_cam.ui.widgets.window_utils import ensure_qt_app
 
 
 class RuleWindowTests(RuleCase):

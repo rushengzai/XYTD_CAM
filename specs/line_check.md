@@ -1,6 +1,6 @@
 # 原稿线宽线距与单片线宽线距
 
-2026-12-29 核对两入口的[检查服务](../src/xytd_cam/modules/line_check/service.py)（检查表与快照动作见 [line_check_actions.py](../src/xytd_cam/modules/line_check/actions.py)，参数与常量见 [line_measurements.py](../src/xytd_cam/modules/line_check/actions.py)）、[结果界面](../src/xytd_cam/ui/line_check_window.py)（布局、明细表与会话状态拆至 [line_check_layout.py](../src/xytd_cam/ui/line_check_layout.py)、[line_check_report.py](../src/xytd_cam/ui/line_check_report.py)、[line_check_state.py](../src/xytd_cam/ui/line_check_state.py)）及本地自动化回归。工具版本见[工具清单](../README.md#工具清单)。历史 Genesis 实机覆盖范围与计时见[实机核验记录](../docs/context/history/line_check_20261220.md)。
+2026-12-29 核对两入口的[检查服务](../src/xytd_cam/modules/line_check/service.py)（检查表与快照动作见 [line_check_actions.py](../src/xytd_cam/modules/line_check/actions.py)，参数与常量见 [line_measurements.py](../src/xytd_cam/modules/line_check/actions.py)）、[结果界面](../src/xytd_cam/ui/tools/line_check_window.py)（布局、明细表与会话状态拆至 [line_check_layout.py](../src/xytd_cam/ui/tools/line_check_layout.py)、[line_check_report.py](../src/xytd_cam/ui/tools/line_check_report.py)、[line_check_state.py](../src/xytd_cam/ui/tools/line_check_state.py)）及本地自动化回归。工具版本见[工具清单](../README.md#工具清单)。历史 Genesis 实机覆盖范围与计时见[实机核验记录](../docs/context/history/line_check_20261220.md)。
 
 结果区三张仪表卡依次显示勾选层的**最小线宽**、**最小线距**和**最小孔环尺寸**，不设顶部报警横幅。**线距门禁**默认留空（不设门禁、不产生间距超限报警），左栏底部「线距门禁 (mm)」支持输入 `(0, 10]` mm 或点击预设芯片（`0.05 / 0.075 / 0.10 / 不限`）后点「开始扫描 / 重新扫描」生效；图层列表支持 `Shift` 连续多选。无论是否设置门禁，主卡「最小线距」与下方「异网络间距」明细表「最小值 (mm)」均展示全部已确认异网络间距的真实最小值（不再跳过低于门禁的数值）。未设门禁时下框第 3 列显示「门禁(未设) / —」；设置门禁后表头变为「低于 X mm」，低于门禁的异网线距以红底红字标出「N 处」。结果顶栏提供「短路 N 处 / 超限 N 处」快捷跳转芯片，明细条支持「自动定位」开关及 `F3 / Shift+F3` 快捷键逐条巡检。空层、检查不完整、网络短路等状态收敛到底栏状态栏与可展开的「原始报告摘要」。线宽不设下限。最小孔环尺寸取自 Genesis 结果分类 `pth_ar`（`PTH (Comp) Annular ring`）最小值，异网络间距表第 6 行附带 Genesis 结果分类 `pth2c`（`PTH to Copper`）异网孔到铜最小值，两项均仅作指标展示与定位，不参与主卡线距统计或红字超限。
 
@@ -134,11 +134,11 @@ COM chklist_close,chklist=valor_analysis_signal,mode=hide
 
 ## 4. 收尾与失败处理
 
-- 2026-12-27，原稿与单片的[加载和定位](../src/xytd_cam/ui/line_check_placement.py)按可用区、原生外框和置顶工作台安排。加载窗跟随工作台，手动移到其他屏幕后优先沿用该屏。工作台居中且两侧放不下加载窗时，优先露出右下角的关闭与重试按钮。若两窗重叠，打开成功和加载失败时均提示手动收球。明细在窗内滚动，保持扫描和关闭按钮可达。见[布局回归](../tests/test_line_check_placement.py)。
-- 工作台展开时，[窗口同步](../src/xytd_cam/ui/dock_window.py)处理同屏遮挡。收球后或把工具窗移到其他屏幕时，[加载窗、失败窗和两条线检结果窗](../src/xytd_cam/ui/line_check_placement.py)按各自屏幕的可用区检查越界和遮挡。只调整有冲突的普通可见窗，不恢复最小化窗，不触发刷新、扫描或定位。若显示变化时窗口已最小化、最大化或处于全屏，等用户主动还原再检查。拖动工作台或悬浮球时，等松手再检查。见[延迟复查回归](../tests/dock_display_cases.py)。屏幕变矮时为操作区留出高度，靠边加宽越界时重新定位。球旁空间不足时可[收窄横向留白](../src/xytd_cam/ui/line_check_layout.py)，保留定位按钮文字和最小尺寸，窗体加宽后恢复。无法并排时仍由用户手动收球或移开球。见[动态缩放回归](../tests/test_dock_display.py)。
+- 2026-12-27，原稿与单片的[加载和定位](../src/xytd_cam/ui/dock/line_check_placement.py)按可用区、原生外框和置顶工作台安排。加载窗跟随工作台，手动移到其他屏幕后优先沿用该屏。工作台居中且两侧放不下加载窗时，优先露出右下角的关闭与重试按钮。若两窗重叠，打开成功和加载失败时均提示手动收球。明细在窗内滚动，保持扫描和关闭按钮可达。见[布局回归](../tests/test_line_check_placement.py)。
+- 工作台展开时，[窗口同步](../src/xytd_cam/ui/dock/dock_window.py)处理同屏遮挡。收球后或把工具窗移到其他屏幕时，[加载窗、失败窗和两条线检结果窗](../src/xytd_cam/ui/dock/line_check_placement.py)按各自屏幕的可用区检查越界和遮挡。只调整有冲突的普通可见窗，不恢复最小化窗，不触发刷新、扫描或定位。若显示变化时窗口已最小化、最大化或处于全屏，等用户主动还原再检查。拖动工作台或悬浮球时，等松手再检查。见[延迟复查回归](../tests/dock_display_cases.py)。屏幕变矮时为操作区留出高度，靠边加宽越界时重新定位。球旁空间不足时可[收窄横向留白](../src/xytd_cam/ui/tools/line_check_layout.py)，保留定位按钮文字和最小尺寸，窗体加宽后恢复。无法并排时仍由用户手动收球或移开球。见[动态缩放回归](../tests/test_dock_display.py)。
 - 仅这两项工具的 `load_context` 在缺少最终回执时区分 8008 与 10004，处理步骤见[安装与排障](../docs/context/RUNBOOK.md#安装与排障)。保留[现有通信规则](../docs/context/MAP.md)，不据错误码确认具体原因或改动现场。
 
-- 2026-12-26，开发版的[异步收尾](../src/xytd_cam/ui/line_check_window.py)在关窗后继续读取回执并清理本次通信文件。线检仍在执行或等待处理回执时，工作台保留窗口，任务完成后可再次退出。两条线检入口重新加载前由后台等待前轮收尾。退出工作台时，Qt 事件循环结束后等待已启动的线检收尾，再释放单实例锁。网关阻塞时，进程可能在窗口消失后继续等待既有队列及超时。禁止通过重发、强退或清空目录处理不明回执。[离线回归](../tests/test_line_check_cleanup.py)覆盖快速退出、重开、标尺和异常分支。
+- 2026-12-26，开发版的[异步收尾](../src/xytd_cam/ui/tools/line_check_window.py)在关窗后继续读取回执并清理本次通信文件。线检仍在执行或等待处理回执时，工作台保留窗口，任务完成后可再次退出。两条线检入口重新加载前由后台等待前轮收尾。退出工作台时，Qt 事件循环结束后等待已启动的线检收尾，再释放单实例锁。网关阻塞时，进程可能在窗口消失后继续等待既有队列及超时。禁止通过重发、强退或清空目录处理不明回执。[离线回归](../tests/test_line_check_cleanup.py)覆盖快速退出、重开、标尺和异常分支。
 
 - 检查表结束后恢复原单位，清理本次运行标识对应的分类清单和快照目录。读到有效原生测量时用 `chklist_res_close(mode=hide)` 隐藏结果以便定位，否则用 `mode=close` 卸载。检查表用 `chklist_close(mode=hide)` 收起。
 - 每次 `chklist_run` 前复查所选线路层和对应的 `+++` 层。已有同名层时保留原层、停止 DFM，复测可沿用首轮确认新增的层。单位切换或配置失败时，不清理其他来源的层。仅收起本次已打开的检查表，不卸载未运行的结果。

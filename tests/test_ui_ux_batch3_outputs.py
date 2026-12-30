@@ -13,7 +13,7 @@ from PyQt5.QtCore import Qt
 from PyQt5.QtTest import QTest
 from PyQt5.QtWidgets import QMessageBox
 
-from xytd_cam.ui.base_dialog import StatusBanner
+from xytd_cam.ui.widgets.base_dialog import StatusBanner
 from xytd_cam.contracts import (
     LayerMeta,
     LineCheckContext,
@@ -25,33 +25,33 @@ from xytd_cam.contracts import (
     OutputGerberContext,
     OutputTgzContext,
 )
-from xytd_cam.ui.export_widgets import OutputDirCard
-from xytd_cam.ui.line_check_window import LineCheckWindow
-from xytd_cam.ui.makedwg_window import MakeDwgWindow
-from xytd_cam.ui.output_drl_window import OutputDrlWindow
-from xytd_cam.ui.output_dxf_window import OutputDxfWindow
-from xytd_cam.ui.output_gerber_window import OutputGerberWindow
-from xytd_cam.ui.output_tgz_window import OutputTgzWindow
-from xytd_cam.ui.tokens import SPACING
-from xytd_cam.ui.window_effects import CollapsibleReveal
-from xytd_cam.ui.window_utils import ensure_qt_app
+from xytd_cam.ui.widgets.export_widgets import OutputDirCard
+from xytd_cam.ui.tools.line_check_window import LineCheckWindow
+from xytd_cam.ui.tools.makedwg_window import MakeDwgWindow
+from xytd_cam.ui.tools.output_drl_window import OutputDrlWindow
+from xytd_cam.ui.tools.output_dxf_window import OutputDxfWindow
+from xytd_cam.ui.tools.output_gerber_window import OutputGerberWindow
+from xytd_cam.ui.tools.output_tgz_window import OutputTgzWindow
+from xytd_cam.ui.theme.tokens import SPACING
+from xytd_cam.ui.theme.window_effects import CollapsibleReveal
+from xytd_cam.ui.widgets.window_utils import ensure_qt_app
 from tests.temp_paths import temp_dir
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 _TARGET_UI_FILES = (
-    "src/xytd_cam/ui/output_gerber_window.py",
-    "src/xytd_cam/ui/output_gerber_layout.py",
-    "src/xytd_cam/ui/output_dxf_window.py",
-    "src/xytd_cam/ui/output_drl_window.py",
-    "src/xytd_cam/ui/output_drl_layout.py",
-    "src/xytd_cam/ui/output_tgz_window.py",
-    "src/xytd_cam/ui/makedwg_window.py",
-    "src/xytd_cam/ui/makedwg_controls.py",
-    "src/xytd_cam/ui/makedwg_panels.py",
-    "src/xytd_cam/ui/makedwg_progress.py",
-    "src/xytd_cam/ui/line_check_window.py",
-    "src/xytd_cam/ui/line_check_layout.py",
-    "src/xytd_cam/ui/line_check_report.py",
+    "src/xytd_cam/ui/tools/output_gerber_window.py",
+    "src/xytd_cam/ui/tools/output_gerber_layout.py",
+    "src/xytd_cam/ui/tools/output_dxf_window.py",
+    "src/xytd_cam/ui/tools/output_drl_window.py",
+    "src/xytd_cam/ui/tools/output_drl_layout.py",
+    "src/xytd_cam/ui/tools/output_tgz_window.py",
+    "src/xytd_cam/ui/tools/makedwg_window.py",
+    "src/xytd_cam/ui/tools/makedwg_controls.py",
+    "src/xytd_cam/ui/tools/makedwg_panels.py",
+    "src/xytd_cam/ui/tools/makedwg_progress.py",
+    "src/xytd_cam/ui/tools/line_check_window.py",
+    "src/xytd_cam/ui/tools/line_check_layout.py",
+    "src/xytd_cam/ui/tools/line_check_report.py",
 )
 
 
@@ -95,7 +95,7 @@ class UiUxBatch3OutputsTests(unittest.TestCase):
         layers = (LayerMeta("ct", "board", "solder_mask", "top"), LayerMeta("gtl", "board", "signal", "top"))
         for window, context in ((OutputDxfWindow, OutputDxfContext), (OutputGerberWindow, OutputGerberContext)):
             with self.subTest(window=window.__name__), patch(
-                "xytd_cam.ui.window_effects.is_reduced_motion_enabled", return_value=True
+                "xytd_cam.ui.theme.window_effects.is_reduced_motion_enabled", return_value=True
             ):
                 win = self._track(window(Mock(), context("job1", "edit", ("edit",), layers, "", "JOB1-")))
                 win.show()
@@ -139,7 +139,7 @@ class UiUxBatch3OutputsTests(unittest.TestCase):
         win.dir_card.path_input.setText("")
 
         with patch.object(QMessageBox, "warning") as warn_box, patch(
-            "xytd_cam.ui.output_gerber_window.shake_widget"
+            "xytd_cam.ui.tools.output_gerber_window.shake_widget"
         ) as shake:
             win._on_export()
             warn_box.assert_not_called()
@@ -237,7 +237,7 @@ class UiUxBatch3OutputsTests(unittest.TestCase):
         win.dir_card.path_input.setText("")
 
         with patch.object(QMessageBox, "warning") as warn_box, patch(
-            "xytd_cam.ui.output_dxf_window.shake_widget"
+            "xytd_cam.ui.tools.output_dxf_window.shake_widget"
         ) as shake:
             win._on_export()
             warn_box.assert_not_called()
@@ -259,7 +259,7 @@ class UiUxBatch3OutputsTests(unittest.TestCase):
         win.dir_card.path_input.setText("")
 
         with patch.object(QMessageBox, "warning") as warn_box, patch(
-            "xytd_cam.ui.output_drl_window.shake_widget"
+            "xytd_cam.ui.tools.output_drl_window.shake_widget"
         ) as shake:
             win._on_export()
             warn_box.assert_not_called()
@@ -276,7 +276,7 @@ class UiUxBatch3OutputsTests(unittest.TestCase):
         win.machine_input.setText("   ")
 
         with patch.object(QMessageBox, "warning") as warn_box, patch(
-            "xytd_cam.ui.output_drl_window.shake_widget"
+            "xytd_cam.ui.tools.output_drl_window.shake_widget"
         ) as shake:
             win._on_export()
             warn_box.assert_not_called()
@@ -297,7 +297,7 @@ class UiUxBatch3OutputsTests(unittest.TestCase):
         win.dir_card.path_input.setText("")
 
         with patch.object(QMessageBox, "warning") as warn_box, patch(
-            "xytd_cam.ui.output_tgz_window.shake_widget"
+            "xytd_cam.ui.tools.output_tgz_window.shake_widget"
         ) as shake:
             win._on_export()
             warn_box.assert_not_called()
@@ -323,7 +323,7 @@ class UiUxBatch3OutputsTests(unittest.TestCase):
 
         win.dir_card.path_input.setText("")
         with patch.object(QMessageBox, "warning") as warn_box, patch(
-            "xytd_cam.ui.makedwg_window.shake_widget"
+            "xytd_cam.ui.tools.makedwg_window.shake_widget"
         ) as shake:
             win._on_export_dwg()
             warn_box.assert_not_called()
@@ -345,7 +345,7 @@ class UiUxBatch3OutputsTests(unittest.TestCase):
         self.assertFalse(hasattr(win, "alert_banner"))
 
         with patch.object(QMessageBox, "warning") as warn_box, patch(
-            "xytd_cam.ui.line_check_window.shake_widget"
+            "xytd_cam.ui.tools.line_check_window.shake_widget"
         ) as shake:
             win._on_run()
             warn_box.assert_not_called()
@@ -400,7 +400,7 @@ class UiUxBatch3OutputsTests(unittest.TestCase):
         # 参考与目标 Step 相同归口 validation_banner，不弹 show_error
         win.netlist_cur_combo.setCurrentText("orig")
         with patch.object(win, "show_error") as err_box, patch(
-            "xytd_cam.ui.output_gerber_window.shake_widget"
+            "xytd_cam.ui.tools.output_gerber_window.shake_widget"
         ) as shake:
             win._on_export()
             err_box.assert_not_called()

@@ -1,8 +1,8 @@
 # 网格转铜皮（`mesh_to_copper`）
 
-- **模块实现**：[copper_mesh.py](../src/xytd_cam/modules/copper/mesh_smooth.py)（层池规则见 [copper_rules.py](../src/xytd_cam/modules/copper/common.py)，公共辅助与写回核验见 [copper_common.py](../src/xytd_cam/modules/copper/common.py) / [copper_writeback.py](../src/xytd_cam/modules/copper/common.py)，前端窗体见 [copper_script_window.py](../src/xytd_cam/ui/copper_script_window.py) / [copper_script_layout.py](../src/xytd_cam/ui/copper_script_layout.py)）
+- **模块实现**：[copper_mesh.py](../src/xytd_cam/modules/copper/mesh_smooth.py)（层池规则见 [copper_rules.py](../src/xytd_cam/modules/copper/common.py)，公共辅助与写回核验见 [copper_common.py](../src/xytd_cam/modules/copper/common.py) / [copper_writeback.py](../src/xytd_cam/modules/copper/common.py)，前端窗体见 [copper_script_window.py](../src/xytd_cam/ui/tools/copper_script_window.py) / [copper_script_layout.py](../src/xytd_cam/ui/tools/copper_script_layout.py)）
 - **所属分组**：单片处理 · 网格互转组
-- **版本**：见 [tokens.py](../src/xytd_cam/ui/tokens.py) 的 `mesh_to_copper` 登记与[工具清单](../README.md#工具清单)
+- **版本**：见 [tokens.py](../src/xytd_cam/ui/theme/tokens.py) 的 `mesh_to_copper` 登记与[工具清单](../README.md#工具清单)
 
 ---
 

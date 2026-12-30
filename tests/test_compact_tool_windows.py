@@ -12,13 +12,13 @@ from PyQt5.QtCore import QPoint, QRect
 from PyQt5.QtTest import QTest
 from PyQt5.QtWidgets import QApplication, QScrollArea, QWidget
 
-from xytd_cam.ui.compact_tool_body import _ToolFrameGuard
-from xytd_cam.ui.dock_ball import BALL_DIAMETER
-from xytd_cam.ui.dock_window import _default_window_factory
-from xytd_cam.ui.preview import _PreviewDockService
-from xytd_cam.ui.tokens import MOTION, SPACING
-from xytd_cam.ui.tool_skeleton_dialog import align_dialog_to_skeleton
-from xytd_cam.ui.window_utils import ensure_qt_app
+from xytd_cam.ui.widgets.compact_tool_body import _ToolFrameGuard
+from xytd_cam.ui.dock.dock_ball import BALL_DIAMETER
+from xytd_cam.ui.dock.dock_window import _default_window_factory
+from xytd_cam.ui.previews.preview import _PreviewDockService
+from xytd_cam.ui.theme.tokens import MOTION, SPACING
+from xytd_cam.ui.dock.tool_skeleton_dialog import align_dialog_to_skeleton
+from xytd_cam.ui.widgets.window_utils import ensure_qt_app
 
 
 class CompactToolWindowTests(unittest.TestCase):
@@ -57,7 +57,7 @@ class CompactToolWindowTests(unittest.TestCase):
         service = _PreviewDockService().create_tool_service(tool)
         with (patch.object(QApplication, "primaryScreen", return_value=main),
               patch.object(QApplication, "screenAt", side_effect=lambda p: screen if area.contains(p) else main),
-              patch("xytd_cam.ui.base_dialog.bring_to_front")):
+              patch("xytd_cam.ui.widgets.base_dialog.bring_to_front")):
             window = _default_window_factory(tool)(service, service.load_context())
             try:
                 window.open_modeless()

@@ -1,8 +1,8 @@
 # 行为规格卡：分离线性铜皮（`linear_separate`）
 
-- **工具版本**见 [tokens.py](../src/xytd_cam/ui/tokens.py) 的 `linear_separate` 登记。
+- **工具版本**见 [tokens.py](../src/xytd_cam/ui/theme/tokens.py) 的 `linear_separate` 登记。
 - **2026-12-28 核验结论**　Win10 x64 单屏合成工单的原生 DFM 产物仍不符合分离要求。开发树已补充回删保护，密集线分离工艺未通过验收。**生产工单继续停用该入口。**
-- **对应实现**：[copper_separate.py](../src/xytd_cam/modules/copper/separate.py)、[层池与后缀规则](../src/xytd_cam/modules/copper/common.py)、[共用 DFM 检查表](../src/xytd_cam/modules/copper/dfm.py)、前端[copper_script_window.py](../src/xytd_cam/ui/copper_script_window.py) / [copper_script_layout.py](../src/xytd_cam/ui/copper_script_layout.py) 和[通用写入保护](mesh_to_copper.md#通用写入保护)
+- **对应实现**：[copper_separate.py](../src/xytd_cam/modules/copper/separate.py)、[层池与后缀规则](../src/xytd_cam/modules/copper/common.py)、[共用 DFM 检查表](../src/xytd_cam/modules/copper/dfm.py)、前端[copper_script_window.py](../src/xytd_cam/ui/tools/copper_script_window.py) / [copper_script_layout.py](../src/xytd_cam/ui/tools/copper_script_layout.py) 和[通用写入保护](mesh_to_copper.md#通用写入保护)
 - **对应单测**见[分离流程](../tests/test_copper_separate.py)、[矩阵与跨页保护](../tests/copper_linear_cases.py)和[产物、选区及回删复核](../tests/test_copper_linear_output.py)。
 
 ## 1. 目标与工艺口径

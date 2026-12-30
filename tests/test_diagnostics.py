@@ -19,15 +19,15 @@ from xytd_cam.core.genesis_session import GenesisInstance
 from xytd_cam.core.logging_utils import setup_logging
 from xytd_cam.core.rpc_bridge import GenesisRpcBridge, RpcError, create_rpc_service
 from xytd_cam.core.rpc_codec import encode_response
-from xytd_cam.ui.base_dialog import BaseToolDialog, build_error_dialog
+from xytd_cam.ui.widgets.base_dialog import BaseToolDialog, build_error_dialog
 from xytd_cam.contracts import MakeDwgContext, MakeDwgRequest, MakeDwgResult, SmtBom
-from xytd_cam.ui.diagnostic_center import new_task
-from xytd_cam.ui.diagnostic_center import DiagnosticCenter
-from xytd_cam.ui.dock_window import DockWindow
-from xytd_cam.ui.liquid_theme import get_theme_manager
-from xytd_cam.ui.preview import _PreviewDockService
-from xytd_cam.ui.tokens import THEME_DARK, THEME_LIGHT
-from xytd_cam.ui.window_utils import ensure_qt_app
+from xytd_cam.ui.widgets.diagnostic_center import new_task
+from xytd_cam.ui.widgets.diagnostic_center import DiagnosticCenter
+from xytd_cam.ui.dock.dock_window import DockWindow
+from xytd_cam.ui.theme.liquid_theme import get_theme_manager
+from xytd_cam.ui.previews.preview import _PreviewDockService
+from xytd_cam.ui.theme.tokens import THEME_DARK, THEME_LIGHT
+from xytd_cam.ui.widgets.window_utils import ensure_qt_app
 from tests.temp_paths import temp_dir
 
 
@@ -331,7 +331,7 @@ class DiagnosticTests(unittest.TestCase):
         self.assertIn("ZeroDivisionError", diag.load_report(diag.history()[0]["id"])["stack"])
 
         seen = []
-        with patch("xytd_cam.ui.base_dialog._ErrorDialog.exec_", lambda box: seen.append(box.report)):
+        with patch("xytd_cam.ui.widgets.base_dialog._ErrorDialog.exec_", lambda box: seen.append(box.report)):
             tool.run_async(lambda: 1 / 0, on_error=lambda exc: tool.show_error("计算失败", str(exc)))
             self.assertTrue(tool.wait_for_idle())
         self.assertEqual(len(diag.history()), 3)
@@ -351,7 +351,7 @@ class DiagnosticTests(unittest.TestCase):
         self.assertTrue(box.btn_export.isVisible())
         box.btn_copy.click()
         self.assertEqual(self.app.clipboard().text(), "失败\n内容")
-        with patch("xytd_cam.ui.diagnostic_center.QFileDialog.getSaveFileName",
+        with patch("xytd_cam.ui.widgets.diagnostic_center.QFileDialog.getSaveFileName",
                    side_effect=[("", ""), (str(self.root / "导出"), "")]):
             box.btn_export.click()
             self.assertIn("未保存", box.note.text())
@@ -391,7 +391,7 @@ class DiagnosticTests(unittest.TestCase):
         center.category.setCurrentIndex(0)
         center.search.setText(row["id"].lower())
         self.assertIn(row["id"], center.detail.toPlainText())
-        with patch("xytd_cam.ui.diagnostic_center.QFileDialog.getSaveFileName",
+        with patch("xytd_cam.ui.widgets.diagnostic_center.QFileDialog.getSaveFileName",
                    return_value=(str(self.root / "包.zip"), "")):
             center.btn_ok.click()
         self.assertTrue((self.root / "包.zip").is_file())
@@ -400,8 +400,8 @@ class DiagnosticTests(unittest.TestCase):
     def test_diagnostic_center_header_shortcuts_and_aligned_columns(self):
         from PyQt5.QtGui import QKeySequence
         from PyQt5.QtWidgets import QShortcut
-        from xytd_cam.ui.dialog_layout import _HeaderCard
-        from xytd_cam.ui.diagnostic_center import _ROW_DATA_ROLE, _RecordRowDelegate
+        from xytd_cam.ui.widgets.dialog_layout import _HeaderCard
+        from xytd_cam.ui.widgets.diagnostic_center import _ROW_DATA_ROLE, _RecordRowDelegate
 
         diag.record(new_task(), "对齐检验", "列对齐测试", critical=True)
         center = DiagnosticCenter()

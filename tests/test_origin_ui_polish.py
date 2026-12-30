@@ -11,11 +11,11 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PyQt5.QtCore import Qt
 from PyQt5.QtWidgets import QApplication
 
-from xytd_cam.ui.base_dialog import _ElidedStatusLabel
+from xytd_cam.ui.widgets.base_dialog import _ElidedStatusLabel
 from xytd_cam.contracts import LayerMeta, OriginContext, OriginResult
-from xytd_cam.ui.origin_diagram import OriginDiagram
-from xytd_cam.ui.origin_window import OriginWindow, _OUTLINES
-from xytd_cam.ui.tokens import COLORS, build_app_stylesheet, get_active_theme, set_active_theme
+from xytd_cam.ui.tools.origin_diagram import OriginDiagram
+from xytd_cam.ui.tools.origin_window import OriginWindow, _OUTLINES
+from xytd_cam.ui.theme.tokens import COLORS, build_app_stylesheet, get_active_theme, set_active_theme
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -138,7 +138,7 @@ class OriginUiPolishTests(unittest.TestCase):
         win._toggle("a+++")
         refreshed_ctx = replace(self.ctx, layers=(LayerMeta("gko"), LayerMeta("a+++")))
         self.service.load_context.return_value = refreshed_ctx
-        with patch("xytd_cam.ui.origin_window.show_confirm_dialog", return_value=True) as confirm:
+        with patch("xytd_cam.ui.tools.origin_window.show_confirm_dialog", return_value=True) as confirm:
             win.btn_ok.click()
             self.assertTrue(win.wait_for_idle())
         self.assertEqual(confirm.call_args.kwargs["tone"], "danger")
@@ -170,9 +170,9 @@ class OriginUiPolishTests(unittest.TestCase):
 
     def test_origin_ui_source_hygiene(self):
         files = [
-            ROOT / "src/xytd_cam/ui/origin_window.py",
-            ROOT / "src/xytd_cam/ui/origin_layout.py",
-            ROOT / "src/xytd_cam/ui/origin_diagram.py",
+            ROOT / "src/xytd_cam/ui/tools/origin_window.py",
+            ROOT / "src/xytd_cam/ui/tools/origin_layout.py",
+            ROOT / "src/xytd_cam/ui/tools/origin_diagram.py",
         ]
         forbidden_chars = ("▾", "▴", "●", "✓", "━", "┄", "→")
         for path in files:
@@ -183,6 +183,6 @@ class OriginUiPolishTests(unittest.TestCase):
             self.assertNotIn("WA_TranslucentBackground", text)
             for ch in forbidden_chars:
                 self.assertNotIn(ch, text, f"发现字符图标 {ch}: {path.name}")
-        win_text = (ROOT / "src/xytd_cam/ui/origin_window.py").read_text(encoding="utf-8")
+        win_text = (ROOT / "src/xytd_cam/ui/tools/origin_window.py").read_text(encoding="utf-8")
         self.assertNotIn("elidedText", win_text)
-        self.assertIsNone(re.search(r"elidedText\([^)]*,\s*\d+\)", (ROOT / "src/xytd_cam/ui/origin_layout.py").read_text(encoding="utf-8")))
+        self.assertIsNone(re.search(r"elidedText\([^)]*,\s*\d+\)", (ROOT / "src/xytd_cam/ui/tools/origin_layout.py").read_text(encoding="utf-8")))

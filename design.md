@@ -1,20 +1,20 @@
 # 鑫盈通达工程自动化（XYTD_CAM）UI 设计规范
 
 > 本文件是 `XYTD_CAM` 桌面端视觉与交互的唯一规范源——**精密仪控自定义换肤体系（方案 B：默认浅色「护眼松绿」+ 深色「暗夜松林」，支持 5 套工程预设 + 任意主色 + 4 种画布氛围与液体揭示切换动效）**，采用**锐利同心圆角（`10/6/4px`）+ `1px` 极微结构边 + 紧凑仪控抬头与键盘流交互**，契合 PCB/FPC 工程软件的高信息密度与护眼作业需求。
-> 按[兼容性约定](docs/context/DECISIONS.md#兼容性与界面)，运行环境为 **Python 3.12 x64 + PyQt5 5.15**，面向 **Windows 10/11 x64**。[窗口实现](src/xytd_cam/ui/window_presentation.py)在系统支持时通过 `dwmapi.DwmSetWindowAttribute` 设置暗色标题栏与 Win11 原生圆角。
+> 按[兼容性约定](docs/context/DECISIONS.md#兼容性与界面)，运行环境为 **Python 3.12 x64 + PyQt5 5.15**，面向 **Windows 10/11 x64**。[窗口实现](src/xytd_cam/ui/theme/window_presentation.py)在系统支持时通过 `dwmapi.DwmSetWindowAttribute` 设置暗色标题栏与 Win11 原生圆角。
 
 ---
 
 ## 1. 设计原则
 - **温润护眼 × 精密清晰**：以极浅植物暖雾白画布衬托纯白浮层卡片，主色取契合 PCB 阻焊工艺的**沉稳松林绿**，辅以**温润铜棕**与**静谧天青**，紧贴纯黑 Genesis 2000 画布长时间作业不刺眼。
 - **精密分层、去厚重噪点**：外层卡片（`card` / `dockGroup`）采用 `1px` 极微结构边（`card_border`）定界，内嵌区块（`ruleBox`）采用无硬边框的 `bg_subtle` 柔底色阶差划分层级；按钮与键帽去除厚重底厚，改用利落 `1px` 边框与干脆按压反馈，把更多空间留给工程数据与画布。
-- **可控自定义换肤（档位 2）**：通过 [theme_palette.py](src/xytd_cam/ui/theme_palette.py) 与 [theme_dialog.py](src/xytd_cam/ui/theme_dialog.py) 支持 **5 套内置工程预设**（松林绿 / 精密钛蓝 / 铜箔琥珀 / 石墨紫晶 / 工业极灰）+ **任意主色 Hex/取色器** + **4 种画布氛围**（主色微染 / 中性纯灰 / 暖纸护眼 / 极暗深黑）。派生引擎强制校验 `brand_fg`、按钮文字及三级中性文字（`text_primary` / `text_secondary` / `text_muted` 在 `bg_surface`、`bg_canvas` 与 `bg_subtle` 上）全部满足 WCAG AA 对比度（≥ 4.5:1），并锁定短路危险红、告警琥珀、成功绿与层属性徽章语义色不偏移。
+- **可控自定义换肤（档位 2）**：通过 [theme_palette.py](src/xytd_cam/ui/theme/theme_palette.py) 与 [theme_dialog.py](src/xytd_cam/ui/widgets/theme_dialog.py) 支持 **5 套内置工程预设**（松林绿 / 精密钛蓝 / 铜箔琥珀 / 石墨紫晶 / 工业极灰）+ **任意主色 Hex/取色器** + **4 种画布氛围**（主色微染 / 中性纯灰 / 暖纸护眼 / 极暗深黑）。派生引擎强制校验 `brand_fg`、按钮文字及三级中性文字（`text_primary` / `text_secondary` / `text_muted` 在 `bg_surface`、`bg_canvas` 与 `bg_subtle` 上）全部满足 WCAG AA 对比度（≥ 4.5:1），并锁定短路危险红、告警琥珀、成功绿与层属性徽章语义色不偏移。
 - **悬停稳、点击有反馈**　侧栏工具项、列表行与常规按钮悬停时保持原位，仅改变色阶和左侧指示条长度。分段选择的滑块平滑减速，侧栏分组平滑折叠。按键下沉回弹、`AnimatedSwitch` 球体微拉伸、`LayerSelectRow` 复选框轻弹与对勾渐绘、`StatusBanner` 由顶至底平滑展开（`OutCubic`）保留原有动效。
 - **高有效信息密度**：去除营销标语与冗余说明；核心页面仅保留标题、关键上下文键值对（`JOB`/`STEP`）、交互主控件与明确主次操作按钮。
 
 ---
 
-## 2. Design Token（全局单一真源：`src/xytd_cam/ui/tokens.py`）
+## 2. Design Token（全局单一真源：`src/xytd_cam/ui/theme/tokens.py`）
 
 ### 2.1 色彩体系
 | Token | 色值 | 语义与用途 |
@@ -81,47 +81,47 @@
 - **工程标识（层名、料号、数值、后缀）**：`Consolas` `13px`（等宽对齐，列表不抖动）；大号 KPI 指标（`role="metricHero"`）使用 `Consolas` `26px` Bold
 - **多屏/高分屏自适应**：全局启用 `Qt.HighDpiScaleFactorRoundingPolicy.PassThrough` 精确承接 Windows 100% / 125% / 150% / 175% / 200% 缩放，并按屏幕可用宽高自动钳位窗体尺寸。
 
-### 2.5 动效体系（`MOTION`，全局单一真源：`src/xytd_cam/ui/tokens.py`）
+### 2.5 动效体系（`MOTION`，全局单一真源：`src/xytd_cam/ui/theme/tokens.py`）
 | Token | 值 | 语义与用途 |
 | :--- | :--- | :--- |
 | `MOTION.micro` | `100ms` | 自绘悬停色阶、按压拉伸与轻触反馈 |
 | `MOTION.fast` | `135ms` | 退出/收起、侧栏竖条伸展、滚轮阻尼基准 |
 | `MOTION.normal` | `180ms` | 滑块开关、分段键帽、复选框渐绘、横幅展开与画布方向切换 |
-| `MOTION.panel` | `220ms` | 侧栏分组抽屉展开（底栏状态点单次上线脉冲固定 `520ms`，见 [dock_controls.py](src/xytd_cam/ui/dock_controls.py)） |
+| `MOTION.panel` | `220ms` | 侧栏分组抽屉展开（底栏状态点单次上线脉冲固定 `520ms`，见 [dock_controls.py](src/xytd_cam/ui/dock/dock_controls.py)） |
 | `MOTION.expressive` | `820ms` | 招牌液体主题揭示动效 |
 | `MOTION.press_scale` / `pop_scale` | `0.96` / `1.06` | 复选框按下微缩与克制阻尼微弹峰值 |
 
-- **全局减动效与低配精简动效守则**：所有交互动画统一通过 [window_effects.py](src/xytd_cam/ui/window_effects.py) 中的 `motion_duration()` / `is_reduced_motion_enabled()` 响应 Windows「关闭不必要的客户端动画」设置，以及主题对话框（[theme_dialog.py](src/xytd_cam/ui/theme_dialog.py)）中持久化保存的「低配精简动效模式」（`performance_mode`）。开启任一项后跳过液体换肤、分组抽屉动画、平滑滚轮与 `shake_widget` 水平晃动，直达目标态并保留完整静态视觉反馈。
+- **全局减动效与低配精简动效守则**：所有交互动画统一通过 [window_effects.py](src/xytd_cam/ui/theme/window_effects.py) 中的 `motion_duration()` / `is_reduced_motion_enabled()` 响应 Windows「关闭不必要的客户端动画」设置，以及主题对话框（[theme_dialog.py](src/xytd_cam/ui/widgets/theme_dialog.py)）中持久化保存的「低配精简动效模式」（`performance_mode`）。开启任一项后跳过液体换肤、分组抽屉动画、平滑滚轮与 `shake_widget` 水平晃动，直达目标态并保留完整静态视觉反馈。
 
 ---
 
 ## 3. 核心交互组件与窗口规范
 1. **强制前台唤醒与置顶约定**：
-   - 所有子功能弹窗与独立工具统一调用 [window_presentation.py](src/xytd_cam/ui/window_presentation.py) 的 `bring_to_front(widget)` 执行前台唤醒；Windows 10/11 沉浸深/浅标题栏与原生圆角（`apply_win10_window_chrome`）在 `BaseToolDialog.showEvent` / `_on_theme_changed`、通用错误/确认弹窗及 `apply_app_theme_stylesheet` 中自动同步；
+   - 所有子功能弹窗与独立工具统一调用 [window_presentation.py](src/xytd_cam/ui/theme/window_presentation.py) 的 `bring_to_front(widget)` 执行前台唤醒；Windows 10/11 沉浸深/浅标题栏与原生圆角（`apply_win10_window_chrome`）在 `BaseToolDialog.showEvent` / `_on_theme_changed`、通用错误/确认弹窗及 `apply_app_theme_stylesheet` 中自动同步；
    - **工作台主窗口（`XYTD_Dock`）与悬浮球均默认始终置顶**；工作台顶栏与所有业务模块弹窗（`BaseToolDialog`）、需求采集器（`RecorderWindow`）均不放置冗余的「置顶」图钉按钮。
-2. **自绘轻量交互组件与矢量图标**　参见[通用对话框](src/xytd_cam/ui/base_dialog.py)、[图标绘制](src/xytd_cam/ui/vector_icons.py)、[虚拟化选层](src/xytd_cam/ui/layer_virtual_list.py)和[窗口动效](src/xytd_cam/ui/window_effects.py)。
-   - **单色矢量图标工厂**：零 `QtSvg` 依赖 `QPainter` 抗锯齿绘制（`1.5px` 统一描边），覆盖工作台操作键（换肤调色盘、深浅切换、收起为悬浮球、关闭）、分组箭头、下拉框及数值微调框箭头；图标磁盘缓存优先落在 `XYTD_ICON_CACHE_DIR` / `%LOCALAPPDATA%/XYTD_CAM/icon_cache`（见 [vector_icons.py](src/xytd_cam/ui/vector_icons.py)），不污染源码根；刷新按钮挂载 `install_refresh_spin` 点击顺滑 360° 旋转反馈；
-   - `LayerSelectCard` / `LayerSelectRow` 与 `DrillLayerCheckBox`：`LayerSelectCard` 默认通过 [layer_virtual_list.py](src/xytd_cam/ui/layer_virtual_list.py)（`QListView` + `QAbstractListModel` + `QStyledItemDelegate`）承接大层表零卡顿虚拟化渲染与搜索过滤；传统行组件共享 `paint_animated_checkbox` 统一勾选手感，悬停稳不抖动，行底色、左侧竖条与复选框底色/底厚随进度同步 `lerp_color` 过渡，点击带按下 `0.96` 微缩、峰值 `1.06` 阻尼轻弹与 `QPainterPath` 一笔画渐绘对勾；
+2. **自绘轻量交互组件与矢量图标**　参见[通用对话框](src/xytd_cam/ui/widgets/base_dialog.py)、[图标绘制](src/xytd_cam/ui/theme/vector_icons.py)、[虚拟化选层](src/xytd_cam/ui/widgets/layer_virtual_list.py)和[窗口动效](src/xytd_cam/ui/theme/window_effects.py)。
+   - **单色矢量图标工厂**：零 `QtSvg` 依赖 `QPainter` 抗锯齿绘制（`1.5px` 统一描边），覆盖工作台操作键（换肤调色盘、深浅切换、收起为悬浮球、关闭）、分组箭头、下拉框及数值微调框箭头；图标磁盘缓存优先落在 `XYTD_ICON_CACHE_DIR` / `%LOCALAPPDATA%/XYTD_CAM/icon_cache`（见 [vector_icons.py](src/xytd_cam/ui/theme/vector_icons.py)），不污染源码根；刷新按钮挂载 `install_refresh_spin` 点击顺滑 360° 旋转反馈；
+   - `LayerSelectCard` / `LayerSelectRow` 与 `DrillLayerCheckBox`：`LayerSelectCard` 默认通过 [layer_virtual_list.py](src/xytd_cam/ui/widgets/layer_virtual_list.py)（`QListView` + `QAbstractListModel` + `QStyledItemDelegate`）承接大层表零卡顿虚拟化渲染与搜索过滤；传统行组件共享 `paint_animated_checkbox` 统一勾选手感，悬停稳不抖动，行底色、左侧竖条与复选框底色/底厚随进度同步 `lerp_color` 过渡，点击带按下 `0.96` 微缩、峰值 `1.06` 阻尼轻弹与 `QPainterPath` 一笔画渐绘对勾；
    - `AnimatedSwitch`：抗锯齿 `QPainter` 滑块开关（`OutBack` 轻过冲 + 按住平滑横向拉伸 + 打断按剩余路程缩时），嵌入无框 `ToggleOptionRow`（悬停/选中底色平滑过渡，支持 Tab/Space 键盘切换、焦点框与禁用灰态）；
    - `SegmentedControl` 用于 2–4 项互斥切换。文字位置和字号固定，字重统一为 `600`，选中项使用 `brand_fg`。浮起的键帽滑块按跨越距离自适应时长（单格约 `150ms`、跨多格封顶 `195ms`、折返按剩余距离缩时）减速滑行，文字高亮随滑块同步过渡，到位不回弹，首次渲染无入场动画。
    - **平滑收展与状态横幅**：`CollapsibleReveal`（双层原生裁剪展开 `180ms OutCubic` + 瞬隐内层快照收起 `135ms OutCubic`）统一承接结果条（`result_card`）、侧栏反馈条与线宽线距原始报告折叠区；`InlineConfirmBar`（带 `1px solid status_warn_border` 警示边框）平滑撑开；无框 `StatusBanner` 以 `OutCubic` 由顶至底自绘展开并兼容定高布局；滚动容器统一使用单定时器指数阻尼平滑滚轮（`_SmoothScrollFilter`）；
 - **只读属性徽章与行内可点键帽分层**：只读层标签、计数徽章无硬边框弱化；行内切换键帽（`inlineChip`）默认未变更态采用柔底无硬边框弱化，仅在悬停、按压或激活态（`brand` / `purple` / `warn`）显露实体边框与色阶，避免密集列表框线噪点；
    - 统一错误弹窗 `BaseToolDialog.show_error()` 保留「复制报错」和「打开日志目录」。有诊断报告时显示故障编号或未保存提示，并提供「导出诊断包」。以上操作均不关窗。工作台底栏齿轮左侧的脉搏图标打开[故障诊断中心](README.md#故障诊断中心)。
-3. **悬浮工作台交互（`XYTD_Dock`）与液体主题切换（`src/xytd_cam/ui/liquid_theme.py`、`dock_ball.py`）**：
+3. **悬浮工作台交互（`XYTD_Dock`）与液体主题切换（`src/xytd_cam/ui/theme/liquid_theme.py`、`dock_ball.py`）**：
    - 顶栏带 `2px` 品牌识别顶边、统一单色矢量图标（仅保留换肤调色盘、月亮/太阳深浅切换、收起为悬浮球与「退出」前防误触竖分割线，确保 Logo 与 `鑫盈通达 CAM` 完整不截断）；主窗口支持任意位置自由拖动停放与多屏防出屏钳位；
    - 顶栏下方包含活跃料号/Step 紧凑上下文条（`context_strip`）、`Ctrl+K` 搜索框（支持新旧工具名/分组/`tool_id` 过滤与方向键/回车直启）以及 `全部 / 常用 / 已开` 三分段视图切换；
      - **顶栏目标上下文条（`context_strip`）显式切换与锁定契约**：常态常驻于顶栏标题行下方（单行高 `26px`，与标题行间距 `4px`，圆角 `RADII.control` = `6px`），支持「自动跟随」与「手动锁定」双态切换：
        - **自动跟随态（默认）**：背景 `bg_subtle`，默认无硬边框（悬停显露 `bg_hover` + `1px solid border_strong`），左侧弱化模式标识 `自动`（`text_secondary`）+ 中间等宽目标摘要（未识别时显示 `自动跟随活动页`，已识别则显示 `JOB · STEP`，超出自动省略并附完整 Tooltip）+ 右侧单色矢量下箭头；
        - **手动锁定态**：背景 `bg_selected` + `1px solid border_brand`，左侧 `1.5px` 单色矢量锁图标（`brand_fg`）+ 中间等宽目标 `JOB · STEP`（`Consolas 12px` Bold、`brand_fg`）+ 右侧独立 `20×20px` 解锁按钮 `×`（一键恢复自动跟随）；
        - **交互与传递**：点击目标条异步读取当前已打开的 `JOB / STEP` 清单并弹出基于 `BaseToolDialog` 的紧凑目标选择窗（支持一键「恢复自动跟随」或选择指定 `JOB / STEP` 并「锁定目标」）；锁定态仅限当前工作台会话生效（不持久化跨天误锁），期间启动支持锁定的工具严格使用锁定目标且不弹歧义选单，强依赖当前实时编辑页的选区工具（`select_pad` / `delete_plus_layers`）保持原有活动页防误操作核验；
-     - 点击未打开工具时仅在耗时超过 `180ms` 的慢加载或启动报错时，按目标功能窗自身默认尺寸与单/双栏结构按需弹出轻量化骨架屏（[tool_skeleton_dialog.py](src/xytd_cam/ui/tool_skeleton_dialog.py)），快加载直接直开真实窗体；
+     - 点击未打开工具时仅在耗时超过 `180ms` 的慢加载或启动报错时，按目标功能窗自身默认尺寸与单/双栏结构按需弹出轻量化骨架屏（[tool_skeleton_dialog.py](src/xytd_cam/ui/dock/tool_skeleton_dialog.py)），快加载直接直开真实窗体；
    - **52px 半透明圆形悬浮球（`_FloatingBallWidget`）**：点击顶栏「收起为悬浮球」后缩为 `52×52` 抗锯齿圆形浮窗（居中品牌 Logo + 主题色外环 + 右下角 Genesis 在线状态圆点），常态 `75%` 透明不遮图、悬停/拖拽平滑变为 `100%` 实心；支持任意拖动停放、左键单击就近展开（自动防出屏）与右键「展开/退出」菜单；
    - 分组卡片（`dockGroup`）采用 `1px solid card_border` 极微外框、内部功能项无硬外框套娃，分组折叠采用**纯真控件双层原生裁剪抽屉（`_CollapsibleSection`）+ 同步旋转箭头（`_ChevronIcon`）**，恒定预留透明滚动槽宽防止横向跳动、支持连点打断、折叠记忆与系统减动效；侧栏功能项统一由自绘拍平控件 `_ToolCardButton` 渲染（使用显式 `QFont.DemiBold` 避免合成假粗体、放宽行高与项间距），列表滚动区启用不透明滚动加速并收敛全局事件过滤，保障低配机长列表滚动帧率；
    - **Liquid Theme Reveal（液体主题揭示）**：默认节奏收紧至 `820ms`，采用全顺时针 `Qt.WindingFill` 合并路径稳跑高帧率，并同步联动所有已打开窗口的 Windows 10/11 深/浅沉浸标题栏；
    - 功能项悬停**稳不抖动**（仅柔底浮起 + 左侧松绿竖条 `14px → 20px` 平滑伸展），工具启动加载态展示 `12px` 抗锯齿松绿旋转 Spinner，底部 Genesis 状态点仅在离线→在线瞬间触发单次扩散微脉冲（随后静止）。
 4. **快捷键约定**：
-   - 按钮仅在按 `Tab` 或 `Shift+Tab` 切入时显示焦点描边。鼠标点击后移开、弹窗关闭或控件禁用导致焦点自动转移时，不保留焦点描边。保留原有悬停、按下、选中和无边框样式，按钮仍可用空格键触发。见[焦点事件处理](src/xytd_cam/ui/window_utils.py)和[按钮样式](src/xytd_cam/ui/stylesheet_actions.py)。
-   - 子功能弹窗支持主键盘 `Ctrl+Return` 与小键盘 `Ctrl+Enter` 触发主操作；`Esc` 采用分层退避（优先取消展开的内联确认条 → 其次清空当前聚焦的搜索框 → 最后关闭窗口），并屏蔽输入框内普通回车误触发提交（见 [base_dialog.py](src/xytd_cam/ui/base_dialog.py)）。
+   - 按钮仅在按 `Tab` 或 `Shift+Tab` 切入时显示焦点描边。鼠标点击后移开、弹窗关闭或控件禁用导致焦点自动转移时，不保留焦点描边。保留原有悬停、按下、选中和无边框样式，按钮仍可用空格键触发。见[焦点事件处理](src/xytd_cam/ui/widgets/window_utils.py)和[按钮样式](src/xytd_cam/ui/theme/stylesheet_actions.py)。
+   - 子功能弹窗支持主键盘 `Ctrl+Return` 与小键盘 `Ctrl+Enter` 触发主操作；`Esc` 采用分层退避（优先取消展开的内联确认条 → 其次清空当前聚焦的搜索框 → 最后关闭窗口），并屏蔽输入框内普通回车误触发提交（见 [base_dialog.py](src/xytd_cam/ui/widgets/base_dialog.py)）。
 
 ---
 

@@ -8,13 +8,13 @@ from unittest.mock import patch
 from xytd_cam.contracts import (
     SlotAddOneContext, SlotAddOneRequest, SlotAddOneResult, SlotLayerInfo, SlotTool,
 )
-from xytd_cam.ui.copper_script_window import CopperScriptWindow
-from xytd_cam.ui.delete_dup_hole_window import DeleteDupHoleWindow
-from xytd_cam.ui.slot_add_one_window import SlotAddOneWindow
-from xytd_cam.ui.preview import (
+from xytd_cam.ui.tools.copper_script_window import CopperScriptWindow
+from xytd_cam.ui.tools.delete_dup_hole_window import DeleteDupHoleWindow
+from xytd_cam.ui.tools.slot_add_one_window import SlotAddOneWindow
+from xytd_cam.ui.previews.preview import (
     _PreviewCopperScriptService, _PreviewDeleteDupHoleService, _PreviewSlotAddOneService,
 )
-from xytd_cam.ui.tokens import build_app_stylesheet, get_active_theme, module_version, set_active_theme
+from xytd_cam.ui.theme.tokens import build_app_stylesheet, get_active_theme, module_version, set_active_theme
 
 
 class _SmokeDrill:
@@ -315,14 +315,14 @@ class _SmokeDrill:
         self.assertEqual(dlg.btn_ok.text(), "执行删除重孔")
 
         # 用户点「取消」时绝不下发写入
-        with patch("xytd_cam.ui.delete_dup_hole_window.show_confirm_dialog",
+        with patch("xytd_cam.ui.tools.delete_dup_hole_window.show_confirm_dialog",
                    return_value=False):
             dlg._on_run()
             self.assertTrue(dlg.wait_for_idle())
         self.assertEqual(dlg.status_label.text(), "待检查 2 个钻孔层")
 
         # 确认后才执行，并把结果展示在成功横幅中（写后重读上下文时保留横幅）
-        with patch("xytd_cam.ui.delete_dup_hole_window.show_confirm_dialog",
+        with patch("xytd_cam.ui.tools.delete_dup_hole_window.show_confirm_dialog",
                    return_value=True):
             dlg._on_run()
             self.assertTrue(dlg.wait_for_idle())
@@ -351,7 +351,7 @@ class _SmokeDrill:
         dlg._on_toggle_layer("f01")
         self.assertEqual(dlg._selected_layers(), ("f01",))
 
-        with patch("xytd_cam.ui.delete_dup_hole_window.show_confirm_dialog",
+        with patch("xytd_cam.ui.tools.delete_dup_hole_window.show_confirm_dialog",
                    return_value=True):
             dlg._on_run()
             self.assertTrue(dlg.wait_for_idle())

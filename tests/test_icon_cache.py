@@ -7,7 +7,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from tests.temp_paths import temp_dir
-from xytd_cam.ui import vector_icons
+from xytd_cam.ui.theme import vector_icons
 
 
 class IconCacheTests(unittest.TestCase):

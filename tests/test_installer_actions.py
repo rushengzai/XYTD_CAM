@@ -10,9 +10,9 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PyQt5.QtCore import QSignalBlocker, Qt
 from PyQt5.QtTest import QTest
 
-from xytd_cam.ui import installer_window
-from xytd_cam.ui.preview import _PreviewInstallerService
-from xytd_cam.ui.window_utils import ensure_qt_app
+from xytd_cam.ui.apps import installer_window
+from xytd_cam.ui.previews.preview import _PreviewInstallerService
+from xytd_cam.ui.widgets.window_utils import ensure_qt_app
 
 
 class InstallerActionTests(unittest.TestCase):
@@ -29,9 +29,9 @@ class InstallerActionTests(unittest.TestCase):
                           detected_genesis_dir=self.genesis_dir, detected_genesis_dirs=(self.genesis_dir,),
                           already_installed=True)
         self.enterContext(patch.object(installer_window, "is_verified_upgrade", return_value=True))
-        self.enterContext(patch("xytd_cam.ui.base_dialog.apply_win10_window_chrome"))
-        self.enterContext(patch("xytd_cam.ui.base_dialog.bring_to_front"))
-        self.enterContext(patch("xytd_cam.ui.dialog_prompts.is_reduced_motion_enabled", return_value=True))
+        self.enterContext(patch("xytd_cam.ui.widgets.base_dialog.apply_win10_window_chrome"))
+        self.enterContext(patch("xytd_cam.ui.widgets.base_dialog.bring_to_front"))
+        self.enterContext(patch("xytd_cam.ui.widgets.dialog_prompts.is_reduced_motion_enabled", return_value=True))
         self.worker = self.enterContext(patch.object(installer_window, "_InstallWorker"))
         self.start = self.enterContext(patch.object(installer_window.InstallerWindow, "_start_worker"))
         self.win = installer_window.InstallerWindow(service, context=context)

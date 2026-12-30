@@ -246,12 +246,12 @@ class ReentryTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-        from xytd_cam.ui.window_utils import ensure_qt_app
+        from xytd_cam.ui.widgets.window_utils import ensure_qt_app
         cls.app = ensure_qt_app()
 
     def test_failed_run_and_failed_refresh_require_new_context(self):
-        from xytd_cam.ui.preview import _PreviewStretchEdgeService
-        from xytd_cam.ui.stretch_edge_window import StretchEdgeWindow
+        from xytd_cam.ui.previews.preview import _PreviewStretchEdgeService
+        from xytd_cam.ui.tools.stretch_edge_window import StretchEdgeWindow
         ready = _PreviewStretchEdgeService("ready").load_context()
         for failure in (StretchEdgeResult(False, message="清理失败"), RuntimeError("失联")):
             with self.subTest(failure=failure):

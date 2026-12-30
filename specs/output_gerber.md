@@ -1,6 +1,6 @@
 # 行为规格卡：导出 GBR（OutputGerber）
 
-2026-12-21 核对[GBR 服务](../src/xytd_cam/modules/output_gerber.py)和[窗口](../src/xytd_cam/ui/output_gerber_window.py)。当前版本见[工具清单](../README.md#工具清单)。
+2026-12-21 核对[GBR 服务](../src/xytd_cam/modules/output_gerber.py)和[窗口](../src/xytd_cam/ui/tools/output_gerber_window.py)。当前版本见[工具清单](../README.md#工具清单)。
 
 - **对标旧脚本**：`C:\genesis\AutoCAM.LT\OutPutGerber.LT.exe`
 - **日志取证**（12 份跨料号、跨 Step 历史日志实锤）：
@@ -13,7 +13,7 @@
 - **常用涨缩一键按钮（V2.0 新增）**：现场高频涨缩系数 `x=0.9998, y=0.9995`（见上方日志实测）。右侧「命名与涨缩设置」区采用两行呼吸排布——第一行并排「常用 0.9998/0.9995」与「重置 1.0」，第二行放「锁定当前涨缩到已选层」。点击「常用 0.9998/0.9995」后：
   - 填入全局 `x_scale_spin`/`y_scale_spin`（连续设值屏蔽中间态信号，只刷新一次后缀预览）；
   - 与「重置 1.0」对称，同步应用到已勾选层（无勾选则应用到已有自定义涨缩层），这些层标记为自定义涨缩并各自带 ` X-2.0Y-5.0` 后缀；
-  - **不改默认值**：spin 默认仍为 `1.0`，需手工点击按钮才应用，可与「重置 1.0」来回切换。常量 `COMMON_SCALE_X/COMMON_SCALE_Y/COMMON_SCALE_LABEL` 定义在 [output_gerber_layout.py](../src/xytd_cam/ui/output_gerber_layout.py)。
+  - **不改默认值**：spin 默认仍为 `1.0`，需手工点击按钮才应用，可与「重置 1.0」来回切换。常量 `COMMON_SCALE_X/COMMON_SCALE_Y/COMMON_SCALE_LABEL` 定义在 [output_gerber_layout.py](../src/xytd_cam/ui/tools/output_gerber_layout.py)。
   - 2026-12-21 [窗口回归测试](../tests/test_ui_ux_batch3_outputs.py)覆盖「常用」「重置 1.0」及手动修改 X/Y。标题行预留后缀预览高度，预览显隐时下方输入框、按钮和网络检测区保持原位。
 - **涨缩后缀命名规范（V1.1 新增，与 `OutputDxf` 单源一致）**：
   - 公共纯函数 `is_scale_active`、`build_dxf_scale_suffix` 与 `build_gerber_output_suffix(x_scale, y_scale, base_suffix=".gbr") -> str` 均已收口至 [export_format.py](../src/xytd_cam/modules/export_format.py)（供前后端统一调用）：

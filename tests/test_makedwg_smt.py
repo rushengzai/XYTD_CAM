@@ -23,15 +23,15 @@ from xytd_cam.modules.makedwg.layout import (
 )
 from xytd_cam.modules.makedwg import MakeDwgService
 from xytd_cam.modules.makedwg.smt_bom import Sheet
-from xytd_cam.ui.smt_bom_dialog import SmtBomDialog
+from xytd_cam.ui.tools.smt_bom_dialog import SmtBomDialog
 from xytd_cam.contracts import (
     LayerMeta, MakeDwgContext, MakeDwgExportRequest, MakeDwgFrameConfig, MakeDwgRequest, SmtBom, TOOL_SPECS,
 )
-from xytd_cam.ui.liquid_theme import get_theme_manager
-from xytd_cam.ui.makedwg_smt_window import MakeDwgSmtWindow
-from xytd_cam.ui.preview import _PreviewMockService
-from xytd_cam.ui.tokens import APP_TITLE_MAKEDWG_SMT, THEME_DARK, THEME_LIGHT, get_active_theme, module_version
-from xytd_cam.ui.window_utils import ensure_qt_app
+from xytd_cam.ui.theme.liquid_theme import get_theme_manager
+from xytd_cam.ui.tools.makedwg_smt_window import MakeDwgSmtWindow
+from xytd_cam.ui.previews.preview import _PreviewMockService
+from xytd_cam.ui.theme.tokens import APP_TITLE_MAKEDWG_SMT, THEME_DARK, THEME_LIGHT, get_active_theme, module_version
+from xytd_cam.ui.widgets.window_utils import ensure_qt_app
 from tests.temp_paths import temp_dir
 
 
@@ -350,7 +350,7 @@ class MakeDwgSmtWindowTests(unittest.TestCase):
         return win
 
     def test_window_filters_four_fixed_layers_and_uses_no_qmessagebox(self):
-        source = (Path(__file__).resolve().parents[1] / "src/xytd_cam/ui/makedwg_smt_window.py").read_text("utf-8")
+        source = (Path(__file__).resolve().parents[1] / "src/xytd_cam/ui/tools/makedwg_smt_window.py").read_text("utf-8")
         self.assertNotIn("QMessageBox", source)
         captured_run, captured_export = [], []
 
@@ -385,7 +385,7 @@ class MakeDwgSmtWindowTests(unittest.TestCase):
 
         # 未选目录时统一归口顶栏下 validation_banner 并触发 shake_widget，严禁调用 QMessageBox.warning
         dlg.dir_card.path_input.setText("")
-        with mock.patch.object(QMessageBox, "warning") as warn_box, mock.patch("xytd_cam.ui.makedwg_window.shake_widget") as shake:
+        with mock.patch.object(QMessageBox, "warning") as warn_box, mock.patch("xytd_cam.ui.tools.makedwg_window.shake_widget") as shake:
             dlg._on_export_dwg()
             warn_box.assert_not_called()
             shake.assert_called_once_with(dlg.dir_card.path_input)

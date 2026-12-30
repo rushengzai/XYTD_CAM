@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, Set, Tuple
 if __package__:
-    from . import release_evidence, sync_docs
+    from . import release_evidence, release_ui_guardrails, sync_docs
     from .release_imports import (
         DEV_ONLY_PREVIEW_UI, RUNNER_UI, check_runner_analysis, import_names,
         preview_exclusion_failures, runner_import_failures,
@@ -35,7 +35,7 @@ if __package__:
         core_no_tool_hardcode_failures, no_private_reexports_failures,
     )
 else:
-    import release_evidence, sync_docs
+    import release_evidence, release_ui_guardrails, sync_docs
     from release_imports import (
         DEV_ONLY_PREVIEW_UI, RUNNER_UI, check_runner_analysis, import_names,
         preview_exclusion_failures, runner_import_failures,
@@ -166,13 +166,14 @@ def discover_import_pairs(root: Path) -> Tuple[Tuple[str, str], ...]:
         "output_drl": "drl.service", "makedwg": "makedwg.service",
     }
     pairs = []
-    for path in (package / "ui").glob(f"*{suffix}.py"):
+    for path in (package / "ui").rglob(f"*{suffix}.py"):
         stem = path.stem[:-len(suffix)]
         stem = services.get(stem, stem)
         if not (package / "modules" / f"{stem.replace('.', '/')}.py").is_file():
             stem += "_service"
         if path.is_file() and (package / "modules" / f"{stem.replace('.', '/')}.py").is_file():
-            pairs.append((f"xytd_cam.ui.{path.stem}", f"xytd_cam.modules.{stem}"))
+            rel_mod = ".".join(path.relative_to(package / "ui").with_suffix("").parts)
+            pairs.append((f"xytd_cam.ui.{rel_mod}", f"xytd_cam.modules.{stem}"))
     return tuple(sorted(pairs))
 
 
@@ -264,7 +265,7 @@ def check_hiddenimports_sync(root: Path) -> CheckResult:
     package = root / "src" / "xytd_cam"
     exclusions = {
         "contracts": set(),
-        "ui": {*DEV_ONLY_PREVIEW_UI, "installer_window", "recorder_window"},
+        "ui": {*DEV_ONLY_PREVIEW_UI, "apps.installer_window", "apps.recorder_window"},
         # 安装器及其权限检查仅随 Setup 打包。
         "modules": {"installer", "recorder"},
         "core": {"genesis_client", "gateway_client", "logging_utils"},
@@ -367,6 +368,21 @@ def check_contracts_dataclass(root: Path) -> CheckResult:
 def check_no_private_reexports(root: Path) -> CheckResult:
     failures = no_private_reexports_failures(root)
     return CheckResult("no_private_reexports", not failures, "\n".join(failures) or "未发现显式私有符号透传")
+
+
+def check_ui_structure(root: Path) -> CheckResult:
+    failures = release_ui_guardrails.ui_structure_failures(root, enforce_subpackages=True)
+    return CheckResult("ui_structure", not failures, "\n".join(failures) or "UI 目录结构和子包依赖方向正确")
+
+
+def check_ui_inline_qss(root: Path) -> CheckResult:
+    failures = release_ui_guardrails.ui_inline_qss_failures(root)
+    return CheckResult("ui_inline_qss", not failures, "\n".join(failures) or "内联 QSS 均符合豁免规则和数量上限")
+
+
+def check_ui_hardcoded_colors(root: Path) -> CheckResult:
+    failures = release_ui_guardrails.ui_hardcoded_colors_failures(root)
+    return CheckResult("ui_hardcoded_colors", not failures, "\n".join(failures) or "UI 无未豁免的硬编码色值")
 
 
 def check_code_guardrails(root: Path) -> CheckResult:
@@ -493,8 +509,8 @@ import sys, unittest
 sys.path.insert(0, "tests")
 suite = unittest.defaultTestLoader.loadTestsFromNames(sys.argv[1:])
 # 保持应用与主题管理器同寿命，避免单个用例的局部引用释放整个 Qt 应用。
-if "xytd_cam.ui.window_utils" in sys.modules:
-    app = sys.modules["xytd_cam.ui.window_utils"].ensure_qt_app()
+if "xytd_cam.ui.widgets.window_utils" in sys.modules:
+    app = sys.modules["xytd_cam.ui.widgets.window_utils"].ensure_qt_app()
 result = unittest.TextTestRunner().run(suite)
 sys.exit(not result.wasSuccessful() or not result.testsRun)
 """
@@ -604,7 +620,8 @@ def run_checks(root: Path, *, check_dist: bool = False, strict_git: bool = False
                 check_rpc_contracts_sync(root), check_code_guardrails(root),
                 check_core_allowlist(root), check_core_no_tool_hardcode(root),
                 check_layer_boundaries(root), check_contracts_dataclass(root),
-                check_no_private_reexports(root)]
+                check_no_private_reexports(root), check_ui_structure(root),
+                check_ui_inline_qss(root), check_ui_hardcoded_colors(root)]
         if not skip_static and (root / "pyproject.toml").is_file():
             checks.append(check_static_analysis(root, fast=fast))
         return checks

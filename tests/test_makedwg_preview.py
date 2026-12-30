@@ -10,9 +10,9 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PyQt5.QtCore import QPoint, QPointF, Qt
 from PyQt5.QtGui import QImage, QMouseEvent, QWheelEvent
 
-from xytd_cam.ui import makedwg_preview
+from xytd_cam.ui.tools import makedwg_preview
 from xytd_cam.contracts import MakeDwgLayoutPreview, MakeDwgPreviewCell
-from xytd_cam.ui.window_utils import ensure_qt_app
+from xytd_cam.ui.widgets.window_utils import ensure_qt_app
 
 
 class MakeDwgPreviewTests(unittest.TestCase):

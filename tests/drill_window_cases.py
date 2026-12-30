@@ -44,10 +44,10 @@ class DrillWindowsUiTests(unittest.TestCase):
 
     def test_no_qmessagebox_or_hardcoded_white_in_drill_windows(self):
         for rel in (
-            "src/xytd_cam/ui/drill_widgets.py", "src/xytd_cam/ui/drill_resize_window.py",
-            "src/xytd_cam/ui/drill_resize_layout.py", "src/xytd_cam/ui/drill_resize_rows.py",
-            "src/xytd_cam/ui/slot_add_one_window.py",
-            "src/xytd_cam/ui/delete_dup_hole_window.py",
+            "src/xytd_cam/ui/widgets/drill_widgets.py", "src/xytd_cam/ui/tools/drill_resize_window.py",
+            "src/xytd_cam/ui/tools/drill_resize_layout.py", "src/xytd_cam/ui/tools/drill_resize_rows.py",
+            "src/xytd_cam/ui/tools/slot_add_one_window.py",
+            "src/xytd_cam/ui/tools/delete_dup_hole_window.py",
         ):
             source = (ROOT / rel).read_text(encoding="utf-8")
             self.assertNotIn("QMessageBox", source, rel)
@@ -57,9 +57,9 @@ class DrillWindowsUiTests(unittest.TestCase):
         from PyQt5.QtCore import Qt
         from PyQt5.QtTest import QTest
         from xytd_cam.contracts import SlotAddOneContext, SlotLayerInfo
-        from xytd_cam.ui.drill_resize_window import DrillResizeWindow
-        from xytd_cam.ui.preview import _PreviewDrillResizeService
-        from xytd_cam.ui.slot_add_one_window import SlotAddOneWindow
+        from xytd_cam.ui.tools.drill_resize_window import DrillResizeWindow
+        from xytd_cam.ui.previews.preview import _PreviewDrillResizeService
+        from xytd_cam.ui.tools.slot_add_one_window import SlotAddOneWindow
 
         t = SlotTool
         slot_ctx = SlotAddOneContext(
@@ -103,9 +103,9 @@ class DrillWindowsUiTests(unittest.TestCase):
 
     def test_drill_layer_badges_and_enablement_survive_busy_state(self):
         from xytd_cam.contracts import SlotLayerInfo
-        from xytd_cam.ui.drill_resize_window import _ResizeLayerRow
-        from xytd_cam.ui.slot_add_one_window import _SlotLayerRow
-        from xytd_cam.ui.window_utils import ensure_qt_app
+        from xytd_cam.ui.tools.drill_resize_window import _ResizeLayerRow
+        from xytd_cam.ui.tools.slot_add_one_window import _SlotLayerRow
+        from xytd_cam.ui.widgets.window_utils import ensure_qt_app
 
         app = ensure_qt_app()
         slot = self._track(_SlotLayerRow(SlotLayerInfo("pth", 2, 0), False, False, None, None))
@@ -129,7 +129,7 @@ class DrillWindowsUiTests(unittest.TestCase):
 
     def test_diameter_projection_recomputes_extremes_and_browsing_preserves_picks(self):
         from dataclasses import replace
-        from xytd_cam.ui.drill_resize_window import DrillResizeWindow
+        from xytd_cam.ui.tools.drill_resize_window import DrillResizeWindow
         ctx = ClearanceTests()._context((135, 165), [])
         ctx = replace(ctx, diameters=ctx.diameters + (("aux", ((7, 140), (9, 160))), ("empty", ())))
         win = self._track(DrillResizeWindow(object(), ctx))
@@ -161,7 +161,7 @@ class DrillWindowsUiTests(unittest.TestCase):
         self.assertFalse(win.diameter_layer.isEnabled())
 
     def test_resize_diameter_browsing_available_with_failed_spacing(self):
-        from xytd_cam.ui.drill_resize_window import DrillResizeWindow
+        from xytd_cam.ui.tools.drill_resize_window import DrillResizeWindow
         ctx = DrillResizeContext("JobX", "edit", ("edit",), error_message="检查不完整",
                                  analysis=DrillAnalysisResult(False, "edit", incomplete=True),
                                  diameters=(("f01", ((7, 100),)), ("aux", ((25, 1600),))))
@@ -177,7 +177,7 @@ class DrillWindowsUiTests(unittest.TestCase):
 
     def test_fractional_tool_has_visible_delta_and_only_locks_on_failed_inspection(self):
         from dataclasses import replace
-        from xytd_cam.ui.drill_resize_window import DrillResizeWindow
+        from xytd_cam.ui.tools.drill_resize_window import DrillResizeWindow
         ctx = DrillResizeContext("JobX", "edit", ("edit",), (DrillResizeLayerInfo("f01", 1, 1),),
                                  (("f01", (SlotTool(1, "hole", 250.14, 250.14),)),),
                                  snapshot="checked", analysis=DrillAnalysisResult(True, "edit"),
@@ -196,7 +196,7 @@ class DrillWindowsUiTests(unittest.TestCase):
         self.assertFalse(win.btn_ok.isEnabled())
 
     def test_resize_index_reuses_context_and_preserves_matrix_and_numeric_order(self):
-        from xytd_cam.ui import drill_resize_window as resize
+        from xytd_cam.ui.tools import drill_resize_window as resize
 
         layers = (DrillResizeLayerInfo("b", 3, 3), DrillResizeLayerInfo("a", 1, 1))
         tools = tuple(SlotTool(n, "hole", 200, size) for n, size in ((25, 201), (9, 200), (3, 245)))
@@ -220,8 +220,8 @@ class DrillWindowsUiTests(unittest.TestCase):
         self.assertEqual(win._tools_of("b"), tools[1:2])
 
     def test_resize_partial_read_requires_full_recheck_before_write(self):
-        from xytd_cam.ui.drill_resize_window import DrillResizeWindow
-        from xytd_cam.ui.preview import _PreviewDrillResizeService
+        from xytd_cam.ui.tools.drill_resize_window import DrillResizeWindow
+        from xytd_cam.ui.previews.preview import _PreviewDrillResizeService
 
         service = _PreviewDrillResizeService()
         ctx = service.load_context()
@@ -242,8 +242,8 @@ class DrillWindowsUiTests(unittest.TestCase):
             rpc.assert_called_once()
 
     def test_drill_resize_window_inline_confirm_failure_lock_and_step_reset(self):
-        from xytd_cam.ui.drill_resize_window import DrillResizeWindow
-        from xytd_cam.ui.preview import _PreviewDrillResizeService
+        from xytd_cam.ui.tools.drill_resize_window import DrillResizeWindow
+        from xytd_cam.ui.previews.preview import _PreviewDrillResizeService
 
         svc = _PreviewDrillResizeService()
         win = self._track(DrillResizeWindow(svc))
@@ -338,8 +338,8 @@ class DrillWindowsUiTests(unittest.TestCase):
 
     def test_post_write_spacing_regression_locks_window(self):
         from dataclasses import replace
-        from xytd_cam.ui.drill_resize_window import DrillResizeWindow
-        from xytd_cam.ui.preview import _PreviewDrillResizeService
+        from xytd_cam.ui.tools.drill_resize_window import DrillResizeWindow
+        from xytd_cam.ui.previews.preview import _PreviewDrillResizeService
         service = _PreviewDrillResizeService()
         win = self._track(DrillResizeWindow(service))
         read = service.load_context
@@ -356,8 +356,8 @@ class DrillWindowsUiTests(unittest.TestCase):
             self.assertIn("写后孔距不足", win.feedback_banner.label.text())
 
     def test_cancel_shrink_rechecks_neighbors_and_cancels_confirmation(self):
-        from xytd_cam.ui.drill_resize_window import DrillResizeWindow
-        from xytd_cam.ui.tokens import get_active_theme, set_active_theme
+        from xytd_cam.ui.tools.drill_resize_window import DrillResizeWindow
+        from xytd_cam.ui.theme.tokens import get_active_theme, set_active_theme
         from PyQt5.QtWidgets import QApplication
         ctx = ClearanceTests()._context((135, 165), [(1, 2, 100)])
         win = self._track(DrillResizeWindow(object(), ctx))
@@ -392,8 +392,8 @@ class DrillWindowsUiTests(unittest.TestCase):
 
     def test_drill_resize_min_distance_ruler_locate_clear_and_warning_state(self):
         from dataclasses import replace
-        from xytd_cam.ui.drill_resize_window import DrillResizeWindow
-        from xytd_cam.ui.preview import _PreviewDrillResizeService
+        from xytd_cam.ui.tools.drill_resize_window import DrillResizeWindow
+        from xytd_cam.ui.previews.preview import _PreviewDrillResizeService
 
         service = _PreviewDrillResizeService()
         win = self._track(DrillResizeWindow(service))
@@ -451,8 +451,8 @@ class DrillWindowsUiTests(unittest.TestCase):
         self.assertFalse(warn_win.locate_button.isEnabled())
 
     def test_drill_resize_any_hole_editable_readback_ok_and_no_switch_deadlock(self):
-        from xytd_cam.ui.drill_resize_window import DrillResizeWindow
-        from xytd_cam.ui.preview import _PreviewDrillResizeService
+        from xytd_cam.ui.tools.drill_resize_window import DrillResizeWindow
+        from xytd_cam.ui.previews.preview import _PreviewDrillResizeService
 
         service = _PreviewDrillResizeService()
         win = self._track(DrillResizeWindow(service))

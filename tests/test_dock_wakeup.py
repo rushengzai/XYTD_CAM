@@ -23,7 +23,7 @@ _ROOT = Path(__file__).resolve().parents[1]
 @unittest.skipUnless(sys.platform == "win32", "需要 Windows 原生窗口")
 class DockWakeupTests(unittest.TestCase):
     def test_busy_instance_is_not_forced_visible_on_timeout(self):
-        from xytd_cam.ui import window_utils
+        from xytd_cam.ui.widgets import window_utils
 
         with mock.patch.object(window_utils, "_user32") as user32:
             user32.FindWindowW.return_value = 123
@@ -48,9 +48,9 @@ def _run_host():
     from PyQt5.QtTest import QTest
     from PyQt5.QtWidgets import QWidget
 
-    from xytd_cam.ui.dock_window import DockWindow
-    from xytd_cam.ui.preview import _PreviewDockService
-    from xytd_cam.ui.window_utils import ensure_qt_app, single_instance_guard
+    from xytd_cam.ui.dock.dock_window import DockWindow
+    from xytd_cam.ui.previews.preview import _PreviewDockService
+    from xytd_cam.ui.widgets.window_utils import ensure_qt_app, single_instance_guard
 
     app = ensure_qt_app()
     check = unittest.TestCase()
@@ -128,7 +128,7 @@ if __name__ == "__main__":
     if sys.argv[1:2] == ["--host"]:
         _run_host()
     elif sys.argv[1:2] == ["--wake"]:
-        from xytd_cam.ui.window_utils import single_instance_guard
+        from xytd_cam.ui.widgets.window_utils import single_instance_guard
 
         with single_instance_guard(*sys.argv[2:]) as first:
             sys.exit(1 if first else 0)

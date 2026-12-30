@@ -2,40 +2,40 @@
 
 from __future__ import annotations
 
-from xytd_cam.ui.add_mark_smt_window import AddMarkSmtWindow
-from xytd_cam.ui.align_frame_window import AlignFrameWindow
-from xytd_cam.ui.base_dialog import AnimatedSwitch, SegmentedControl
-from xytd_cam.ui.dock_window import DockWindow, StepNamingDialog
-from xytd_cam.ui.endhole_window import EndholeWindow
-from xytd_cam.ui.fengbian_window import FengbianWindow
+from xytd_cam.ui.tools.add_mark_smt_window import AddMarkSmtWindow
+from xytd_cam.ui.tools.align_frame_window import AlignFrameWindow
+from xytd_cam.ui.widgets.base_dialog import AnimatedSwitch, SegmentedControl
+from xytd_cam.ui.dock.dock_window import DockWindow, StepNamingDialog
+from xytd_cam.ui.tools.endhole_window import EndholeWindow
+from xytd_cam.ui.tools.fengbian_window import FengbianWindow
 from PyQt5.QtCore import Qt
 from PyQt5.QtGui import QColor
 from xytd_cam.contracts import COPPER_TOOLS
-from xytd_cam.ui.line_check_window import LineCheckWindow
-from xytd_cam.ui.gold_area_window import GoldAreaWindow
-from xytd_cam.ui.slot_add_one_window import SlotAddOneWindow
-from xytd_cam.ui.installer_window import InstallerWindow
-from xytd_cam.ui.makedwg_window import MakeDwgWindow
-from xytd_cam.ui.output_drl_window import OutputDrlWindow
-from xytd_cam.ui.output_dxf_window import OutputDxfWindow
-from xytd_cam.ui.output_gerber_window import OutputGerberWindow
-from xytd_cam.ui.output_tgz_window import OutputTgzWindow
-from xytd_cam.ui.preview import (
+from xytd_cam.ui.tools.line_check_window import LineCheckWindow
+from xytd_cam.ui.tools.gold_area_window import GoldAreaWindow
+from xytd_cam.ui.tools.slot_add_one_window import SlotAddOneWindow
+from xytd_cam.ui.apps.installer_window import InstallerWindow
+from xytd_cam.ui.tools.makedwg_window import MakeDwgWindow
+from xytd_cam.ui.tools.output_drl_window import OutputDrlWindow
+from xytd_cam.ui.tools.output_dxf_window import OutputDxfWindow
+from xytd_cam.ui.tools.output_gerber_window import OutputGerberWindow
+from xytd_cam.ui.tools.output_tgz_window import OutputTgzWindow
+from xytd_cam.ui.previews.preview import (
     _PreviewAddMarkSmtService, _PreviewAlignFrameService, _PreviewDockService, _PreviewEndholeService,
     _PreviewFengbianService, _PreviewGoldAreaService, _PreviewInstallerService, _PreviewLineCheckService,
     _PreviewMockService, _PreviewOutputDrlService, _PreviewOutputDxfService, _PreviewOutputGerberService,
     _PreviewOutputTgzService, _PreviewRecorderService, _PreviewSlotAddOneService,
     _PreviewStretchEdgeService,
 )
-from xytd_cam.ui.recorder_window import RecorderWindow
-from xytd_cam.ui.stretch_edge_window import StretchEdgeWindow
-from xytd_cam.ui.tokens import build_app_stylesheet
+from xytd_cam.ui.apps.recorder_window import RecorderWindow
+from xytd_cam.ui.tools.stretch_edge_window import StretchEdgeWindow
+from xytd_cam.ui.theme.tokens import build_app_stylesheet
 
 
 class _SmokeWindowLayout:
     def test_batch1_redesigned_windows_blueprints_controls_and_dark_theme(self):
-        from xytd_cam.ui.liquid_theme import get_theme_manager
-        from xytd_cam.ui.tokens import DARK_COLORS, THEME_DARK, THEME_LIGHT
+        from xytd_cam.ui.theme.liquid_theme import get_theme_manager
+        from xytd_cam.ui.theme.tokens import DARK_COLORS, THEME_DARK, THEME_LIGHT
 
         mgr = get_theme_manager()
         try:
@@ -87,8 +87,8 @@ class _SmokeWindowLayout:
             mgr.apply_theme(THEME_LIGHT, persist=False)
 
     def test_batch2_redesigned_windows_controls_refresh_and_dark_theme(self):
-        from xytd_cam.ui.liquid_theme import get_theme_manager
-        from xytd_cam.ui.tokens import DARK_COLORS, THEME_DARK, THEME_LIGHT
+        from xytd_cam.ui.theme.liquid_theme import get_theme_manager
+        from xytd_cam.ui.theme.tokens import DARK_COLORS, THEME_DARK, THEME_LIGHT
 
         mgr = get_theme_manager()
         try:
@@ -161,15 +161,15 @@ class _SmokeWindowLayout:
 
     def test_ui_ux_tactile_industrial_upgrade(self) -> None:
         """验证去边框套娃、移除业务弹窗与采集器置顶按钮（保留侧栏图钉）、保留原有色板与微动效组件。"""
-        from xytd_cam.ui.base_dialog import LayerSelectRow, StatusBanner
-        from xytd_cam.ui.liquid_theme import get_theme_manager
-        from xytd_cam.ui.tokens import (
+        from xytd_cam.ui.widgets.base_dialog import LayerSelectRow, StatusBanner
+        from xytd_cam.ui.theme.liquid_theme import get_theme_manager
+        from xytd_cam.ui.theme.tokens import (
             DARK_COLORS,
             LIGHT_COLORS,
             THEME_DARK,
             THEME_LIGHT,
         )
-        from xytd_cam.ui.window_utils import apply_win10_window_chrome, shake_widget
+        from xytd_cam.ui.widgets.window_utils import apply_win10_window_chrome, shake_widget
 
         # 1. 方案 B 精密仪控默认双主题核心配色完整保留，QSS 采用 1px 精密结构边与利落按钮边框
         self.assertEqual(LIGHT_COLORS.bg_canvas, "#F2F5F0")
@@ -355,7 +355,7 @@ class _SmokeWindowLayout:
         from unittest.mock import Mock
         from xytd_cam.modules.copper.common import MODE_PARTIAL
         from xytd_cam.contracts import CopperContext, CopperResult, LayerMeta
-        from xytd_cam.ui.copper_script_window import CopperScriptWindow
+        from xytd_cam.ui.tools.copper_script_window import CopperScriptWindow
 
         service = Mock()
         ctx = CopperContext(
@@ -412,7 +412,7 @@ class _SmokeWindowLayout:
                     output_file="D:/CAM/2S43710A0/2s43710a0.tgz", file_size_bytes=462827,
                 )
 
-        with patch("xytd_cam.ui.export_widgets.OutputDirCard.remember_current_dir"):
+        with patch("xytd_cam.ui.widgets.export_widgets.OutputDirCard.remember_current_dir"):
             # 1. 导出 TGZ：执行成功与二次导出不缩宽、不覆盖用户拉大尺寸、结果横幅不丢失
             tgz = self._track(OutputTgzWindow(_TgzSvc()))
             tgz.dir_card.path_input.setText("D:/CAM/2S43710A0")

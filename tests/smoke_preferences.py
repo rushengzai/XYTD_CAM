@@ -10,21 +10,21 @@ from unittest.mock import patch
 from xytd_cam.core.step_naming import (
     load_step_naming_config, PRESET_CUSTOM, PRESET_NET_PCS, PRESET_ORIG_EDIT, StepNamingConfig,
 )
-from xytd_cam.ui.base_dialog import LayerSelectCard
+from xytd_cam.ui.widgets.base_dialog import LayerSelectCard
 from xytd_cam.contracts import (
     GoldAreaContext, InstallerContext, LayerMeta, OutputGerberContext,
 )
-from xytd_cam.ui.dock_window import DockWindow, StepNamingDialog
+from xytd_cam.ui.dock.dock_window import DockWindow, StepNamingDialog
 from PyQt5.QtWidgets import QMessageBox
-from xytd_cam.ui.gold_area_window import GoldAreaWindow
-from xytd_cam.ui.installer_window import InstallerWindow
-from xytd_cam.ui.output_gerber_window import OutputGerberWindow
-from xytd_cam.ui.preview import (
+from xytd_cam.ui.tools.gold_area_window import GoldAreaWindow
+from xytd_cam.ui.apps.installer_window import InstallerWindow
+from xytd_cam.ui.tools.output_gerber_window import OutputGerberWindow
+from xytd_cam.ui.previews.preview import (
     _PreviewDockService, _PreviewGoldAreaService, _PreviewInstallerService,
     _PreviewOutputGerberService,
 )
-from xytd_cam.ui.tokens import build_app_stylesheet, _build_app_stylesheet_cached
-from xytd_cam.ui.window_utils import (
+from xytd_cam.ui.theme.tokens import build_app_stylesheet, _build_app_stylesheet_cached
+from xytd_cam.ui.widgets.window_utils import (
     _cached_logo_pixmap, _cached_vector_icon, _cached_vector_pixmap, ensure_qss_arrow_icons,
     load_logo_pixmap, make_vector_icon, render_vector_pixmap, single_instance_guard,
 )
@@ -71,7 +71,7 @@ class _SmokePreferences:
         self.assertFalse(card.layers.isEnabled())
         card.close()
 
-        with mock.patch("xytd_cam.ui.window_utils.sys.platform", "linux"):
+        with mock.patch("xytd_cam.ui.widgets.window_utils.sys.platform", "linux"):
             with single_instance_guard("Local\\XYTD_TEST_MUTEX", "TEST") as first:
                 self.assertTrue(first)
 
@@ -118,7 +118,7 @@ class _SmokePreferences:
 
                 dock = self._track(DockWindow(_PreviewDockService(), preview_mode=True))
                 saved = StepNamingConfig.from_preset(PRESET_NET_PCS)
-                with patch("xytd_cam.ui.dock_window.StepNamingDialog") as fake_cls:
+                with patch("xytd_cam.ui.dock.dock_window.StepNamingDialog") as fake_cls:
                     fake_dlg = fake_cls.return_value
                     fake_dlg.show_modal.return_value = True
                     fake_dlg.saved_config = saved

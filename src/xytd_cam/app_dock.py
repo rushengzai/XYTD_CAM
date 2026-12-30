@@ -16,11 +16,11 @@ from PyQt5.QtCore import QTimer
 
 from xytd_cam.core.logging_utils import setup_logging
 from xytd_cam.core.diagnostics import prune_history, record
-from xytd_cam.ui.diagnostic_center import new_task
+from xytd_cam.ui.widgets.diagnostic_center import new_task
 from xytd_cam.modules.dock import DockService
-from xytd_cam.ui.dock_window import DockWindow
-from xytd_cam.ui.tokens import APP_TITLE_DOCK
-from xytd_cam.ui.window_utils import show_error_dialog, single_instance_guard
+from xytd_cam.ui.dock.dock_window import DockWindow
+from xytd_cam.ui.theme.tokens import APP_TITLE_DOCK
+from xytd_cam.ui.widgets.window_utils import show_error_dialog, single_instance_guard
 
 _MUTEX_NAME = "Local\\XYTD_CAM_Dock"
 _LOGGER = logging.getLogger("xytd_cam.app_dock")
@@ -127,9 +127,9 @@ def _schedule_history_prune() -> None:
 def main() -> int:
     if "--preview" in sys.argv:
         try:
-            from xytd_cam.ui.preview import _PreviewDockService
+            from xytd_cam.ui.previews.preview import _PreviewDockService
         except ModuleNotFoundError as exc:
-            if not (exc.name or "").startswith("xytd_cam.ui.preview"):
+            if not (exc.name or "").startswith("xytd_cam.ui.previews"):
                 raise
             show_error_dialog("离线预览不可用", "当前生产版本不包含离线预览模块，请在源码环境运行预览。")
             return 1

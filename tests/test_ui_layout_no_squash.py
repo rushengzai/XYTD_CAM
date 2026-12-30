@@ -10,13 +10,13 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PyQt5.QtWidgets import QApplication
 
 from xytd_cam.contracts import SmtBom
-from xytd_cam.ui.copper_script_window import CopperScriptWindow
-from xytd_cam.ui.fengbian_window import FengbianWindow
-from xytd_cam.ui.makedwg_smt_window import MakeDwgSmtWindow
-from xytd_cam.ui.makedwg_window import MakeDwgWindow
-from xytd_cam.ui.preview import _PreviewCopperScriptService, _PreviewFengbianService, _PreviewMockService
-from xytd_cam.ui.theme_dialog import ThemeSettingsDialog
-from xytd_cam.ui.window_utils import ensure_qt_app
+from xytd_cam.ui.tools.copper_script_window import CopperScriptWindow
+from xytd_cam.ui.tools.fengbian_window import FengbianWindow
+from xytd_cam.ui.tools.makedwg_smt_window import MakeDwgSmtWindow
+from xytd_cam.ui.tools.makedwg_window import MakeDwgWindow
+from xytd_cam.ui.previews.preview import _PreviewCopperScriptService, _PreviewFengbianService, _PreviewMockService
+from xytd_cam.ui.widgets.theme_dialog import ThemeSettingsDialog
+from xytd_cam.ui.widgets.window_utils import ensure_qt_app
 
 
 class UiLayoutNoSquashTests(unittest.TestCase):

@@ -12,38 +12,18 @@ import re
 import shutil
 import sys
 import tempfile
-import tokenize
 from unittest.mock import patch
 from uuid import uuid4
+
+if __package__:
+    from .release_ui_guardrails import HEX, token_warnings
+else:
+    from release_ui_guardrails import HEX, token_warnings
 
 
 ROOT = Path(__file__).resolve().parents[1]
 UI = ROOT / "src" / "xytd_cam" / "ui"
-EXCLUDED = {"tokens.py", "theme_palette.py", "liquid_theme.py", "vector_icons.py", "icon_paint.py"}
-HEX = re.compile(r"#(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{3})(?![a-zA-Z0-9_])")
 TOOLS = ("line_check", "makedwg", "output_drl", "output_gerber", "drill_resize", "fengbian_pnl")
-
-
-def token_warnings(directory: Path) -> list[dict]:
-    """只统计字符串和 f-string 正文，豁免标记必须来自同一物理行的注释。"""
-    warnings = []
-    if not directory.is_dir():
-        raise ValueError(f"找不到 UI 源码目录 {directory}")
-    for path in sorted(directory.glob("*.py")):
-        if path.name in EXCLUDED:
-            continue
-        with path.open("rb") as stream:
-            tokens = list(tokenize.tokenize(stream.readline))
-        exempt = {t.start[0] for t in tokens
-                  if t.type == tokenize.COMMENT and t.string.startswith("# token-exempt:")}
-        for token in tokens:
-            if token.type not in (tokenize.STRING, tokenize.FSTRING_MIDDLE):
-                continue
-            for line, content in enumerate(token.string.split("\n"), token.start[0]):
-                if line not in exempt:
-                    warnings.extend({"file": path.name, "line": line, "color": color}
-                                    for color in HEX.findall(content))
-    return warnings
 
 
 def _luminance(color: str) -> float:
@@ -73,7 +53,7 @@ def _label(control) -> str:
 
 def geometry_errors(window, area) -> list[str]:
     from PyQt5.QtWidgets import QComboBox, QLineEdit, QPushButton
-    from xytd_cam.ui.choice_controls import SegmentedControl
+    from xytd_cam.ui.widgets.choice_controls import SegmentedControl
 
     errors = []
     frame = window.frameGeometry()
@@ -189,12 +169,12 @@ def _inspect(report, window, tool, area, theme, output):
 
 def _preview_window(services, tool):
     from xytd_cam.contracts import COPPER_TOOLS, GEOMETRY_TOOLS, OPERATION_TOOLS
-    from xytd_cam.ui.dock_window import _default_window_factory
+    from xytd_cam.ui.dock.dock_window import _default_window_factory
 
     service = services.create_tool_service(tool)
     factory = _default_window_factory(tool)
     if tool.startswith("fengbian_"):
-        from xytd_cam.ui.preview import _PreviewFengbianService
+        from xytd_cam.ui.previews.preview import _PreviewFengbianService
 
         # 工作台预览初始缺 l2，刷新模拟补齐，截图留存可操作态。
         context = service.load_context()
@@ -211,9 +191,9 @@ def _preview_window(services, tool):
 
 def _check_viewport(report, app, area, theme, output, tools=TOOLS):
     from PyQt5.QtCore import QEvent, Qt
-    from xytd_cam.ui.dock_window import LINE_TOOLS, DockWindow
-    from xytd_cam.ui.line_check_placement import place_line_dialog, place_tool_dialog
-    from xytd_cam.ui.preview import _PreviewDockService
+    from xytd_cam.ui.dock.dock_window import LINE_TOOLS, DockWindow
+    from xytd_cam.ui.dock.line_check_placement import place_line_dialog, place_tool_dialog
+    from xytd_cam.ui.previews.preview import _PreviewDockService
 
     services = _PreviewDockService()
     dock = DockWindow(services, preview_mode=True)
@@ -248,10 +228,10 @@ def _check_viewport(report, app, area, theme, output, tools=TOOLS):
 def check_layout(report, themes, viewports, output, tools=TOOLS):
     from PyQt5.QtCore import QRect
     from PyQt5.QtGui import QScreen
-    from xytd_cam.ui.dock_window import DockWindow
-    from xytd_cam.ui.liquid_theme import get_theme_manager
-    from xytd_cam.ui.tokens import COLORS
-    from xytd_cam.ui.window_utils import ensure_qt_app
+    from xytd_cam.ui.dock.dock_window import DockWindow
+    from xytd_cam.ui.theme.liquid_theme import get_theme_manager
+    from xytd_cam.ui.theme.tokens import COLORS
+    from xytd_cam.ui.widgets.window_utils import ensure_qt_app
 
     if output is not None:
         output.mkdir(parents=True, exist_ok=True)
@@ -260,9 +240,9 @@ def check_layout(report, themes, viewports, output, tools=TOOLS):
     original = manager.current_spec
     try:
         with (patch.object(DockWindow, "_refresh_connection_async"),
-              patch("xytd_cam.ui.dock_window.bring_to_front"),
-              patch("xytd_cam.ui.base_dialog.bring_to_front"),
-              patch("xytd_cam.ui.window_effects._PERFORMANCE_MODE", True)):
+              patch("xytd_cam.ui.dock.dock_window.bring_to_front"),
+              patch("xytd_cam.ui.widgets.base_dialog.bring_to_front"),
+              patch("xytd_cam.ui.theme.window_effects._PERFORMANCE_MODE", True)):
             for theme in themes:
                 manager.apply_theme(theme, persist=False)
                 if manager.current_theme != theme:
@@ -296,8 +276,8 @@ def _options(args):
 def _selected_tools(value):
     if value is None:
         return TOOLS
-    from xytd_cam.ui.dock_window import _WINDOW_FACTORY_SPECS
-    from xytd_cam.ui.preview import _PreviewDockService
+    from xytd_cam.ui.dock.dock_window import _WINDOW_FACTORY_SPECS
+    from xytd_cam.ui.previews.preview import _PreviewDockService
 
     # 仅直接执行、没有业务窗体的工具（如 select_pad）无需预览。
     available = tuple(item.tool_id for item in _PreviewDockService().list_tools()

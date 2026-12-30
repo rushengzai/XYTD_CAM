@@ -223,9 +223,10 @@ class CheckReleaseTests(_ReleasePolicyCases, unittest.TestCase):
     def test_ui_layout_gate_and_fast_mode(self):
         names = ("forbidden_terms version_sync import_cycles runner_no_qt hiddenimports_sync readme_links "
                  "rpc_contracts_sync code_guardrails core_allowlist core_no_tool_hardcode layer_boundaries contracts_dataclass "
-                 "no_private_reexports static_analysis unit_tests ui_layout").split()
+                 "no_private_reexports ui_structure ui_inline_qss ui_hardcoded_colors "
+                 "static_analysis unit_tests ui_layout").split()
         with patch.multiple(check_release, **{"check_" + k: lambda root, n=k, **kwargs: n for k in names}):
-            for options, end in (({}, 16), ({"skip_ui": True}, 15), ({"skip_tests": True}, 14), ({"fast": True}, 15)):
+            for options, end in (({}, None), ({"skip_ui": True}, -1), ({"skip_tests": True}, -2), ({"fast": True}, -1)):
                 self.assertEqual(check_release.run_checks(ROOT, **options), tuple(names[:end]))
             self.assertEqual(check_release.run_checks(ROOT, skip_static=True),
                              tuple(name for name in names if name != "static_analysis"))
@@ -397,51 +398,55 @@ class CheckReleaseTests(_ReleasePolicyCases, unittest.TestCase):
 
     def test_discover_import_pairs_covers_real_windows_and_modules(self):
         package = ROOT / "src" / "xytd_cam"
-        window_stems = {path.stem.rsplit("_window", 1)[0] for path in (package / "ui").glob("*_window.py")}
+        windows = {path.stem.removesuffix("_window"): path.parent.name
+                   for path in (package / "ui").rglob("*_window.py")}
         module_stems = {path.stem for path in (package / "modules").glob("*.py")}
         expected = tuple(sorted([
-            (f"xytd_cam.ui.{stem.removesuffix('_service')}_window", f"xytd_cam.modules.{stem}")
-            for stem in module_stems if stem.removesuffix("_service") in window_stems
+            (f"xytd_cam.ui.{windows[key]}.{key}_window", f"xytd_cam.modules.{stem}")
+            for stem in module_stems if (key := stem.removesuffix("_service")) in windows
         ] + [
-            ("xytd_cam.ui.line_check_window", "xytd_cam.modules.line_check.service"),
-            ("xytd_cam.ui.origin_window", "xytd_cam.modules.origin.geometry"),
-            ("xytd_cam.ui.drill_resize_window", "xytd_cam.modules.drill.resize"),
-            ("xytd_cam.ui.copper_script_window", "xytd_cam.modules.copper.dfm"),
-            ("xytd_cam.ui.makedwg_window", "xytd_cam.modules.makedwg.service"),
-            ("xytd_cam.ui.output_drl_window", "xytd_cam.modules.drl.service"),
+            ("xytd_cam.ui.tools.line_check_window", "xytd_cam.modules.line_check.service"),
+            ("xytd_cam.ui.tools.origin_window", "xytd_cam.modules.origin.geometry"),
+            ("xytd_cam.ui.tools.drill_resize_window", "xytd_cam.modules.drill.resize"),
+            ("xytd_cam.ui.tools.copper_script_window", "xytd_cam.modules.copper.dfm"),
+            ("xytd_cam.ui.tools.makedwg_window", "xytd_cam.modules.makedwg.service"),
+            ("xytd_cam.ui.tools.output_drl_window", "xytd_cam.modules.drl.service"),
         ]))
         pairs = discover_import_pairs(ROOT)
         for window, module in (("char_edit", "char_edit"), ("makedwg", "makedwg.service"),
                                ("output_drl", "drl.service")):
-            self.assertIn((f"xytd_cam.ui.{window}_window", f"xytd_cam.modules.{module}"), pairs)
+            self.assertIn((f"xytd_cam.ui.tools.{window}_window", f"xytd_cam.modules.{module}"), pairs)
         self.assertEqual(pairs, expected)
 
     def test_discover_import_pairs_excludes_unpaired_files_and_sorts_new_pairs(self):
         with check_release.scratch_dir(ROOT) as root:
             package = root / "src" / "xytd_cam"
             for group, stems in (
-                ("ui", ("zeta_window", "alpha_window", "ui_only_window", "helper")),
+                ("ui/tools", ("zeta_window", "alpha_window", "ui_only_window", "helper")),
                 ("modules", ("zeta", "alpha", "module_only", "helper")),
             ):
                 (package / group).mkdir(parents=True)
                 for stem in stems:
                     (package / group / f"{stem}.py").touch()
             self.assertEqual(discover_import_pairs(root), (
-                ("xytd_cam.ui.alpha_window", "xytd_cam.modules.alpha"),
-                ("xytd_cam.ui.zeta_window", "xytd_cam.modules.zeta"),
+                ("xytd_cam.ui.tools.alpha_window", "xytd_cam.modules.alpha"),
+                ("xytd_cam.ui.tools.zeta_window", "xytd_cam.modules.zeta"),
             ))
 
     def test_hiddenimports_sync_detects_missing_and_stale_entries(self):
         with check_release.scratch_dir(ROOT) as root:
             package = root / "src" / "xytd_cam"
             for group, stems in (
-                ("ui", ("new_window", "__init__", *RUNNER_UI, *PREVIEW_UI, "installer_window", "recorder_window")),
+                ("ui", ("new_window", "__init__", *RUNNER_UI, *PREVIEW_UI,
+                        "apps.installer_window", "apps.recorder_window")),
                 ("modules", ("new_module", "__init__", "installer", "recorder")),
                 ("core", ("rpc_codec", "extra_helper", "__init__", "genesis_client", "gateway_client", "logging_utils")),
             ):
                 (package / group).mkdir(parents=True)
                 for stem in stems:
-                    (package / group / f"{stem}.py").touch()
+                    source_path = package / group / f"{stem.replace('.', '/')}.py"
+                    source_path.parent.mkdir(parents=True, exist_ok=True)
+                    source_path.touch()
             installer = root / "scripts" / "build_installer.py"
             installer.parent.mkdir()
             nested = package / "contracts" / "nested"
@@ -471,12 +476,13 @@ class CheckReleaseTests(_ReleasePolicyCases, unittest.TestCase):
 
             valid = (f"ui = {('new_window', *RUNNER_UI)!r}\nrunner_ui = {RUNNER_UI!r}\n"
                      "contracts = ('nested.dto',)\nmodules = ('new_module',)\ncore = ('rpc_codec', 'extra_helper')\n")
-            for name, module in zip(PREVIEW_UI, PREVIEW_EXCLUDES, strict=True):
+            for name in PREVIEW_UI:
                 with self.subTest(forbidden=name):
                     write_suite_spec(installer, valid.replace("ui = (", f"ui = ({name!r}, ", 1))
                     result = check_hiddenimports_sync(root)
                     self.assertFalse(result.ok)
                     self.assertIn(f"ui 禁止包含离线预览模块：{name}", result.detail)
+            for module in PREVIEW_EXCLUDES:
                 with self.subTest(missing=module):
                     write_suite_spec(installer, valid, [item for item in PREVIEW_EXCLUDES if item != module])
                     result = check_hiddenimports_sync(root)
@@ -571,8 +577,8 @@ class CheckReleaseTests(_ReleasePolicyCases, unittest.TestCase):
             self.assertTrue(check_release.check_layer_boundaries(root).ok)
             for layer, statement, forbidden in (
                 ("core", "from ... import modules as m", "xytd_cam.modules"),
-                ("core", "import xytd_cam.ui.tokens", "xytd_cam.ui.tokens"),
-                ("modules", "from ...ui import tokens", "xytd_cam.ui"),
+                ("core", "import xytd_cam.ui.theme.tokens", "xytd_cam.ui.theme.tokens"),
+                ("modules", "from ...ui.theme import tokens", "xytd_cam.ui"),
                 ("contracts", "from xytd_cam import ui", "xytd_cam.ui"),
                 ("contracts", "import xytd_cam.modules.dock", "xytd_cam.modules.dock"),
                 *(("modules", f"import os, {qt}.QtCore as q", qt)
@@ -634,7 +640,7 @@ class CheckReleaseTests(_ReleasePolicyCases, unittest.TestCase):
                 "if False:\n"
                 "    import PyQt5.QtWidgets as widgets\n"
                 "from xytd_cam import ui\n"
-                "from .ui import align_frame_window\n",
+                "from .ui.tools import align_frame_window\n",
                 encoding="utf-8",
             )
             (core / "rpc_codec.py").write_text(
@@ -643,13 +649,13 @@ class CheckReleaseTests(_ReleasePolicyCases, unittest.TestCase):
             )
             (core / "rpc_bridge.py").write_text(
                 "from PyQt5 import QtCore\n"
-                "from ..ui.makedwg_window import MakeDwgWindow\n"
+                "from ..ui.tools.makedwg_window import MakeDwgWindow\n"
                 "from .. import contracts as dto\n", encoding="utf-8",
             )
             result = check_runner_no_qt(root)
             self.assertFalse(result.ok)
             for offender in ("PyQt5.QtWidgets", "导入 PyQt5", "导入 xytd_cam.ui",
-                             "xytd_cam.ui.align_frame_window", "xytd_cam.ui.makedwg_window"):
+                             "xytd_cam.ui.tools.align_frame_window", "xytd_cam.ui.tools.makedwg_window"):
                 self.assertIn(offender, result.detail)
             self.assertNotIn("rpc_codec.py", result.detail)
             self.assertNotIn("contracts", result.detail)

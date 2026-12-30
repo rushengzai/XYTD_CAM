@@ -21,7 +21,7 @@ sys.path.insert(0, str(ROOT / "src"))
 
 from xytd_cam.modules.drl.drl_machine_site import SCRIPTS as DRL_SCRIPTS
 from xytd_cam.modules.makedwg.rules import RULE_FILE, default_rules
-from xytd_cam.ui.tokens import APP_VERSION, RECORDER_VERSION
+from xytd_cam.ui.theme.tokens import APP_VERSION, RECORDER_VERSION
 
 BUILD = ROOT / "build"
 DIST = ROOT / "dist"
@@ -39,8 +39,9 @@ icon = str(root / 'assets/xytd_logo.ico')
 excludes = [
     'tkinter', 'matplotlib', 'scipy', 'pytest',
     'numpy.testing', 'numpy.tests', 'numpy.f2py', 'numpy.distutils',
-    'xytd_cam.ui.preview', 'xytd_cam.ui.preview_artwork', 'xytd_cam.ui.preview_checks',
-    'xytd_cam.ui.preview_tools', 'xytd_cam.ui.preview_exports',
+    'xytd_cam.ui.previews', 'xytd_cam.ui.previews.preview',
+    'xytd_cam.ui.previews.preview_artwork', 'xytd_cam.ui.previews.preview_checks',
+    'xytd_cam.ui.previews.preview_tools', 'xytd_cam.ui.previews.preview_exports',
 ]
 
 # Windows Widgets 不使用 WebGL、桌面门户、TUIO、软件 OpenGL/ANGLE 及其专属依赖。
@@ -72,28 +73,28 @@ assets.extend((str(src / 'xytd_cam/modules/drl' / name), 'xytd_cam/modules/drl')
               for name in ('drl_machine_hook.py', 'drl_machine.py', 'drl_machine_input.py'))
 contracts = ('artwork', 'copper', 'drill', 'exports', 'tools')
 ui = (
-    'diagnostic_center',
-    'char_controls', 'copper_script_layout', 'makedwg_preview_params',
-    'liquid_geometry', 'origin_layout', 'recorder_layout',
-    'align_frame_diagram', 'dock_ball', 'dock_controls', 'dock_layout',
-    'dock_menu', 'dock_status',
-    'endhole_diagram', 'line_check_layout', 'line_check_report', 'line_check_state', 'makedwg_controls',
-    'makedwg_panels', 'makedwg_progress', 'mark_smt_diagram',
-    'step_naming_dialog', 'stretch_edge_canvas',
-    'stretch_edge_paint',
-    'dock_window', 'dock_job_picker', 'makedwg_window', 'makedwg_smt_window', 'makedwg_preview', 'makedwg_rules_dialog',
-    'smt_bom_dialog', 'fengbian_window', 'fengbian_controls', 'endhole_window',
-    'output_tgz_window', 'output_dxf_window', 'output_gerber_window',
-    'output_drl_window', 'drl_review_dialog', 'align_frame_window', 'add_mark_smt_window',
-    'stretch_edge_window', 'gold_area_window', 'slot_add_one_window', 'delete_dup_hole_window',
-    'drill_widgets', 'drill_resize_window',
-    'line_check_window', 'line_check_placement', 'compact_tool_body', 'origin_window', 'origin_diagram',
-    'base_dialog', 'export_widgets', 'window_utils', 'tokens', 'theme_palette', 'theme_dialog', 'liquid_theme',
-    'choice_controls', 'dialog_layout', 'dialog_prompts', 'layer_controls', 'layer_virtual_list',
-    'tool_skeleton_dialog', 'window_presentation',
-    'stylesheet_inputs', 'stylesheet_actions', 'vector_icons', 'window_effects',
-    'drill_resize_cards', 'drill_resize_layout', 'drill_resize_rows', 'output_drl_layout', 'output_gerber_layout',
-    'copper_script_window', 'char_edit_window',
+    'apps.recorder_layout', 'dock.dock_ball', 'dock.dock_controls', 'dock.dock_job_picker',
+    'dock.dock_layout', 'dock.dock_menu', 'dock.dock_status', 'dock.dock_window', 'dock.line_check_placement',
+    'dock.tool_skeleton_dialog', 'theme.liquid_geometry', 'theme.liquid_theme', 'theme.stylesheet_actions',
+    'theme.stylesheet_inputs', 'theme.theme_palette', 'theme.tokens', 'theme.vector_icons',
+    'theme.window_effects', 'theme.window_presentation', 'tools.add_mark_smt_window',
+    'tools.align_frame_diagram', 'tools.align_frame_window', 'tools.char_controls', 'tools.char_edit_window',
+    'tools.copper_script_layout', 'tools.copper_script_window', 'tools.delete_dup_hole_window',
+    'tools.drill_resize_cards', 'tools.drill_resize_layout', 'tools.drill_resize_rows',
+    'tools.drill_resize_window', 'tools.endhole_diagram', 'tools.endhole_window', 'tools.fengbian_controls',
+    'tools.fengbian_window', 'tools.gold_area_window', 'tools.line_check_layout', 'tools.line_check_report',
+    'tools.line_check_state', 'tools.line_check_window', 'tools.makedwg_controls', 'tools.makedwg_panels',
+    'tools.makedwg_preview', 'tools.makedwg_preview_params', 'tools.makedwg_progress',
+    'tools.makedwg_rules_dialog', 'tools.makedwg_smt_window', 'tools.makedwg_window',
+    'tools.mark_smt_diagram', 'tools.origin_diagram', 'tools.origin_layout', 'tools.origin_window',
+    'tools.output_drl_layout', 'tools.output_drl_window', 'tools.output_dxf_window',
+    'tools.output_gerber_layout', 'tools.output_gerber_window', 'tools.output_tgz_window',
+    'tools.slot_add_one_window', 'tools.smt_bom_dialog', 'tools.stretch_edge_canvas',
+    'tools.stretch_edge_paint', 'tools.stretch_edge_window', 'widgets.base_dialog', 'widgets.choice_controls',
+    'widgets.compact_tool_body', 'widgets.diagnostic_center', 'widgets.dialog_layout',
+    'widgets.dialog_prompts', 'widgets.drill_widgets', 'widgets.drl_review_dialog', 'widgets.export_widgets',
+    'widgets.layer_controls', 'widgets.layer_virtual_list', 'widgets.step_naming_dialog',
+    'widgets.theme_dialog', 'widgets.window_utils',
 )
 modules = (
     'drl.drl_machine_hook', 'drl.drl_machine', 'drl.drl_machine_input', 'drl.drl_machine_site',
@@ -117,8 +118,7 @@ core = (
     'rpc_bridge', 'step_naming',
 )
 runner_ui = (
-    'tokens', 'theme_palette',
-    'stylesheet_inputs', 'stylesheet_actions',
+    'theme.tokens', 'theme.theme_palette', 'theme.stylesheet_inputs', 'theme.stylesheet_actions',
 )
 runner_excludes = [
     *excludes, 'PyQt5', 'PyQt5.QtCore', 'PyQt5.QtGui', 'PyQt5.QtWidgets',
@@ -315,8 +315,9 @@ def _standalone(target, dist=DIST):
     excludes = [
         "tkinter", "matplotlib", "scipy", "pytest",
         "numpy.testing", "numpy.tests", "numpy.f2py", "numpy.distutils",
-        "xytd_cam.ui.preview", "xytd_cam.ui.preview_artwork", "xytd_cam.ui.preview_checks",
-        "xytd_cam.ui.preview_tools", "xytd_cam.ui.preview_exports",
+        "xytd_cam.ui.previews", "xytd_cam.ui.previews.preview",
+        "xytd_cam.ui.previews.preview_artwork", "xytd_cam.ui.previews.preview_checks",
+        "xytd_cam.ui.previews.preview_tools", "xytd_cam.ui.previews.preview_exports",
     ]
     if recorder:
         excludes.append("numpy")

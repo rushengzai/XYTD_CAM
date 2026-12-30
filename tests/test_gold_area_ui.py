@@ -13,14 +13,14 @@ from PyQt5.QtGui import QMouseEvent
 from PyQt5.QtWidgets import QApplication
 
 from xytd_cam.contracts import GoldAreaContext, GoldAreaRequest, GoldAreaResult, LayerMeta
-from xytd_cam.ui.gold_area_window import GoldAreaWindow
-from xytd_cam.ui.window_utils import ensure_qt_app
+from xytd_cam.ui.tools.gold_area_window import GoldAreaWindow
+from xytd_cam.ui.widgets.window_utils import ensure_qt_app
 
 _ROOT = Path(__file__).resolve().parents[1]
 _UI_TARGETS = (
-    "src/xytd_cam/ui/endhole_window.py",
-    "src/xytd_cam/ui/endhole_diagram.py",
-    "src/xytd_cam/ui/gold_area_window.py",
+    "src/xytd_cam/ui/tools/endhole_window.py",
+    "src/xytd_cam/ui/tools/endhole_diagram.py",
+    "src/xytd_cam/ui/tools/gold_area_window.py",
 )
 _FULL_LAYERS = (
     LayerMeta("gtl", "board", "signal", "top"),
@@ -75,7 +75,7 @@ class GoldAreaUiRefinementTests(unittest.TestCase):
         code = """
 import sys
 sys.path.insert(0, 'src')
-from xytd_cam.ui.dock_window import _default_window_factory
+from xytd_cam.ui.dock.dock_window import _default_window_factory
 window = _default_window_factory('gold_area')
 if not callable(window):
     raise RuntimeError('missing gold area window')
@@ -88,7 +88,7 @@ if loaded := forbidden.intersection(sys.modules):
         self.assertEqual(proc.returncode, 0, proc.stderr)
 
     def test_preview_message_display_and_copy_agree(self) -> None:
-        from xytd_cam.ui.preview import _PreviewGoldAreaService
+        from xytd_cam.ui.previews.preview import _PreviewGoldAreaService
 
         service = _PreviewGoldAreaService()
         context = service.load_context()

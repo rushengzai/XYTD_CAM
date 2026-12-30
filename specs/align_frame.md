@@ -4,7 +4,7 @@
 - **tool_id**：`align_frame`
 - **名称**：`对齐模板框`
 - **侧栏分组**：`PNL 处理`
-- **实现模块**：[align_frame.py](../src/xytd_cam/modules/align_frame.py)（规划、几何与现场守卫见 [align_frame_plan.py](../src/xytd_cam/modules/align_frame_geometry.py)、[_align_frame_geometry.py](../src/xytd_cam/modules/align_frame_geometry.py)、[align_frame_guard.py](../src/xytd_cam/modules/align_frame.py)，窗体见 [align_frame_window.py](../src/xytd_cam/ui/align_frame_window.py)）
+- **实现模块**：[align_frame.py](../src/xytd_cam/modules/align_frame.py)（规划、几何与现场守卫见 [align_frame_plan.py](../src/xytd_cam/modules/align_frame_geometry.py)、[_align_frame_geometry.py](../src/xytd_cam/modules/align_frame_geometry.py)、[align_frame_guard.py](../src/xytd_cam/modules/align_frame.py)，窗体见 [align_frame_window.py](../src/xytd_cam/ui/tools/align_frame_window.py)）
 - **定位**：针对拼板 `pnl` 中预设模板框，一键将其宽度 `X` 与高度 `Y` 自动对齐至当前拼板外形（Profile）尺寸（支持拉宽、缩窄、拉高、缩矮与二次微调），并在对齐后联动自动填入当前板宽/板高/PCS 规格文字、对顶边 `-FK` 打标文字执行打散与转焊盘（`sel_break` + `sel_line2pad`）。
 
 ## 2. 业务边界（已拍板）

@@ -6,9 +6,9 @@ from dataclasses import replace
 from unittest import mock
 from unittest.mock import patch
 from xytd_cam.contracts import LayerMeta, MakeDwgExportResult, MakeDwgResult
-from xytd_cam.ui.makedwg_window import MakeDwgFrameDialog, MakeDwgWindow
-from xytd_cam.ui.preview import _PreviewMockService
-from xytd_cam.ui.tokens import module_version
+from xytd_cam.ui.tools.makedwg_window import MakeDwgFrameDialog, MakeDwgWindow
+from xytd_cam.ui.previews.preview import _PreviewMockService
+from xytd_cam.ui.theme.tokens import module_version
 
 
 class _SmokeDrawing:

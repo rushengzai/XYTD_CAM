@@ -10,8 +10,8 @@ from PyQt5.QtCore import QEvent, QObject, QPoint, QPointF, QRect, QSize, Qt, pyq
 from PyQt5.QtGui import QMouseEvent, QRegion
 from PyQt5.QtWidgets import QApplication
 
-from xytd_cam.ui.dock_ball import BALL_DIAMETER, _FloatingBallWidget
-from xytd_cam.ui.window_utils import ensure_qt_app
+from xytd_cam.ui.dock.dock_ball import BALL_DIAMETER, _FloatingBallWidget
+from xytd_cam.ui.widgets.window_utils import ensure_qt_app
 
 
 class _Screen(QObject):

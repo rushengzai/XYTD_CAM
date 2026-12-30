@@ -10,12 +10,12 @@
 
 ## 架构分层与门禁铁律
 
-- 职责分层为 `contracts/` ← `core/` ← `modules/` ← `ui/`，下列五项由 [check_release.py](scripts/check_release.py) 强制检查。
+- 职责分层为 `contracts/` ← `core/` ← `modules/` ← `ui/`，下列架构与 UI 规则由 [check_release.py](scripts/check_release.py) 强制检查。
 - `contracts/` 统一共享 DTO、工具登记和版本。`contracts_dataclass` 要求显式 `@dataclass(frozen=True)`，仅 `ToolSpec` 保留 NamedTuple 解包接口。
 - `core/` 只放基础设施。`core_allowlist` 核对 [16 个模块及包入口](scripts/release_guardrails.py)，不得放入业务文件。
 - `core_no_tool_hardcode` 禁止底座直接导入具体业务 Context、Request、Result 或写死已注册工具 ID。工具策略在 [tools.py](src/xytd_cam/contracts/tools.py) 登记，专属代理放在 [rpc_proxies.py](src/xytd_cam/modules/rpc_proxies.py)。
 - `modules/` 按[六大领域子包](docs/context/MAP.md#源码与入口)与单工具服务组织工艺逻辑。
-- `ui/` 承载窗体、视觉、动效和交互，复用已有契约与服务。
+- `ui/` 承载窗体、视觉、动效和交互，复用已有契约与服务。`ui_structure` 要求根目录仅保留 `__init__.py`、[六个子包](docs/context/MAP.md#源码与入口)及 Python 字节码缓存。子包入口仅写中文文档字符串，不导入模块。
 - `layer_boundaries` 禁止前三层导入 UI 或 Qt，契约层和底座也不得导入业务层，含函数内及类型检查分支。
 - `no_private_reexports` 在整个包禁止 `from ... import _name as _name`，请直接从定义模块导入。
 
@@ -28,12 +28,12 @@
 ## 定点维护
 
 1. 只读任务不改记录。任务允许且事实有实质变化时，按索引找到负责该信息的文件。已有等价位置优先沿用。修改前读目标段和必要上下文，局部编辑，不凭片段重写整份文件。
-2. 每类事实保留一个权威来源，其他位置用简短摘要和项目内相对链接。版本以 [contracts/tools.py](src/xytd_cam/contracts/tools.py) 为准，由 [ui/tokens.py](src/xytd_cam/ui/tokens.py) 导出，README 保留门禁要求的产物名及工具版本表。冲突先核对来源，缺乏证据时标注“待核实”。
+2. 每类事实保留一个权威来源，其他位置用简短摘要和项目内相对链接。版本以 [contracts/tools.py](src/xytd_cam/contracts/tools.py) 为准，由 [ui/theme/tokens.py](src/xytd_cam/ui/theme/tokens.py) 导出，README 保留门禁要求的产物名及工具版本表。冲突先核对来源，缺乏证据时标注“待核实”。
 3. 直接修订当前状态，值得追溯的过程归档并更新历史索引。不堆叠互相矛盾的快照，不抄录完整对话或操作流水。标题写明主题，记录核验日期、对象和范围，避免秘密及个人设备私有路径。
 4. 分开记录事实、计划、建议、已确认决策和待核实项。分别说明实现、测试、安装、实机验证、用户验收和发布授权。命令列出不代表执行成功，历史结果仅适用于当时范围，操作说明不授予执行权限。
 5. 涉及代码、工艺或文档变更时，开发助手在交付前运行 `.venv312\Scripts\python.exe scripts/sync_docs.py`（或 `py -3.12 scripts/sync_docs.py`）。逐项核对受影响入口、规格、风险和验收清单。先看差异，仅对确定性字段按[文档核验](docs/context/RUNBOOK.md#文档核验)执行 `--write` 并再次预览。人工修订行为说明，涉及工艺决策先确认。无需改文档时说明理由。只读询问与审查不执行写入。
 
 ## 验证与交付
 
-- 在仓库根目录运行单测（建议设独立偏好路径避免改写本机主题配置）：`$env:PYTHONPATH="src"; $env:XYTD_THEME_PREFS_PATH="$env:TEMP\xytd_test_prefs.json"; .venv312\Scripts\python.exe -m unittest discover -s tests`，日常开发可先跑快速门禁 `.venv312\Scripts\python.exe scripts/check_release.py --fast`（静态 13 项及 `static_analysis` + 核心/改动相关测试，≤ 30s），提交与交付前运行完整发布检查 `.venv312\Scripts\python.exe scripts/check_release.py`（默认包含 `ui_layout` 离屏巡检，纯后端验证可加 `--skip-ui`；提交前另由 `.githooks/pre-commit` 执行 `scripts/lint.py` 源码 800 行软告警 / 1000 行硬上限、测试 1000/1500 行、单函数 90 行软告警 / 180 行硬上限及格式校验，例外见[提交检查](docs/context/RUNBOOK.md#提交检查)）。发版时使用 `--check-dist --build-record <构建记录文件> --strict-git`，并按 [实机清单](specs/release_checklist.md) 与 `scripts/smoke_e2e_board.py` 验证受影响项及跨工具核心流程。
+- 在仓库根目录运行单测（建议设独立偏好路径避免改写本机主题配置）：`$env:PYTHONPATH="src"; $env:XYTD_THEME_PREFS_PATH="$env:TEMP\xytd_test_prefs.json"; .venv312\Scripts\python.exe -m unittest discover -s tests`，日常开发可先跑快速门禁 `.venv312\Scripts\python.exe scripts/check_release.py --fast`（静态 16 项及 `static_analysis` + 核心/改动相关测试，≤ 30s），提交与交付前运行完整发布检查 `.venv312\Scripts\python.exe scripts/check_release.py`（默认包含 `ui_layout` 离屏巡检，纯后端验证可加 `--skip-ui`；提交前另由 `.githooks/pre-commit` 执行 `scripts/lint.py` 源码 800 行软告警 / 1000 行硬上限、测试 1000/1500 行、单函数 90 行软告警 / 180 行硬上限及格式校验，例外见[提交检查](docs/context/RUNBOOK.md#提交检查)）。发版时使用 `--check-dist --build-record <构建记录文件> --strict-git`，并按 [实机清单](specs/release_checklist.md) 与 `scripts/smoke_e2e_board.py` 验证受影响项及跨工具核心流程。
 - 文档变更另查本次改动及直接关联的相对路径、标题锚点和迁移内容。改动工具表时按 `tool_id` 逐项对照版本。交付时说明新建、修改、沿用的文件、实际检查结果和未核实项。

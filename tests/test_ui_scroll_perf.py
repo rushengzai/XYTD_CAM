@@ -13,15 +13,17 @@ from PyQt5.QtWidgets import (
     QApplication, QComboBox, QPushButton, QScrollArea, QSpinBox, QVBoxLayout, QWidget,
 )
 
-from xytd_cam.ui import dock_controls, window_utils, window_effects
-from xytd_cam.ui.compact_tool_body import _wrap_body
+from xytd_cam.ui.dock import dock_controls
+from xytd_cam.ui.widgets import window_utils
+from xytd_cam.ui.theme import window_effects
+from xytd_cam.ui.widgets.compact_tool_body import _wrap_body
 from xytd_cam.contracts import DockToolItem
-from xytd_cam.ui.dock_controls import _ToolCardButton
-from xytd_cam.ui.dock_window import DockWindow
-from xytd_cam.ui.liquid_theme import get_theme_manager
-from xytd_cam.ui.preview import _PreviewDockService
-from xytd_cam.ui.tokens import COLORS, THEME_DARK, THEME_LIGHT
-from xytd_cam.ui.window_utils import ensure_qt_app
+from xytd_cam.ui.dock.dock_controls import _ToolCardButton
+from xytd_cam.ui.dock.dock_window import DockWindow
+from xytd_cam.ui.theme.liquid_theme import get_theme_manager
+from xytd_cam.ui.previews.preview import _PreviewDockService
+from xytd_cam.ui.theme.tokens import COLORS, THEME_DARK, THEME_LIGHT
+from xytd_cam.ui.widgets.window_utils import ensure_qt_app
 
 
 def _wheel(widget, pixels=0):

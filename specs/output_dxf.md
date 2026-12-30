@@ -1,6 +1,6 @@
 # 行为规格卡：导出 DXF（OutputDxf）
 
-2026-12-22 核对[DXF 服务](../src/xytd_cam/modules/output_dxf.py)和[窗口](../src/xytd_cam/ui/output_dxf_window.py)。当前版本见[工具清单](../README.md#工具清单)。
+2026-12-22 核对[DXF 服务](../src/xytd_cam/modules/output_dxf.py)和[窗口](../src/xytd_cam/ui/tools/output_dxf_window.py)。当前版本见[工具清单](../README.md#工具清单)。
 
 - **对标旧脚本**：`C:\genesis\AutoCAM.LT\OutPutDxf.LT.exe`
 - **日志取证**：
@@ -19,7 +19,7 @@
 
 ## 1. 上下文加载（`load_context`）
 1. 通过[公共导出上下文](../src/xytd_cam/core/genesis_client.py)解析工单与 Step，读取 Step 列表和矩阵层属性，不切换编辑器单位。
-2. 新任务默认不勾选图层，默认开启「轮廓与去重预处理」。矩阵面别为底面或命中[标准底层名称](../src/xytd_cam/ui/layer_controls.py)（`is_bottom_layer`，[base_dialog.py](../src/xytd_cam/ui/base_dialog.py) 保留重导出）时预设镜像，允许逐层切换。
+2. 新任务默认不勾选图层，默认开启「轮廓与去重预处理」。矩阵面别为底面或命中[标准底层名称](../src/xytd_cam/ui/widgets/layer_controls.py)（`is_bottom_layer`，[base_dialog.py](../src/xytd_cam/ui/widgets/base_dialog.py) 保留重导出）时预设镜像，允许逐层切换。
 3. 同料号刷新保留仍有效的勾选与镜像设置。切换料号时清空勾选，按新工单重算镜像。手工修改过的前缀会保留，导出前需复核。
 
 ---

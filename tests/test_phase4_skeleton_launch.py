@@ -15,7 +15,7 @@ from PyQt5.QtCore import QEvent
 from PyQt5.QtTest import QSignalSpy, QTest
 from PyQt5.QtWidgets import QApplication, QHBoxLayout
 
-from xytd_cam.ui import tool_skeleton_dialog as skeleton_ui
+from xytd_cam.ui.dock import tool_skeleton_dialog as skeleton_ui
 from xytd_cam.contracts import (
     FengbianContext,
     FengbianLayerStatus,
@@ -25,12 +25,12 @@ from xytd_cam.contracts import (
     OriginContext,
     OriginResult,
 )
-from xytd_cam.ui.dock_window import DockWindow, _WINDOW_FACTORY_SPECS
-from xytd_cam.ui.liquid_theme import get_theme_manager
-from xytd_cam.ui.preview import _PreviewDockService
-from xytd_cam.ui.tokens import THEME_DARK, THEME_LIGHT
-from xytd_cam.ui.tool_skeleton_dialog import _ToolLoadingSkeletonDialog, skeleton_spec_for
-from xytd_cam.ui.window_utils import ensure_qt_app
+from xytd_cam.ui.dock.dock_window import DockWindow, _WINDOW_FACTORY_SPECS
+from xytd_cam.ui.theme.liquid_theme import get_theme_manager
+from xytd_cam.ui.previews.preview import _PreviewDockService
+from xytd_cam.ui.theme.tokens import THEME_DARK, THEME_LIGHT
+from xytd_cam.ui.dock.tool_skeleton_dialog import _ToolLoadingSkeletonDialog, skeleton_spec_for
+from xytd_cam.ui.widgets.window_utils import ensure_qt_app
 
 
 class _GatedMakeDwgService:

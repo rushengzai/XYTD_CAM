@@ -15,11 +15,11 @@ from PyQt5.QtGui import QWheelEvent
 from PyQt5.QtWidgets import QApplication, QLabel, QScrollArea, QVBoxLayout, QWidget
 
 from xytd_cam.core.step_naming import load_performance_mode, save_performance_mode
-from xytd_cam.ui import window_effects
-from xytd_cam.ui.liquid_theme import LiquidRevealConfig, LiquidThemeController, get_theme_manager
-from xytd_cam.ui.theme_dialog import ThemeSettingsDialog
-from xytd_cam.ui.tokens import THEME_DARK, THEME_LIGHT, ThemeSpec
-from xytd_cam.ui.window_effects import (
+from xytd_cam.ui.theme import window_effects
+from xytd_cam.ui.theme.liquid_theme import LiquidRevealConfig, LiquidThemeController, get_theme_manager
+from xytd_cam.ui.widgets.theme_dialog import ThemeSettingsDialog
+from xytd_cam.ui.theme.tokens import THEME_DARK, THEME_LIGHT, ThemeSpec
+from xytd_cam.ui.theme.window_effects import (
     CollapsibleReveal,
     get_performance_mode,
     install_smooth_scroll,
@@ -28,7 +28,7 @@ from xytd_cam.ui.window_effects import (
     set_performance_mode,
     shake_widget,
 )
-from xytd_cam.ui.window_utils import ensure_qt_app
+from xytd_cam.ui.widgets.window_utils import ensure_qt_app
 from tests.temp_paths import temp_dir
 
 

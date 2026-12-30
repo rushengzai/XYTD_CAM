@@ -9,12 +9,12 @@ from PyQt5.QtCore import QObject, QPoint, QRect, Qt, pyqtSignal
 from PyQt5.QtTest import QTest
 from PyQt5.QtWidgets import QDialog
 
-from xytd_cam.ui.dock_window import DockWindow
-from xytd_cam.ui.line_check_placement import place_line_dialog
-from xytd_cam.ui.line_check_window import LineCheckWindow
-from xytd_cam.ui.preview import _PreviewDockService
-from xytd_cam.ui.tool_skeleton_dialog import _ToolLoadingSkeletonDialog
-from xytd_cam.ui.window_utils import ensure_qt_app
+from xytd_cam.ui.dock.dock_window import DockWindow
+from xytd_cam.ui.dock.line_check_placement import place_line_dialog
+from xytd_cam.ui.tools.line_check_window import LineCheckWindow
+from xytd_cam.ui.previews.preview import _PreviewDockService
+from xytd_cam.ui.dock.tool_skeleton_dialog import _ToolLoadingSkeletonDialog
+from xytd_cam.ui.widgets.window_utils import ensure_qt_app
 
 if __package__:
     from .dock_display_cases import _DockDisplayCases
@@ -53,7 +53,7 @@ class DockDisplayTests(_DockDisplayCases, unittest.TestCase):
         self.screen = _Screen("A", QRect(0, 0, 1600, 860), 1.0)
         self.window = _Window()
         self.window.current = self.screen
-        self.front = self.enterContext(mock.patch("xytd_cam.ui.dock_window.bring_to_front"))
+        self.front = self.enterContext(mock.patch("xytd_cam.ui.dock.dock_window.bring_to_front"))
         self.enterContext(mock.patch.object(DockWindow, "_refresh_connection_async"))
         self.enterContext(mock.patch.object(DockWindow, "_target_screen", return_value=self.screen))
         dock = self.dock = DockWindow(_PreviewDockService(), preview_mode=True)
@@ -102,7 +102,7 @@ class DockDisplayTests(_DockDisplayCases, unittest.TestCase):
         return handle
 
     def open_line(self, key):
-        self.enterContext(mock.patch("xytd_cam.ui.base_dialog.apply_win10_window_chrome"))
+        self.enterContext(mock.patch("xytd_cam.ui.widgets.base_dialog.apply_win10_window_chrome"))
         service = _PreviewDockService().create_tool_service(key)
         calls = [self.enterContext(mock.patch.object(service, name, wraps=getattr(service, name)))
                  for name in ("load_context", "run", "locate")]
@@ -121,7 +121,7 @@ class DockDisplayTests(_DockDisplayCases, unittest.TestCase):
             self.assertTrue(area.contains(QRect(button.mapToGlobal(QPoint()), button.size())))
 
     def collapse(self):
-        self.enterContext(mock.patch("xytd_cam.ui.dock_status.set_window_topmost"))
+        self.enterContext(mock.patch("xytd_cam.ui.dock.dock_status.set_window_topmost"))
         ball = self.dock.floating_ball
         ball.setAttribute(Qt.WA_DontShowOnScreen)
         self.enterContext(mock.patch.object(ball, "windowHandle", return_value=self.window))
@@ -190,7 +190,7 @@ class DockDisplayTests(_DockDisplayCases, unittest.TestCase):
         minimized.showMinimized()
         before = minimized.frameGeometry()
         sip.delete(deleted)
-        with mock.patch("xytd_cam.ui.line_check_placement._place") as place:
+        with mock.patch("xytd_cam.ui.dock.line_check_placement._place") as place:
             QTest.qWait(180)
             place.assert_not_called()
         self.assertFalse(closed.isVisible())
@@ -220,8 +220,8 @@ class DockDisplayTests(_DockDisplayCases, unittest.TestCase):
         self.front.assert_not_called()
 
     def test_ball_conflict_moves_only_covered_error_window_without_retry(self):
-        self.enterContext(mock.patch("xytd_cam.ui.base_dialog.apply_win10_window_chrome"))
-        self.enterContext(mock.patch("xytd_cam.ui.tool_skeleton_dialog.apply_win10_window_chrome"))
+        self.enterContext(mock.patch("xytd_cam.ui.widgets.base_dialog.apply_win10_window_chrome"))
+        self.enterContext(mock.patch("xytd_cam.ui.dock.tool_skeleton_dialog.apply_win10_window_chrome"))
         retry = mock.Mock()
         windows = []
         for i, key in enumerate(("line_check", "analyze_width_spacing")):
@@ -254,8 +254,8 @@ class DockDisplayTests(_DockDisplayCases, unittest.TestCase):
         self.assertFalse(ball.frameGeometry().intersects(covered.frameGeometry()))
 
     def test_loading_and_error_line_skeletons_follow_live_dpi_without_retry(self):
-        self.enterContext(mock.patch("xytd_cam.ui.base_dialog.apply_win10_window_chrome"))
-        self.enterContext(mock.patch("xytd_cam.ui.tool_skeleton_dialog.apply_win10_window_chrome"))
+        self.enterContext(mock.patch("xytd_cam.ui.widgets.base_dialog.apply_win10_window_chrome"))
+        self.enterContext(mock.patch("xytd_cam.ui.dock.tool_skeleton_dialog.apply_win10_window_chrome"))
         retry = mock.Mock()
         windows = self.dock._skeleton_windows
         for tool in ("line_check", "analyze_width_spacing"):
@@ -318,8 +318,8 @@ class DockDisplayTests(_DockDisplayCases, unittest.TestCase):
         tool = self.show_tool(QDialog(), QRect(520, 30, 520, 340))
         dock._open_windows["line_check"] = tool
         self.assert_placed(tool)
-        with (mock.patch("xytd_cam.ui.dock_status.set_window_topmost"),
-              mock.patch("xytd_cam.ui.dock_status.bring_to_front"),
+        with (mock.patch("xytd_cam.ui.dock.dock_status.set_window_topmost"),
+              mock.patch("xytd_cam.ui.dock.dock_status.bring_to_front"),
               mock.patch.object(dock, "_screen_for_point", return_value=self.screen)):
             dock._set_collapsed(True)
             ball.move(930, 80)
@@ -457,8 +457,8 @@ class DockDisplayTests(_DockDisplayCases, unittest.TestCase):
         dock = self.dock
         ball = dock.floating_ball
         ball.setAttribute(Qt.WA_DontShowOnScreen)
-        with (mock.patch("xytd_cam.ui.dock_status.set_window_topmost"),
-              mock.patch("xytd_cam.ui.dock_status.bring_to_front"),
+        with (mock.patch("xytd_cam.ui.dock.dock_status.set_window_topmost"),
+              mock.patch("xytd_cam.ui.dock.dock_status.bring_to_front"),
               mock.patch.object(dock, "_screen_for_point", return_value=self.screen)):
             dock._set_collapsed(True)
             self.screen.scale, self.screen.area = 1.5, QRect(0, 0, 1067, 560)

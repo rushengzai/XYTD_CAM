@@ -19,7 +19,7 @@ from xytd_cam.modules.installer import (
     normalize_genesis_dir, patch_bindings_text, remove_binding_text,
 )
 from xytd_cam.contracts import InstallRequest, InstallResult
-from xytd_cam.ui.tokens import APP_VERSION
+from xytd_cam.ui.theme.tokens import APP_VERSION
 from tests.temp_paths import temp_dir
 
 _TEAM_CODE = "XYTD" + "135791"
@@ -122,10 +122,10 @@ class InstallerTests(InstallerCase):
             patch.object(app_installer.sys, "frozen", True, create=True),
             patch.object(app_installer.sys, "stderr", None),
             patch.object(app_installer, "_prepare_gui_runtime", return_value=None),
-            patch("xytd_cam.ui.window_utils.show_error_dialog") as report,
-            patch.dict(app_installer.sys.modules, {"xytd_cam.ui.preview_exports": None}),
+            patch("xytd_cam.ui.widgets.window_utils.show_error_dialog") as report,
+            patch.dict(app_installer.sys.modules, {"xytd_cam.ui.previews.preview_exports": None}),
         ):
-            app_installer.sys.modules.pop("xytd_cam.ui.preview", None)
+            app_installer.sys.modules.pop("xytd_cam.ui.previews.preview", None)
             self.assertEqual(app_installer.main(["--preview"]), 1)
         report.assert_called_once_with("离线预览不可用", "当前生产版本不包含离线预览模块，请在源码环境运行预览。")
 
@@ -435,12 +435,12 @@ class InstallerTests(InstallerCase):
 
 class InstallerWindowUiTests(unittest.TestCase):
     def test_header_elided_status_and_inline_confirm_bar(self):
-        from xytd_cam.ui.dialog_layout import _ElidedStatusLabel, _HeaderCard
-        from xytd_cam.ui.dialog_prompts import InlineConfirmBar
-        from xytd_cam.ui.installer_window import InstallerWindow
-        from xytd_cam.ui.liquid_theme import get_theme_manager
-        from xytd_cam.ui.preview import _PreviewInstallerService
-        from xytd_cam.ui.tokens import THEME_DARK, THEME_LIGHT
+        from xytd_cam.ui.widgets.dialog_layout import _ElidedStatusLabel, _HeaderCard
+        from xytd_cam.ui.widgets.dialog_prompts import InlineConfirmBar
+        from xytd_cam.ui.apps.installer_window import InstallerWindow
+        from xytd_cam.ui.theme.liquid_theme import get_theme_manager
+        from xytd_cam.ui.previews.preview import _PreviewInstallerService
+        from xytd_cam.ui.theme.tokens import THEME_DARK, THEME_LIGHT
 
         win = InstallerWindow(_PreviewInstallerService())
         self.addCleanup(win.close)

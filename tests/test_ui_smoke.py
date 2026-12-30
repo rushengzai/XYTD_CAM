@@ -23,12 +23,12 @@ from xytd_cam.core.step_naming import (
     load_step_naming_config,
 )
 from xytd_cam.modules.dock import TOOLS
-from xytd_cam.ui.add_mark_smt_window import AddMarkSmtWindow
-from xytd_cam.ui.align_frame_window import (
+from xytd_cam.ui.tools.add_mark_smt_window import AddMarkSmtWindow
+from xytd_cam.ui.tools.align_frame_window import (
     AlignFrameWindow,
     format_spec_preview,
 )
-from xytd_cam.ui.base_dialog import (
+from xytd_cam.ui.widgets.base_dialog import (
     LAYER_NAME_BADGES,
     AnimatedSwitch,
     BaseToolDialog,
@@ -41,7 +41,7 @@ from xytd_cam.ui.base_dialog import (
     make_layer_type_badge,
     resolve_log_dir,
 )
-from xytd_cam.ui.export_widgets import OutputDirCard
+from xytd_cam.ui.widgets.export_widgets import OutputDirCard
 from xytd_cam.contracts import (
     CharEditContext,
     CharEditRequest,
@@ -71,35 +71,35 @@ from xytd_cam.contracts import (
     SlotLayerInfo,
     SlotTool,
 )
-from xytd_cam.ui.dock_window import (
+from xytd_cam.ui.dock.dock_window import (
     DockWindow,
     StepNamingDialog,
     _load_dock_prefs,
     _save_dock_prefs,
 )
-from xytd_cam.ui.endhole_window import EndholeWindow
-from xytd_cam.ui.fengbian_window import FengbianWindow
+from xytd_cam.ui.tools.endhole_window import EndholeWindow
+from xytd_cam.ui.tools.fengbian_window import FengbianWindow
 from PyQt5.QtWidgets import QLabel, QMessageBox
 
 from xytd_cam.contracts import COPPER_TOOLS
-from xytd_cam.ui.char_edit_window import CharEditWindow
-from xytd_cam.ui.copper_script_window import CopperScriptWindow
-from xytd_cam.ui.delete_dup_hole_window import DeleteDupHoleWindow
-from xytd_cam.ui.line_check_window import LineCheckWindow
-from xytd_cam.ui.gold_area_window import GoldAreaWindow
-from xytd_cam.ui.slot_add_one_window import SlotAddOneWindow
-from xytd_cam.ui.installer_window import InstallerWindow
-from xytd_cam.ui.makedwg_smt_window import MakeDwgSmtWindow
-from xytd_cam.ui.makedwg_window import MakeDwgFrameDialog, MakeDwgLayoutPreviewDialog, MakeDwgWindow
-from xytd_cam.ui.output_drl_window import OutputDrlWindow
-from xytd_cam.ui.output_dxf_window import OutputDxfWindow
-from xytd_cam.ui.output_gerber_window import (
+from xytd_cam.ui.tools.char_edit_window import CharEditWindow
+from xytd_cam.ui.tools.copper_script_window import CopperScriptWindow
+from xytd_cam.ui.tools.delete_dup_hole_window import DeleteDupHoleWindow
+from xytd_cam.ui.tools.line_check_window import LineCheckWindow
+from xytd_cam.ui.tools.gold_area_window import GoldAreaWindow
+from xytd_cam.ui.tools.slot_add_one_window import SlotAddOneWindow
+from xytd_cam.ui.apps.installer_window import InstallerWindow
+from xytd_cam.ui.tools.makedwg_smt_window import MakeDwgSmtWindow
+from xytd_cam.ui.tools.makedwg_window import MakeDwgFrameDialog, MakeDwgLayoutPreviewDialog, MakeDwgWindow
+from xytd_cam.ui.tools.output_drl_window import OutputDrlWindow
+from xytd_cam.ui.tools.output_dxf_window import OutputDxfWindow
+from xytd_cam.ui.tools.output_gerber_window import (
     COMMON_SCALE_X,
     COMMON_SCALE_Y,
     OutputGerberWindow,
 )
-from xytd_cam.ui.output_tgz_window import OutputTgzWindow
-from xytd_cam.ui.preview import (
+from xytd_cam.ui.tools.output_tgz_window import OutputTgzWindow
+from xytd_cam.ui.previews.preview import (
     _PreviewAddMarkSmtService,
     _PreviewAlignFrameService,
     _PreviewCopperScriptService,
@@ -119,9 +119,9 @@ from xytd_cam.ui.preview import (
     _PreviewSlotAddOneService,
     _PreviewStretchEdgeService,
 )
-from xytd_cam.ui.recorder_window import RecorderWindow
-from xytd_cam.ui.stretch_edge_window import StretchEdgeWindow
-from xytd_cam.ui.tokens import (
+from xytd_cam.ui.apps.recorder_window import RecorderWindow
+from xytd_cam.ui.tools.stretch_edge_window import StretchEdgeWindow
+from xytd_cam.ui.theme.tokens import (
     APP_VERSION,
     MODULE_VERSIONS,
     RECORDER_VERSION,
@@ -131,7 +131,7 @@ from xytd_cam.ui.tokens import (
     module_version,
     set_active_theme,
 )
-from xytd_cam.ui.window_utils import (
+from xytd_cam.ui.widgets.window_utils import (
     _cached_logo_pixmap,
     _cached_vector_icon,
     _cached_vector_pixmap,
@@ -272,8 +272,8 @@ class UiSmokeTests(
             self.assertNotIn("防焊", content, f"发现已废弃术语“防焊”：{path}")
 
     def test_fengbian_mode_launch_and_preview(self):
-        from xytd_cam.ui.dock_window import direct_launch_action
-        from xytd_cam.ui.tool_skeleton_dialog import _DIRECT_EXEC_TOOLS
+        from xytd_cam.ui.dock.dock_window import direct_launch_action
+        from xytd_cam.ui.dock.tool_skeleton_dialog import _DIRECT_EXEC_TOOLS
 
         service = _PreviewDockService()
         for mode in ("pnl", "set", "mesh_pnl", "vent_pnl", "complex"):
@@ -336,7 +336,7 @@ class UiSmokeTests(
         self.assertFalse(window.note_input.isEnabled())
         self.assertFalse(window.name_input.isEnabled())
         self.assertIn("重试", window.btn_ok.text())
-        with mock.patch("xytd_cam.ui.recorder_window.show_confirm_dialog", return_value=False):
+        with mock.patch("xytd_cam.ui.apps.recorder_window.show_confirm_dialog", return_value=False):
             self.assertFalse(window.close())
         service.cancel_recording.assert_not_called()
         with mock.patch.object(QFileDialog, "getExistingDirectory", side_effect=["", self._export_state_dir.name]):
@@ -399,8 +399,8 @@ class UiSmokeTests(
 
     def test_result_banner_has_no_accent_bar_and_keeps_secondary_button(self):
         from PyQt5.QtGui import QColor
-        from xytd_cam.ui.liquid_theme import get_theme_manager
-        from xytd_cam.ui.tokens import COLORS, THEME_DARK, THEME_LIGHT
+        from xytd_cam.ui.theme.liquid_theme import get_theme_manager
+        from xytd_cam.ui.theme.tokens import COLORS, THEME_DARK, THEME_LIGHT
 
         def left_fill(widget):
             image = widget.grab().toImage()

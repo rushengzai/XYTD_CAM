@@ -1,6 +1,6 @@
 # 行为规格卡：导出 TGZ（OutputTgz）
 
-2026-12-29 核对[TGZ 服务](../src/xytd_cam/modules/output_tgz.py)和[窗口](../src/xytd_cam/ui/output_tgz_window.py)的保存与同名交付行为。当前版本见[工具清单](../README.md#工具清单)。
+2026-12-29 核对[TGZ 服务](../src/xytd_cam/modules/output_tgz.py)和[窗口](../src/xytd_cam/ui/tools/output_tgz_window.py)的保存与同名交付行为。当前版本见[工具清单](../README.md#工具清单)。
 
 - **对标旧脚本**：`C:\genesis\AutoCAM.LT\OutPutTgz.LT.exe`
 - **日志取证**（10 份跨料号历史日志 100% 一致）：

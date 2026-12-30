@@ -11,9 +11,10 @@ from tests.temp_paths import temp_dir
 
 
 ROOT = Path(__file__).resolve().parents[1]
-RUNNER_UI = ("tokens", "theme_palette", "stylesheet_inputs", "stylesheet_actions")
-PREVIEW_UI = ("preview", "preview_artwork", "preview_checks", "preview_tools", "preview_exports")
-PREVIEW_EXCLUDES = tuple(f"xytd_cam.ui.{name}" for name in PREVIEW_UI)
+RUNNER_UI = ("theme.tokens", "theme.theme_palette", "theme.stylesheet_inputs", "theme.stylesheet_actions")
+PREVIEW_UI = ("previews.preview", "previews.preview_artwork", "previews.preview_checks",
+              "previews.preview_tools", "previews.preview_exports")
+PREVIEW_EXCLUDES = ("xytd_cam.ui.previews", *(f"xytd_cam.ui.{name}" for name in PREVIEW_UI))
 
 
 def write_suite_spec(installer, source, excludes=PREVIEW_EXCLUDES):
@@ -38,18 +39,19 @@ class _ReleasePolicyCases:
         with temp_dir() as tmp:
             root = Path(tmp)
             ui = root / "src/xytd_cam/ui"
-            ui.mkdir(parents=True)
-            for name in (*RUNNER_UI, "dock_window"):
-                (ui / f"{name}.py").touch()
+            (ui / "theme").mkdir(parents=True)
+            (ui / "dock").mkdir()
+            for name in (*RUNNER_UI, "dock.dock_window"):
+                (ui / f"{name.replace('.', '/')}.py").touch()
             installer = root / "scripts/build_installer.py"
             installer.parent.mkdir()
-            common = f"ui = {RUNNER_UI + ('dock_window',)!r}\ncontracts = ()\nmodules = ()\ncore = ()\n"
+            common = f"ui = {RUNNER_UI + ('dock.dock_window',)!r}\ncontracts = ()\nmodules = ()\ncore = ()\n"
             for names, reason in (
                 (None, "runner_ui"),
                 (RUNNER_UI[:-1], "stylesheet_actions"),
-                ((*RUNNER_UI, "dock_window"), "dock_window"),
+                ((*RUNNER_UI, "dock.dock_window"), "dock_window"),
                 ((*RUNNER_UI, "deleted"), "deleted"),
-                ((*RUNNER_UI, "tokens"), "重复"),
+                ((*RUNNER_UI, "theme.tokens"), "重复"),
             ):
                 with self.subTest(names=names):
                     spec = common + ("" if names is None else f"runner_ui = {names!r}")
@@ -59,10 +61,10 @@ class _ReleasePolicyCases:
                     self.assertIn("runner_ui", result.detail)
                     self.assertIn(reason, result.detail)
             # Dock 清单与源码同时移除一项时，仍须独立核对 Runner 所需源码。
-            spec = (f"ui = {RUNNER_UI[1:] + ('dock_window',)!r}\ncontracts = ()\nmodules = ()\n"
+            spec = (f"ui = {RUNNER_UI[1:] + ('dock.dock_window',)!r}\ncontracts = ()\nmodules = ()\n"
                     f"core = ()\nrunner_ui = {RUNNER_UI!r}")
             write_suite_spec(installer, spec)
-            (ui / "tokens.py").unlink()
+            (ui / "theme/tokens.py").unlink()
             result = check_hiddenimports_sync(root)
             self.assertFalse(result.ok)
             self.assertIn("runner_ui", result.detail)
@@ -98,15 +100,15 @@ class _ReleasePolicyCases:
         self.assertFalse(result.ok, result.detail)
         self.assertIn("contracts", result.detail)
         for old, new, diagnostic in (
-            (ui, ui + b" + ['xytd_cam.ui.dock_window']", "dock_window"),
-            (ui, ui + b" + ['xytd_cam.ui.tokens']", "tokens"),
+            (ui, ui + b" + ['xytd_cam.ui.dock.dock_window']", "dock_window"),
+            (ui, ui + b" + ['xytd_cam.ui.theme.tokens']", "tokens"),
             (ui, ui + b" + ['PyQt5.QtWidgets']", "PyQt5"),
             (ui, ui + b" + ['PySide6.QtCore']", "PySide6"),
             (ui, ui + b" + [extra_ui]", "extra_ui"),
             (ui, ui.replace(b".ui.", b".core."), "runner_ui"),
-            (ui, ui[:-1] + b" if name != 'tokens']", "runner_ui"),
-            (ui, ui[:-1] + b" + ('dock_window',)]", "runner_ui"),
-            (b"runner_excludes = [", b"runner_ui += ('dock_window',)\nrunner_excludes = [", "runner_ui"),
+            (ui, ui[:-1] + b" if name != 'theme.tokens']", "runner_ui"),
+            (ui, ui[:-1] + b" + ('dock.dock_window',)]", "runner_ui"),
+            (b"runner_excludes = [", b"runner_ui += ('dock.dock_window',)\nrunner_excludes = [", "runner_ui"),
             (b"a_runner = Analysis(", b"a_runner = a_dock\nother = Analysis(", "a_runner"),
             (b"a_runner = Analysis(", b"other = Analysis(", "a_runner"),
         ):
@@ -138,11 +140,28 @@ class _ReleasePolicyCases:
             path.write_text(body, encoding="utf-8")
         return check_runner_no_qt(root)
 
+    def test_runner_follows_theme_package_and_only_allows_runner_modules(self):
+        sources = {
+            "contracts/tools": "from ..ui.theme import tokens\n",
+            "ui/__init__": "",
+            "ui/theme/__init__": "",
+            "ui/theme/tokens": "from .theme_palette import COLORS\n",
+            "ui/theme/theme_palette": "COLORS = {}\n",
+            "ui/theme/vector_icons": "",
+        }
+        result = self._runner_sources(**sources)
+        self.assertTrue(result.ok, result.detail)
+        for source in ("ui/__init__", "ui/theme/__init__", "ui/theme/tokens", "ui/theme/theme_palette"):
+            with self.subTest(source=source):
+                result = self._runner_sources(**{**sources, source: "from xytd_cam.ui.theme import vector_icons\n"})
+                self.assertFalse(result.ok)
+                self.assertIn("xytd_cam.ui.theme.vector_icons", result.detail)
+
     def test_runner_traces_shortest_path_to_indirect_qt_and_window(self):
         result = self._runner_sources(**{
             "contracts/tools": "from ..core import longer\nfrom . import artwork as records\n",
             "core/longer": "from ..contracts import artwork\n",
-            "contracts/artwork": "def load():\n    import PyQt5.QtGui as gui\n    from ..ui import dock_window\n",
+            "contracts/artwork": "def load():\n    import PyQt5.QtGui as gui\n    from ..ui.dock import dock_window\n",
         })
         self.assertFalse(result.ok)
         for part in ("tools.py:2", "artwork.py:2", "PyQt5.QtGui", "artwork.py:3", "dock_window"):
@@ -169,7 +188,7 @@ class _ReleasePolicyCases:
             "modules/service": "from ..core.helpers import value as alias\n",
             "modules/second": "if enabled:\n    from PyQt5 import QtCore\n",
             "core/helpers/__init__": "from .factory import value\n",
-            "core/helpers/factory": "def value():\n    from ...ui import gold_area_window as gold\n",
+            "core/helpers/factory": "def value():\n    from ...ui.tools import gold_area_window as gold\n",
         })
         self.assertFalse(result.ok)
         for part in ("service.py:1", "__init__.py:1", "factory.py:2", "gold_area_window", "second.py:2", "PyQt5"):
@@ -180,16 +199,16 @@ class _ReleasePolicyCases:
             "contracts/tools": (
                 "import typing as t\nfrom typing import TYPE_CHECKING as hints\n"
                 "if hints:\n    from PyQt5 import QtGui\n"
-                "if t.TYPE_CHECKING:\n    from ..ui import dock_window\n"
+                "if t.TYPE_CHECKING:\n    from ..ui.dock import dock_window\n"
                 "if t.TYPE_CHECKING and enabled:\n    import PyQt5\n"
-                "if __name__ == '__main__' and ('--preview' in argv or preview):\n    from ..ui import preview\n"
-                "if __name__ == '__main__':\n    from ..ui import preview\n"
+                "if __name__ == '__main__' and ('--preview' in argv or preview):\n    from ..ui.previews import preview\n"
+                "if __name__ == '__main__':\n    from ..ui.previews import preview\n"
                 "else:\n    from . import artwork\n"
                 "def load():\n    from ..core import helper\n"
             ),
             "contracts/artwork": "",
             "core/helper": "from ..contracts import LayerMeta\n",
-            "ui/preview": "import PyQt5\n",
+            "ui/previews/preview": "import PyQt5\n",
         }
         result = self._runner_sources(**sources)
         self.assertTrue(result.ok, result.detail)

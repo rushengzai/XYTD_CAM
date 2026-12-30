@@ -78,7 +78,7 @@ class DocImpactTests(unittest.TestCase):
         self.assertNotIn("output_drl", result)
 
     def test_untracked_window_and_test_preserve_unicode_and_spaces(self):
-        result = self.report(others="src/xytd_cam/ui/fengbian_window.py\0tests/test_line_width.py\0"
+        result = self.report(others="src/xytd_cam/ui/tools/fengbian_window.py\0tests/test_line_width.py\0"
                              "specs/新 规格.md\0")
         for value in ("未跟踪", "fengbian_2l", "fengbian_4l", "specs/fengbian.md", "design.md",
                       "analyze_width_spacing", "line_check", "specs/新 规格.md"):
@@ -123,7 +123,7 @@ class DocImpactTests(unittest.TestCase):
     def test_base_reads_committed_readme_and_docs_only(self):
         self.readme.write_text("无关工作树", encoding="utf-8")
         result = self.report(
-            staged="M\0src/xytd_cam/ui/endhole_window.py\0M\0README.md\0M\0specs/endhole.md\0",
+            staged="M\0src/xytd_cam/ui/tools/endhole_window.py\0M\0README.md\0M\0specs/endhole.md\0",
             base="HEAD~2", blobs={"abc123:README.md": README, "HEAD:README.md": README.replace("说明", "改动"),
                                   "abc123:specs/endhole.md": "旧", "HEAD:specs/endhole.md": "新"},
         )

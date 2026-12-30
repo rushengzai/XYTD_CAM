@@ -12,13 +12,13 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PyQt5.QtCore import QEasingCurve, QVariantAnimation
 from PyQt5.QtWidgets import QApplication, QFrame, QLabel, QPushButton, QVBoxLayout, QWidget
 
-from xytd_cam.ui.dialog_prompts import InlineConfirmBar, StatusBanner
-from xytd_cam.ui.line_check_window import LineCheckWindow
-from xytd_cam.ui.output_dxf_window import OutputDxfWindow
-from xytd_cam.ui.preview import _PreviewLineCheckService, _PreviewOutputDxfService
-from xytd_cam.ui.stretch_edge_canvas import _StretchEdgeCanvas
-from xytd_cam.ui.window_effects import CollapsibleReveal, _RefreshSpinController, install_refresh_spin
-from xytd_cam.ui.window_utils import ensure_qt_app
+from xytd_cam.ui.widgets.dialog_prompts import InlineConfirmBar, StatusBanner
+from xytd_cam.ui.tools.line_check_window import LineCheckWindow
+from xytd_cam.ui.tools.output_dxf_window import OutputDxfWindow
+from xytd_cam.ui.previews.preview import _PreviewLineCheckService, _PreviewOutputDxfService
+from xytd_cam.ui.tools.stretch_edge_canvas import _StretchEdgeCanvas
+from xytd_cam.ui.theme.window_effects import CollapsibleReveal, _RefreshSpinController, install_refresh_spin
+from xytd_cam.ui.widgets.window_utils import ensure_qt_app
 
 
 def _pump_until(predicate, timeout_ms: int = 800) -> bool:
@@ -63,7 +63,7 @@ class MotionRevealCanvasTests(unittest.TestCase):
         layout.addWidget(reveal)
         layout.addStretch(1)
 
-        with patch("xytd_cam.ui.window_effects.is_reduced_motion_enabled", return_value=False):
+        with patch("xytd_cam.ui.theme.window_effects.is_reduced_motion_enabled", return_value=False):
             host.show()
             QApplication.processEvents()
             self.assertTrue(child.isHidden())
@@ -100,7 +100,7 @@ class MotionRevealCanvasTests(unittest.TestCase):
             self.assertEqual(reveal.height(), 0)
 
         # 减动效开启：跳过动画直接到位
-        with patch("xytd_cam.ui.window_effects.is_reduced_motion_enabled", return_value=True):
+        with patch("xytd_cam.ui.theme.window_effects.is_reduced_motion_enabled", return_value=True):
             reveal.set_revealed(True)
             self.assertEqual(reveal._anim.state(), QVariantAnimation.Stopped)
             self.assertFalse(child.isHidden())
@@ -132,8 +132,8 @@ class MotionRevealCanvasTests(unittest.TestCase):
 
         host.show()
         QApplication.processEvents()
-        with patch("xytd_cam.ui.dialog_prompts.is_reduced_motion_enabled", return_value=False), patch(
-            "xytd_cam.ui.window_effects.is_reduced_motion_enabled", return_value=False
+        with patch("xytd_cam.ui.widgets.dialog_prompts.is_reduced_motion_enabled", return_value=False), patch(
+            "xytd_cam.ui.theme.window_effects.is_reduced_motion_enabled", return_value=False
         ):
             banner.set_banner("success", "已完成检查并生成结果")
             self.assertFalse(banner.isHidden())
@@ -147,8 +147,8 @@ class MotionRevealCanvasTests(unittest.TestCase):
             banner.set_banner("info", "")
             self.assertTrue(banner.isHidden())
 
-        with patch("xytd_cam.ui.dialog_prompts.is_reduced_motion_enabled", return_value=True), patch(
-            "xytd_cam.ui.window_effects.is_reduced_motion_enabled", return_value=True
+        with patch("xytd_cam.ui.widgets.dialog_prompts.is_reduced_motion_enabled", return_value=True), patch(
+            "xytd_cam.ui.theme.window_effects.is_reduced_motion_enabled", return_value=True
         ):
             banner.set_banner("danger", "减动效告警")
             self.assertFalse(banner.isHidden())
@@ -165,8 +165,8 @@ class MotionRevealCanvasTests(unittest.TestCase):
         host.show()
         QApplication.processEvents()
 
-        with patch("xytd_cam.ui.dialog_prompts.is_reduced_motion_enabled", return_value=False), patch(
-            "xytd_cam.ui.window_effects.is_reduced_motion_enabled", return_value=False
+        with patch("xytd_cam.ui.widgets.dialog_prompts.is_reduced_motion_enabled", return_value=False), patch(
+            "xytd_cam.ui.theme.window_effects.is_reduced_motion_enabled", return_value=False
         ):
             bar.show_prompt("写入后不可撤销，请再次确认。")
             self.assertTrue(bar.isVisible())
@@ -181,8 +181,8 @@ class MotionRevealCanvasTests(unittest.TestCase):
             self.assertFalse(bar.isVisible())
             self.assertEqual(bar.maximumHeight(), 16777215)
 
-        with patch("xytd_cam.ui.dialog_prompts.is_reduced_motion_enabled", return_value=True), patch(
-            "xytd_cam.ui.window_effects.is_reduced_motion_enabled", return_value=True
+        with patch("xytd_cam.ui.widgets.dialog_prompts.is_reduced_motion_enabled", return_value=True), patch(
+            "xytd_cam.ui.theme.window_effects.is_reduced_motion_enabled", return_value=True
         ):
             bar.show_prompt("减动效确认提示")
             self.assertTrue(bar.isVisible())
@@ -198,7 +198,7 @@ class MotionRevealCanvasTests(unittest.TestCase):
         dxf.show()
         QApplication.processEvents()
 
-        with patch("xytd_cam.ui.window_effects.is_reduced_motion_enabled", return_value=False):
+        with patch("xytd_cam.ui.theme.window_effects.is_reduced_motion_enabled", return_value=False):
             dxf.show_result_banner("成功导出 2 个 DXF 文件", "D:/job/")
             self.assertFalse(dxf.result_card.isHidden())
             self.assertFalse(dxf.result_card.grab().isNull())
@@ -218,7 +218,7 @@ class MotionRevealCanvasTests(unittest.TestCase):
         lc.show()
         QApplication.processEvents()
 
-        with patch("xytd_cam.ui.window_effects.is_reduced_motion_enabled", return_value=False):
+        with patch("xytd_cam.ui.theme.window_effects.is_reduced_motion_enabled", return_value=False):
             lc._toggle_detail()
             self.assertFalse(lc._detail_box.isHidden())
             self.assertTrue(_pump_until(lambda: lc._detail_reveal._anim.state() != QVariantAnimation.Running))
@@ -246,8 +246,8 @@ class MotionRevealCanvasTests(unittest.TestCase):
 
         canvas.show()
         QApplication.processEvents()
-        with patch("xytd_cam.ui.stretch_edge_canvas.is_reduced_motion_enabled", return_value=False), patch(
-            "xytd_cam.ui.window_effects.is_reduced_motion_enabled", return_value=False
+        with patch("xytd_cam.ui.tools.stretch_edge_canvas.is_reduced_motion_enabled", return_value=False), patch(
+            "xytd_cam.ui.theme.window_effects.is_reduced_motion_enabled", return_value=False
         ):
             canvas.set_state(
                 mode="manual_edges",
@@ -276,8 +276,8 @@ class MotionRevealCanvasTests(unittest.TestCase):
             self.assertAlmostEqual(canvas._edge_hover_t["right"], 0.0, places=3)
 
         # 减动效开启：方向切换与悬停均立即直达
-        with patch("xytd_cam.ui.stretch_edge_canvas.is_reduced_motion_enabled", return_value=True), patch(
-            "xytd_cam.ui.window_effects.is_reduced_motion_enabled", return_value=True
+        with patch("xytd_cam.ui.tools.stretch_edge_canvas.is_reduced_motion_enabled", return_value=True), patch(
+            "xytd_cam.ui.theme.window_effects.is_reduced_motion_enabled", return_value=True
         ):
             canvas.set_state(
                 mode="manual_edges",
@@ -310,14 +310,14 @@ class MotionRevealCanvasTests(unittest.TestCase):
         btn.show()
         QApplication.processEvents()
 
-        with patch("xytd_cam.ui.window_effects.is_reduced_motion_enabled", return_value=False):
+        with patch("xytd_cam.ui.theme.window_effects.is_reduced_motion_enabled", return_value=False):
             btn.click()
             self.assertEqual(len(clicks), 1)
             self.assertEqual(spin._anim.state(), QVariantAnimation.Running)
             self.assertTrue(_pump_until(lambda: spin._anim.state() != QVariantAnimation.Running))
             self.assertAlmostEqual(spin._angle, 0.0)
 
-        with patch("xytd_cam.ui.window_effects.is_reduced_motion_enabled", return_value=True):
+        with patch("xytd_cam.ui.theme.window_effects.is_reduced_motion_enabled", return_value=True):
             btn.click()
             self.assertEqual(len(clicks), 2)
             self.assertEqual(spin._anim.state(), QVariantAnimation.Stopped)

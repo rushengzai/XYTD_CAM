@@ -144,7 +144,7 @@ class EndholeContextRpcCompatTests(unittest.TestCase):
 class DrillWindowsZeroRedundantLoadToolsTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        from xytd_cam.ui.window_utils import ensure_qt_app
+        from xytd_cam.ui.widgets.window_utils import ensure_qt_app
 
         cls._app = ensure_qt_app()
 
@@ -162,7 +162,7 @@ class DrillWindowsZeroRedundantLoadToolsTests(unittest.TestCase):
         return window
 
     def test_endhole_window_uses_prefetched_tools_and_only_loads_uncached_targets(self):
-        from xytd_cam.ui.endhole_window import EndholeWindow
+        from xytd_cam.ui.tools.endhole_window import EndholeWindow
 
         ctx = EndholeContext(
             job="JobX",
@@ -207,7 +207,7 @@ class DrillWindowsZeroRedundantLoadToolsTests(unittest.TestCase):
         service.load_tools.assert_called_once_with("JobX", "edit", "npth")
 
     def test_slot_add_one_window_zero_load_tools_on_open_and_retries_uncached_layer(self):
-        from xytd_cam.ui.slot_add_one_window import SlotAddOneWindow
+        from xytd_cam.ui.tools.slot_add_one_window import SlotAddOneWindow
 
         f01_tools = (
             SlotTool(1, "hole", 300, 300, 0),
@@ -245,7 +245,7 @@ class DrillWindowsZeroRedundantLoadToolsTests(unittest.TestCase):
         service.load_tools.assert_called_once_with("JobX", "edit", "npth")
 
     def test_drill_resize_window_zero_load_tools_on_open_and_layer_switch(self):
-        from xytd_cam.ui.drill_resize_window import DrillResizeWindow
+        from xytd_cam.ui.tools.drill_resize_window import DrillResizeWindow
 
         f01_tools = (
             SlotTool(1, "hole", 200, 210),

@@ -37,7 +37,7 @@ class RecorderTests(unittest.TestCase):
             patch.object(app_recorder, "single_instance_guard") as guard,
             patch.object(app_recorder, "show_error_dialog") as report,
             patch.object(app_recorder.logging, "getLogger") as logger,
-            patch.dict(app_recorder.sys.modules, {"xytd_cam.ui.preview": None}),
+            patch.dict(app_recorder.sys.modules, {"xytd_cam.ui.previews.preview": None}),
         ):
             guard.return_value.__enter__.return_value = True
             self.assertEqual(app_recorder.main(["--preview"]), 1)
@@ -343,13 +343,13 @@ class RecorderTests(unittest.TestCase):
 
 class RecorderWindowUiTests(unittest.TestCase):
     def test_header_status_dot_and_log_dir_warning_live_theme(self):
-        from xytd_cam.ui.dialog_layout import _ElidedStatusLabel, _HeaderCard
-        from xytd_cam.ui.dock_controls import _StatusDot
-        from xytd_cam.ui.liquid_theme import get_theme_manager
-        from xytd_cam.ui.preview import _PreviewRecorderService
-        from xytd_cam.ui.recorder_layout import _LogDirWarningDialog
-        from xytd_cam.ui.recorder_window import RecorderWindow
-        from xytd_cam.ui.tokens import COLORS, THEME_DARK, THEME_LIGHT
+        from xytd_cam.ui.widgets.dialog_layout import _ElidedStatusLabel, _HeaderCard
+        from xytd_cam.ui.dock.dock_controls import _StatusDot
+        from xytd_cam.ui.theme.liquid_theme import get_theme_manager
+        from xytd_cam.ui.previews.preview import _PreviewRecorderService
+        from xytd_cam.ui.apps.recorder_layout import _LogDirWarningDialog
+        from xytd_cam.ui.apps.recorder_window import RecorderWindow
+        from xytd_cam.ui.theme.tokens import COLORS, THEME_DARK, THEME_LIGHT
 
         win = RecorderWindow(_PreviewRecorderService())
         self.addCleanup(win.close)

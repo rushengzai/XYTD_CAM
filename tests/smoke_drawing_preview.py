@@ -6,10 +6,10 @@ from dataclasses import replace
 from unittest import mock
 from unittest.mock import patch
 from xytd_cam.contracts import LayerMeta
-from xytd_cam.ui.makedwg_smt_window import MakeDwgSmtWindow
-from xytd_cam.ui.makedwg_window import MakeDwgLayoutPreviewDialog, MakeDwgWindow
-from xytd_cam.ui.preview import _PreviewMockService
-from xytd_cam.ui.tokens import build_app_stylesheet, get_active_theme, set_active_theme
+from xytd_cam.ui.tools.makedwg_smt_window import MakeDwgSmtWindow
+from xytd_cam.ui.tools.makedwg_window import MakeDwgLayoutPreviewDialog, MakeDwgWindow
+from xytd_cam.ui.previews.preview import _PreviewMockService
+from xytd_cam.ui.theme.tokens import build_app_stylesheet, get_active_theme, set_active_theme
 
 
 class _SmokeDrawingPreview:

@@ -14,7 +14,7 @@ from PyQt5.QtWidgets import (
     QApplication, QComboBox, QDoubleSpinBox, QLineEdit, QPushButton, QScrollArea, QVBoxLayout, QWidget,
 )
 
-from xytd_cam.ui.base_dialog import (
+from xytd_cam.ui.widgets.base_dialog import (
     AnimatedSwitch,
     BaseToolDialog,
     ConfirmDialog,
@@ -26,10 +26,10 @@ from xytd_cam.ui.base_dialog import (
     ToggleOptionRow,
     make_help_badge,
 )
-from xytd_cam.ui.drill_widgets import DrillLayerCheckBox
-from xytd_cam.ui.export_widgets import OutputDirCard
-from xytd_cam.ui.tokens import THEME_DARK, THEME_LIGHT, build_app_stylesheet, get_theme_colors
-from xytd_cam.ui.window_utils import ensure_qt_app
+from xytd_cam.ui.widgets.drill_widgets import DrillLayerCheckBox
+from xytd_cam.ui.widgets.export_widgets import OutputDirCard
+from xytd_cam.ui.theme.tokens import THEME_DARK, THEME_LIGHT, build_app_stylesheet, get_theme_colors
+from xytd_cam.ui.widgets.window_utils import ensure_qt_app
 
 
 class _SampleToolDialog(BaseToolDialog):

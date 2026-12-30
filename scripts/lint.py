@@ -17,8 +17,8 @@ TEST_MAX_LINES = 1500
 SOFT_MAX_FUNC_LINES = 90
 MAX_FUNC_LINES = 180
 _STYLE_FUNC_EXEMPT = {
-    ("src/xytd_cam/ui/stylesheet_actions.py", "action_styles"),
-    ("src/xytd_cam/ui/stylesheet_inputs.py", "input_styles"),
+    ("src/xytd_cam/ui/theme/stylesheet_actions.py", "action_styles"),
+    ("src/xytd_cam/ui/theme/stylesheet_inputs.py", "input_styles"),
 }
 PYTHON = {".py", ".pyi", ".pyw"}
 CODE = PYTHON | {
