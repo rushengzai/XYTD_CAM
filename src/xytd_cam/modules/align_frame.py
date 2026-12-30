@@ -154,6 +154,7 @@ class AlignFrameService:
 
     def _scan_text_layers(
         self, job: str, step: str, layers: Sequence[LayerMeta], mid_y: float, check_width: bool = False,
+        check_spec: bool = True,
     ) -> Tuple[Dict[str, Tuple[_TextFeature, ...]], Tuple[str, ...], Tuple[str, ...], str]:
         text_by_layer = {}
         spec_layers, break_layers = [], []
@@ -161,9 +162,8 @@ class AlignFrameService:
         seen = set()
         for layer in layers:
             name = layer.name.lower()
-            allow_spec = layer.context == "board"
             allow_break = _is_break_layer(layer)
-            if name in seen or not (allow_spec or allow_break or check_width):
+            if name in seen or not (check_spec or allow_break or check_width):
                 continue
             seen.add(name)
             entity = f"{job}/{step}/{layer.name}"
@@ -178,7 +178,7 @@ class AlignFrameService:
                 raise ValueError(f"{layer.name} 层文字读取失败，无法安全对齐宽度。")
             if not features:
                 continue
-            if allow_spec:
+            if check_spec:
                 spec = next((feature.text for feature in features if _SPEC_RE.search(feature.text)), "")
                 if spec:
                     spec_layers.append(layer.name)
@@ -226,13 +226,12 @@ class AlignFrameService:
             expected = primary_step_name(ROLE_PNL, naming)
             warning = f"当前 Step（{step}）未识别为拼板 Step（{expected}），请确认是否需要在此 Step 执行模板框对齐。"
         pcs = self._count_step_pcs(job, step)
-        if request is not None and not need_x:
-            layers = tuple(item for item in layers if
-                           (request.update_spec_text and item.context == "board") or
-                           (request.break_top_text and _is_break_layer(item)))
+        check_spec = request is None or request.update_spec_text
+        if not check_spec and not need_x:
+            layers = tuple(item for item in layers if request.break_top_text and _is_break_layer(item))
         # 中部孔组可能下调框选边界。文字所属的上下半区仍由模板原始中线判断。
         text_by_layer, spec_layers, break_layers, sample = self._scan_text_layers(
-            job, step, layers, (profile.ymin + template_ymax) / 2, check_width=need_x,
+            job, step, layers, (profile.ymin + template_ymax) / 2, check_spec=check_spec, check_width=need_x,
         )
         if need_x:
             safe_x = plan.cut_x + min(0.0, plan.delta_x)

@@ -85,8 +85,7 @@ class AlignFrameTests(AlignFrameFixture):
             *(call.features(f"-t layer -e board/pnl/{name} -d FEATURES -o feat_index", units="mm")
               for name in self.layer_names),
             call.info("-t step -e board/pnl -d SR", units="mm"),
-            call.info("-t layer -e board/pnl/gtl -d FEAT_HIST", units="mm"),
-            call.info("-t layer -e board/pnl/gbl -d FEAT_HIST", units="mm"),
+            *(call.info(f"-t layer -e board/pnl/{name} -d FEAT_HIST", units="mm") for name in self.layer_names),
             *(call.info(f"-t layer -e board/pnl/{name} -d LIMITS", units="mm") for name in self.layer_names),
             call.com("open_entity", name="pnl", type="step", iconic="no", job="board"),
             call.aux("set_group", group="19"), call.com("get_units"), call.com("units", type="mm"),

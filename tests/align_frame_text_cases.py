@@ -63,7 +63,7 @@ class _AlignFrameTextCases:
         self.lines_to_append["f01"] = self.lines_to_append["ct"]
         self.lines_to_append["notes"] = self.lines_to_append["ct"]
         context = self.service.load_context()
-        self.assertEqual(context.spec_text_layers, (*self.spec_layers, "ct", "f01"))
+        self.assertEqual(context.spec_text_layers, (*self.spec_layers, "ct", "f01", "notes"))
         self.assertEqual(context.break_text_layers, self.break_layers)
         self.assertNotIn("f01", context.break_text_layers)
         self.assertEqual(context.current_spec_sample, self.spec)
@@ -72,9 +72,35 @@ class _AlignFrameTextCases:
             *(call(f"-t layer -e board/pnl/{layer} -d FEATURES -o feat_index", units="mm")
               for layer in self.layer_names),
             *(call(f"-t layer -e board/pnl/{layer} -d FEATURES", units="mm")
-              for layer in (*self.spec_layers, *self.marking_layers)),
+              for layer in self.layer_names),
         ])
         self.assert_no_editor_changes()
+
+    def test_misc_specs_keep_individual_styles_and_unrelated_fk_is_not_broken(self):
+        self.profile = limits("gPROF_LIMITS", 0, 0, 250, 350)
+        self.lines_to_append["notes"] = (
+            "\n#T 12 346 custom N 90 Y 2.5 4 .35 '240*350*8PCS/PNL' 1"
+            "\n#T 60 346 simple P 180 N 3 5 .5 '240*350*8PCS/PNL FW' 1"
+            "\n#T 10 348 simple P 0 2 5 .4 '$$job -FK' 1"
+        )
+        context = self.service.load_context()
+        self.assertEqual(context.board_layer_count, len(self.spec_layers) + len(self.marking_layers))
+        self.assertEqual(context.spec_text_layers, (*self.spec_layers, "notes"))
+        self.assertEqual(context.break_text_layers, self.break_layers)
+        result = self.service.run(self.request)
+        self.assertTrue(result.ok, result.message)
+        self.assertEqual(result.updated_text_layers, context.spec_text_layers)
+        self.assertEqual(result.broken_text_layers, self.break_layers)
+        self.assertEqual([item for item in self.write_layers if item[1] == "notes"],
+                         [("sel_change_txt", "notes", ("notes",))] * 2)
+        changes = [item for item in self.calls.com.call_args_list if item.args == ("sel_change_txt",)]
+        self.assertEqual(changes[-2:], [
+            call("sel_change_txt", text="250*350*10PCS/PNL", x_size="2.5", x_space=0, y_size="4",
+                 w_factor="0.35", polarity="negative", angle="90", mirror="yes", fontname="custom"),
+            call("sel_change_txt", text="250*350*10PCS/PNL FW", x_size="3", x_space=0, y_size="5",
+                 w_factor="0.5", polarity="positive", angle="180", mirror="no", fontname="simple"),
+        ])
+        self.assert_cleanup()
 
     def test_alignment_then_eight_spec_layers_and_four_top_markings(self):
         result = self.service.run(self.request)
@@ -192,7 +218,7 @@ class _AlignFrameTextCases:
         self.assertEqual((result.delta_y, result.stretched_lines, result.updated_text_layers, result.broken_text_layers),
                          (0, 0, self.spec_layers, self.break_layers))
         self.assertEqual(result.spec_text, "250.5*350*12PCS/PNL $$yyyy -$$mm -$$dd  FW")
-        self.assertEqual(self.calls.features.call_count, len(self.layer_names) + 13)
+        self.assertEqual(self.calls.features.call_count, 2 * len(self.layer_names))
         self.assertNotIn("sel_move", self.command_names())
         self.assertNotIn("add_line", self.command_names())
         self.assert_cleanup()
@@ -206,6 +232,13 @@ class _AlignFrameTextCases:
                 self.assertTrue(result.ok, result.message)
                 self.assertEqual(result.updated_text_layers, self.spec_layers if update else ())
                 self.assertEqual(result.broken_text_layers, self.break_layers if break_top else ())
+                if not update:
+                    expected = self.break_layers if break_top else ()
+                    self.assertEqual([item for item in self.calls.info.call_args_list
+                                      if item.args[0].endswith(" -d FEAT_HIST")], [
+                        call(f"-t layer -e board/pnl/{layer} -d FEAT_HIST", units="mm") for layer in expected
+                    ])
+                    self.assertNotIn("sel_change_txt", self.command_names())
                 if not update and not break_top:
                     self.assert_no_editor_changes()
 
