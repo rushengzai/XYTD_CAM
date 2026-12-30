@@ -77,8 +77,8 @@ class _MakedwgPreviewParams:
         outer.setContentsMargins(SPACING.sm, SPACING.sm, SPACING.sm, SPACING.sm)
         outer.setSpacing(SPACING.md)
 
-        self.mirror = SegmentedControl((("原方向", "mirror"), ("左右翻转", "y_mirror")), card)
-        self.mirror.setToolTip("底层先镜像再旋转。原方向使用 mirror，左右翻转使用 y_mirror。")
+        self.mirror = SegmentedControl((("左右翻转", "mirror"), ("上下翻转", "y_mirror")), card)
+        self.mirror.setToolTip("底层先镜像再旋转。左右翻转使用 mirror（默认），上下翻转使用 y_mirror。")
         self.mirror.setCurrentIndex(int(request.mirror_mode == "y_mirror"), animate=False)
         self.mirror.changed.connect(self._on_param_changed)
         mirror_label = QLabel("底层镜像", card)

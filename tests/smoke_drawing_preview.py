@@ -47,10 +47,12 @@ class _SmokeDrawingPreview:
                          (4.0, 12.5, 2, 270))
         self.assertFalse(edited.clip_outside)
         self.assertEqual(edited.mirror_mode, "y_mirror")
+        self.assertIn("底层上下翻转", win.layout_summary.text())
         win.step_combo.setCurrentText("set")
         self.assertFalse(win._options.clip_outside)
         self.assertNotIn("板外", win.layout_summary.text())
         self.assertEqual(win._options.mirror_mode, "mirror")
+        self.assertIn("底层左右翻转", win.layout_summary.text())
         self.assertEqual(win._options.rotation_deg, -1)
         self.assertEqual((win._options.col_gap_mm, win._options.row_gap_mm, win._options.max_cols), (12.5, 4, 2))
         win.step_combo.setCurrentText("edit")
@@ -87,6 +89,9 @@ class _SmokeDrawingPreview:
             win, preview=service.preview_layout(request), request=request, preview_fn=preview))
         dlg.show()
         self._app.processEvents()
+        self.assertEqual([btn.text() for btn in dlg.mirror.findChildren(QPushButton)], ["左右翻转", "上下翻转"])
+        self.assertEqual(dlg.mirror.currentData(), "mirror")
+        self.assertEqual(dlg.mirror.toolTip(), "底层先镜像再旋转。左右翻转使用 mirror（默认），上下翻转使用 y_mirror。")
         for count, (spin, text, key) in enumerate((
             (dlg.max_cols_spin, "1", Qt.Key_Return),
             (dlg.row_gap_spin, "12.5", Qt.Key_Enter),
@@ -152,6 +157,7 @@ class _SmokeDrawingPreview:
         edit(smt, 4)
         self.assertFalse(smt._options.clip_outside)
         self.assertIn("保留板外", smt.layout_summary.text())
+        self.assertIn("底层左右翻转", smt.layout_summary.text())
         other = open_job("job2")
         self.assertEqual((other._options.col_gap_mm, other._options.row_gap_mm, other._options.max_cols),
                          (12.5, 5, 2))

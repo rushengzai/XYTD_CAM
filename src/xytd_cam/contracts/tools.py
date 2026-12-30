@@ -11,7 +11,7 @@ from xytd_cam.core.step_naming import PRESET_ORIG_EDIT
 from .copper import COPPER_TOOLS, FENGBIAN_TITLES
 
 
-APP_VERSION = "V3.72"
+APP_VERSION = "V3.73"
 RECORDER_VERSION = "V1.10"
 MODULE_VERSIONS = {
     "prepare_origin": "V1.1",
@@ -23,8 +23,8 @@ MODULE_VERSIONS = {
     "analyze_width_spacing": "V1.7",
     "delete_plus_layers": "V1.21",
     "copy_edit": "V1.1",
-    "makedwg": "V1.37",
-    "makedwg_smt": "V1.63",
+    "makedwg": "V1.38",
+    "makedwg_smt": "V1.64",
     "output_tgz": "V1.11",
     "output_dxf": "V1.18",
     "output_gerber": "V2.43",

@@ -55,15 +55,16 @@ class MakeDwgPreviewTests(unittest.TestCase):
 
     def test_same_size_refresh_rebuilds_mirror_then_rotation_and_handles_rectangle(self):
         initial = self.render()
-        for mode, expected in (
-            ("mirror", ((0.1, 0.8), (0.8, 0.9), (0.9, 0.2), (0.2, 0.1))),
-            ("y_mirror", ((0.9, 0.2), (0.2, 0.1), (0.1, 0.8), (0.8, 0.9))),
+        for mirrored, mode, expected in (
+            (False, "mirror", ((0.1, 0.2), (0.8, 0.1), (0.9, 0.8), (0.2, 0.9))),
+            (True, "mirror", ((0.9, 0.2), (0.8, 0.9), (0.1, 0.8), (0.2, 0.1))),
+            (True, "y_mirror", ((0.1, 0.8), (0.2, 0.1), (0.9, 0.2), (0.8, 0.9))),
         ):
             for angle, (x, y) in zip((0, 90, 180, 270), expected):
-                with self.subTest(mode=mode, angle=angle):
+                with self.subTest(mirrored=mirrored, mode=mode, angle=angle):
                     self.canvas.set_preview(replace(self.preview, rotation_deg=angle, mirror_mode=mode))
                     self.render()
-                    start = self.canvas._outline_lines[True][0].p1()
+                    start = self.canvas._outline_lines[mirrored][0].p1()
                     self.assertAlmostEqual(start.x(), self.canvas._outline_size.width() * x)
                     self.assertAlmostEqual(start.y(), self.canvas._outline_size.height() * y)
         self.canvas.set_preview(replace(self.preview, outline_segments=()))

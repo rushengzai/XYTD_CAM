@@ -285,7 +285,7 @@ class MakeDwgWindow(_MakedwgPanels, _MakedwgProgress, BaseToolDialog):
         opt = self._options
         cols = f"最多 {opt.max_cols} 列" if opt.max_cols else "自动列数"
         rotation = f"{opt.rotation_deg}°" if opt.rotation_deg >= 0 else "自动旋转"
-        mirror = "左右翻转" if opt.mirror_mode == "y_mirror" else "原方向"
+        mirror = "上下翻转" if opt.mirror_mode == "y_mirror" else "左右翻转"
         parts = [f"外形 {opt.outline_source.upper()}", cols, rotation] if self._frame_variant() == "dwg" else [cols, rotation]
         if self._frame_variant() == "smt":
             parts.append("裁剪板外" if opt.clip_outside else "保留板外")

@@ -191,11 +191,11 @@ class MakeDwgService(_MakedwgDrawing):
                         right, bottom = max(right, b - x1), max(bottom, y0 - d)
                     if mirrored:
                         if request.mirror_mode == "y_mirror":
-                            left, right = right, left
-                        else:
                             top, bottom = bottom, top
+                        else:
+                            left, right = right, left
                 for _ in range(angle // 90):
-                    left, top, right, bottom = top, right, bottom, left
+                    left, top, right, bottom = bottom, left, top, right
                 offsets[rep] = (left, top)
                 sizes[rep] = (w + left + right, h + top + bottom)
             preview_kwargs = {"variant": variant, "bom": request.bom} if variant != "dwg" else {}

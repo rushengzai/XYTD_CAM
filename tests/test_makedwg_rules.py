@@ -318,7 +318,7 @@ class DrawingFlowTests(RuleCase):
         self.assertFalse(preview.labels)
         self.assertEqual(len(preview.cells), 1)
         cell = preview.cells[0]
-        self.assertEqual((cell.width, cell.height, cell.outline_x, cell.outline_y), (165, 47, 50, 0))
+        self.assertEqual((cell.width, cell.height, cell.outline_x, cell.outline_y), (165, 47, 15, 7))
         self.assertTrue(cell.mirrored)
         result = self.service.run(req)
         self.assertTrue(result.ok, result.message)

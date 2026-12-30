@@ -26,11 +26,11 @@ from .makedwg_preview_params import (
 def _outline_point(preview, cell, x, y):
     if cell.mirrored:
         if preview.mirror_mode == "y_mirror":
-            x = 1 - x
-        else:
             y = 1 - y
+        else:
+            x = 1 - x
     for _ in range(preview.rotation_deg // 90):
-        x, y = y, 1 - x
+        x, y = 1 - y, x
     return QPointF(x, y)
 
 

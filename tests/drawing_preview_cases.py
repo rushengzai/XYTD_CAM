@@ -336,6 +336,26 @@ class _DrawingPreviewCases:
         self.assertEqual((other.cells[0].outline_x, other.cells[0].outline_y), (5, 0))
         self.assertEqual({cmd for cmd, _ in self.cam.calls}, {"info", "features"})
 
+    def test_preview_asymmetric_outside_offsets_follow_mirror_then_clockwise_rotation(self):
+        # GKO 为 [-10, 90] × [5, 45]，左、上、右、下分别超出 1、2、3、4 mm。
+        limits = dict(gLIMITSxmin="-11", gLIMITSxmax="93", gLIMITSymin="1", gLIMITSymax="47")
+        for layer, mode, offsets in (
+            ("a", "mirror", ((1, 2), (4, 1), (3, 4), (2, 3))),
+            ("b", "mirror", ((3, 2), (4, 3), (1, 4), (2, 1))),
+            ("b", "y_mirror", ((1, 4), (2, 1), (3, 2), (4, 3))),
+        ):
+            for angle, offset in zip((0, 90, 180, 270), offsets):
+                with self.subTest(layer=layer, mode=mode, angle=angle):
+                    self.cam.cells = [limits]
+                    req = MakeDwgRequest("JobX", "edit", (layer,), False, rotation_deg=angle, mirror_mode=mode)
+                    preview = self.service.preview_layout(req)
+                    self.assertTrue(preview.ok, preview.message)
+                    cell, = preview.cells
+                    self.assertEqual((cell.outline_x, cell.outline_y), offset)
+                    size = (104, 46) if angle in (0, 180) else (46, 104)
+                    self.assertEqual((cell.width, cell.height), size)
+                    self.assertEqual((preview.width, preview.height), size)
+
     def test_gko_preview_skips_profile_and_reuses_selected_gko_bounds(self):
         self.cam.profile_length = 280
         request = MakeDwgRequest("JobX", "edit", ("a", "gko"), False, outline_source="gko")
