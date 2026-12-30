@@ -319,7 +319,7 @@ class AddMarkSmtWindow(BaseToolDialog):
         )
         chip.setToolTip(detail if target.exists else f"{detail}（当前 Step 缺失，自动跳过）")
         if not target.exists:
-            chip.setStyleSheet(
+            chip.setStyleSheet(  # qss-exempt: 标记块主题虚线边框
                 f"background-color: {COLORS.bg_canvas}; border: 1px dashed {COLORS.border_strong};"
                 f"border-radius: {RADII.control}px;"
             )

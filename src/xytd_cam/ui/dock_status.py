@@ -240,7 +240,7 @@ class _DockStatus:
             self.status_dot.set_color(color)
         else:
             radius = min(RADII.pill, self.status_dot.width() // 2, self.status_dot.height() // 2)
-            self.status_dot.setStyleSheet(f"background-color: {color}; border-radius: {radius}px;")
+            self.status_dot.setStyleSheet(f"background-color: {color}; border-radius: {radius}px;")  # qss-exempt: 状态圆点动态底色与半径
 
     def _find_screen_by_name(self, name: Optional[str]):
         if not name:

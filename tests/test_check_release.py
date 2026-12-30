@@ -223,9 +223,10 @@ class CheckReleaseTests(_ReleasePolicyCases, unittest.TestCase):
     def test_ui_layout_gate_and_fast_mode(self):
         names = ("forbidden_terms version_sync import_cycles runner_no_qt hiddenimports_sync readme_links "
                  "rpc_contracts_sync code_guardrails core_allowlist core_no_tool_hardcode layer_boundaries contracts_dataclass "
-                 "no_private_reexports static_analysis unit_tests ui_layout").split()
+                 "no_private_reexports ui_structure ui_inline_qss ui_hardcoded_colors "
+                 "static_analysis unit_tests ui_layout").split()
         with patch.multiple(check_release, **{"check_" + k: lambda root, n=k, **kwargs: n for k in names}):
-            for options, end in (({}, 16), ({"skip_ui": True}, 15), ({"skip_tests": True}, 14), ({"fast": True}, 15)):
+            for options, end in (({}, None), ({"skip_ui": True}, -1), ({"skip_tests": True}, -2), ({"fast": True}, -1)):
                 self.assertEqual(check_release.run_checks(ROOT, **options), tuple(names[:end]))
             self.assertEqual(check_release.run_checks(ROOT, skip_static=True),
                              tuple(name for name in names if name != "static_analysis"))

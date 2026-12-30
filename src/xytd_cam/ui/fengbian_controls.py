@@ -185,6 +185,6 @@ class FengbianLayerRow(QFrame):
             self.checkbox.setChecked(self._manual_checked if enabled else True)
 
     def refresh_theme(self) -> None:
-        self.arrow.setStyleSheet(f"color: {COLORS.brand_fg}; font-weight: 700; background: transparent;")
+        self.arrow.setStyleSheet(f"color: {COLORS.brand_fg}; font-weight: 700; background: transparent;")  # qss-exempt: 箭头主题色与字重
         if self.checkbox is not None:
             self.checkbox.update()

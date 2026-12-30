@@ -19,7 +19,7 @@ def _style_prompt_header(icon: QLabel, heading: QLabel, *, danger: bool) -> None
     bg = COLORS.status_danger_bg if danger else COLORS.status_warn_bg
     fg = COLORS.status_danger_fg if danger else COLORS.status_warn_fg
     radius = min(RADII.pill, icon.width() // 2, icon.height() // 2)
-    icon.setStyleSheet(f"background-color: {bg}; border: none; border-radius: {radius}px;")
+    icon.setStyleSheet(f"background-color: {bg}; border: none; border-radius: {radius}px;")  # qss-exempt: 提示图标动态底色与圆角
     icon.setPixmap(render_vector_pixmap("error", 18, fg, stroke_width=1.8))
     repolish(heading, textTone="danger" if danger else "warn")
 

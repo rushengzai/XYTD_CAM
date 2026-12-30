@@ -296,7 +296,7 @@ class DiagnosticCenter(BaseToolDialog):
         self.finalize_window(680, 620, min_w=540, min_h=460)
 
     def on_theme_changed(self, _theme):
-        self.records.setStyleSheet("QListWidget::item { background: transparent; border: none; padding: 0px; }")
+        self.records.setStyleSheet("QListWidget::item { background: transparent; border: none; padding: 0px; }")  # qss-exempt: 记录列表项清除默认边距与边框
         self.records.viewport().update()
 
     def reload(self):

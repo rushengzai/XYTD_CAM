@@ -192,7 +192,7 @@ class SegmentedControl(QFrame):
             color_hex = lerp_color(COLORS.text_secondary, COLORS.brand_fg, overlap).name()
             if self._btn_color_cache[idx] != color_hex:
                 self._btn_color_cache[idx] = color_hex
-                btn.setStyleSheet(f"color: {color_hex};")
+                btn.setStyleSheet(f"color: {color_hex};")  # qss-exempt: 分段按钮动态文字色
 
     def _on_slide_step(self, value: object) -> None:
         if isinstance(value, QRectF):
@@ -332,7 +332,7 @@ class ToggleOptionRow(QFrame):
         text_col = QVBoxLayout()
         text_col.setContentsMargins(0, 0, 0, 0); text_col.setSpacing(2)
         self._title = QLabel(title, self)
-        self._title.setStyleSheet(f"font-weight: 600; color: {COLORS.text_primary}; background: transparent;")
+        self._title.setStyleSheet(f"font-weight: 600; color: {COLORS.text_primary}; background: transparent;")  # qss-exempt: 标题初始字重与主题色
         text_col.addWidget(self._title)
         self._sub: Optional[QLabel] = QLabel(subtitle, self) if subtitle else None
         if self._sub is not None:
@@ -406,9 +406,9 @@ class ToggleOptionRow(QFrame):
         self._sync_bg(animate=False)
 
     def _refresh_text_styles(self) -> None:
-        self._title.setStyleSheet(f"font-weight: 600; color: {COLORS.text_primary if self._enabled else COLORS.text_muted}; background: transparent;")
+        self._title.setStyleSheet(f"font-weight: 600; color: {COLORS.text_primary if self._enabled else COLORS.text_muted}; background: transparent;")  # qss-exempt: 标题随启用状态变色
         if self._sub is not None:
-            self._sub.setStyleSheet(f"color: {COLORS.text_secondary if self._enabled else COLORS.text_muted}; background: transparent;")
+            self._sub.setStyleSheet(f"color: {COLORS.text_secondary if self._enabled else COLORS.text_muted}; background: transparent;")  # qss-exempt: 副标题随启用状态变色
 
     def _refresh(self, *, animate: bool = True) -> None:
         self._switch.set_checked(self._checked, animate=animate)

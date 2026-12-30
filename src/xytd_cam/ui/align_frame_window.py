@@ -621,7 +621,7 @@ class AlignFrameWindow(BaseToolDialog):
                 color = COLORS.brand_fg if all_aligned else COLORS.text_secondary
                 role, weight = "mono", 600
             repolish(lbl, role=role)
-            lbl.setStyleSheet(
+            lbl.setStyleSheet(  # qss-exempt: 对位数值动态颜色与字重
                 f"color: {color}; font-family: '{FONTS.mono}', '{FONTS.ui}';"
                 f"font-weight: {weight}; background: transparent;"
             )

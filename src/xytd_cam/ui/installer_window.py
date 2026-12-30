@@ -491,7 +491,7 @@ class InstallerWindow(BaseToolDialog):
 
     def _refresh_theme_styles(self) -> None:
         radius = min(RADII.pill, self.progress_bar.height() // 2)
-        self.progress_bar.setStyleSheet(
+        self.progress_bar.setStyleSheet(  # qss-exempt: 安装进度条局部配色与圆角
             f"QProgressBar {{ background-color: {COLORS.bg_subtle}; border: none;"
             f"border-radius: {radius}px; padding: 1px; }}"
             f"QProgressBar::chunk {{ background-color: {COLORS.brand_primary}; border-radius: {radius - 1}px; }}"

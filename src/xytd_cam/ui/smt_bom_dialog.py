@@ -119,7 +119,7 @@ class SmtBomDialog(BaseToolDialog):
                 background: {COLORS.bg_subtle}; color: {COLORS.text_secondary};
                 padding: {SPACING.xs}px; border: none; }}
             QHeaderView::section:horizontal {{ font-weight: 600; }}
-        """)
+        """)  # qss-exempt: 物料表单元格选中色与网格样式
 
     def _load(self):
         self.sheet = self.sheets[self.combo.currentIndex()]

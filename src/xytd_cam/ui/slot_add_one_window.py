@@ -337,7 +337,7 @@ class SlotAddOneWindow(DrillConfirmMixin, BaseToolDialog):
             result = None
             if tool.changed:
                 result = QLabel(f"→ {tool.new_drill_size_um} µm", row_w)
-                result.setStyleSheet(
+                result.setStyleSheet(  # qss-exempt: 结果数值等宽字体与主题色
                     f"color: {COLORS.brand_fg}; font-family: '{FONTS.mono}', monospace; "
                     "font-weight: 700; background: transparent; border: none;"
                 )

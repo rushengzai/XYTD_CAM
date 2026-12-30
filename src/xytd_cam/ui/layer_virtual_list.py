@@ -355,7 +355,7 @@ class _VirtualLayerListView(QListView):
         get_theme_manager().subscribe(self, "_on_theme_changed")
 
     def _apply_chrome_style(self) -> None:
-        self.setStyleSheet(
+        self.setStyleSheet(  # qss-exempt: 虚拟列表顶部分隔线与滚动样式
             f"QListView {{ background-color: transparent; border: none; "
             f"border-top: 1px solid {COLORS.hairline}; border-radius: 0px; "
             f"outline: none; padding: 6px 0px 2px 0px; }}"

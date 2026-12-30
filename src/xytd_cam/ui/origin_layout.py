@@ -129,7 +129,7 @@ class _LegendChip(QFrame):
 
     def refresh_theme(self):
         fg = COLORS.status_warn_fg if self._tone == "warn" else COLORS.brand_fg
-        self._text.setStyleSheet(f"color: {fg}; font-weight: 600; background: transparent;")
+        self._text.setStyleSheet(f"color: {fg}; font-weight: 600; background: transparent;")  # qss-exempt: 色块文字动态前景色
         self._swatch.update()
         self.update()
 

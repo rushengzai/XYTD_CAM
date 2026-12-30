@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, Set, Tuple
 if __package__:
-    from . import release_evidence, sync_docs
+    from . import release_evidence, release_ui_guardrails, sync_docs
     from .release_imports import (
         DEV_ONLY_PREVIEW_UI, RUNNER_UI, check_runner_analysis, import_names,
         preview_exclusion_failures, runner_import_failures,
@@ -35,7 +35,7 @@ if __package__:
         core_no_tool_hardcode_failures, no_private_reexports_failures,
     )
 else:
-    import release_evidence, sync_docs
+    import release_evidence, release_ui_guardrails, sync_docs
     from release_imports import (
         DEV_ONLY_PREVIEW_UI, RUNNER_UI, check_runner_analysis, import_names,
         preview_exclusion_failures, runner_import_failures,
@@ -369,6 +369,21 @@ def check_no_private_reexports(root: Path) -> CheckResult:
     return CheckResult("no_private_reexports", not failures, "\n".join(failures) or "未发现显式私有符号透传")
 
 
+def check_ui_structure(root: Path) -> CheckResult:
+    failures = release_ui_guardrails.ui_structure_failures(root, enforce_subpackages=False)
+    return CheckResult("ui_structure", not failures, "\n".join(failures) or "UI 目录结构和子包依赖方向正确")
+
+
+def check_ui_inline_qss(root: Path) -> CheckResult:
+    failures = release_ui_guardrails.ui_inline_qss_failures(root)
+    return CheckResult("ui_inline_qss", not failures, "\n".join(failures) or "内联 QSS 均符合豁免规则和数量上限")
+
+
+def check_ui_hardcoded_colors(root: Path) -> CheckResult:
+    failures = release_ui_guardrails.ui_hardcoded_colors_failures(root)
+    return CheckResult("ui_hardcoded_colors", not failures, "\n".join(failures) or "UI 无未豁免的硬编码色值")
+
+
 def check_code_guardrails(root: Path) -> CheckResult:
     failures = []
     for path in sorted((root / "src").rglob("*.py")):
@@ -604,7 +619,8 @@ def run_checks(root: Path, *, check_dist: bool = False, strict_git: bool = False
                 check_rpc_contracts_sync(root), check_code_guardrails(root),
                 check_core_allowlist(root), check_core_no_tool_hardcode(root),
                 check_layer_boundaries(root), check_contracts_dataclass(root),
-                check_no_private_reexports(root)]
+                check_no_private_reexports(root), check_ui_structure(root),
+                check_ui_inline_qss(root), check_ui_hardcoded_colors(root)]
         if not skip_static and (root / "pyproject.toml").is_file():
             checks.append(check_static_analysis(root, fast=fast))
         return checks

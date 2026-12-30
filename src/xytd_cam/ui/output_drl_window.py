@@ -267,7 +267,7 @@ class OutputDrlWindow(_DrlLayout, _DrlSelection, BaseToolDialog):
     def _refresh_preview_style(self, *, has_selection: Optional[bool] = None) -> None:
         active = bool(self._selected) if has_selection is None else bool(has_selection)
         if active:
-            self.preview_label.setStyleSheet("font-weight: 600; background: transparent;")
+            self.preview_label.setStyleSheet("font-weight: 600; background: transparent;")  # qss-exempt: 预览标签条件加粗
         else:
             self.preview_label.setStyleSheet("background: transparent;")
 

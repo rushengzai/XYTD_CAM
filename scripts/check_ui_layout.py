@@ -12,38 +12,18 @@ import re
 import shutil
 import sys
 import tempfile
-import tokenize
 from unittest.mock import patch
 from uuid import uuid4
+
+if __package__:
+    from .release_ui_guardrails import HEX, token_warnings
+else:
+    from release_ui_guardrails import HEX, token_warnings
 
 
 ROOT = Path(__file__).resolve().parents[1]
 UI = ROOT / "src" / "xytd_cam" / "ui"
-EXCLUDED = {"tokens.py", "theme_palette.py", "liquid_theme.py", "vector_icons.py", "icon_paint.py"}
-HEX = re.compile(r"#(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{3})(?![a-zA-Z0-9_])")
 TOOLS = ("line_check", "makedwg", "output_drl", "output_gerber", "drill_resize", "fengbian_pnl")
-
-
-def token_warnings(directory: Path) -> list[dict]:
-    """只统计字符串和 f-string 正文，豁免标记必须来自同一物理行的注释。"""
-    warnings = []
-    if not directory.is_dir():
-        raise ValueError(f"找不到 UI 源码目录 {directory}")
-    for path in sorted(directory.glob("*.py")):
-        if path.name in EXCLUDED:
-            continue
-        with path.open("rb") as stream:
-            tokens = list(tokenize.tokenize(stream.readline))
-        exempt = {t.start[0] for t in tokens
-                  if t.type == tokenize.COMMENT and t.string.startswith("# token-exempt:")}
-        for token in tokens:
-            if token.type not in (tokenize.STRING, tokenize.FSTRING_MIDDLE):
-                continue
-            for line, content in enumerate(token.string.split("\n"), token.start[0]):
-                if line not in exempt:
-                    warnings.extend({"file": path.name, "line": line, "color": color}
-                                    for color in HEX.findall(content))
-    return warnings
 
 
 def _luminance(color: str) -> float:

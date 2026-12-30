@@ -50,7 +50,7 @@ def table_theme(view):
         QTreeView {{ selection-background-color: {COLORS.bg_selected}; selection-color: {COLORS.brand_fg}; }}
         QTreeView::item {{ min-height: {SPACING.lg * 2}px; }}
         QTreeView[unitEditor="true"]::item:hover {{ background: {COLORS.bg_surface}; }}
-    """)
+    """)  # qss-exempt: 规则表格与树视图局部网格样式
 
 
 def _describe(row):
