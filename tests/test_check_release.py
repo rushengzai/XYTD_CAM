@@ -218,10 +218,10 @@ class CheckReleaseTests(_ReleasePolicyCases, unittest.TestCase):
 
     def test_ui_layout_gate_and_fast_mode(self):
         names = ("forbidden_terms version_sync import_cycles runner_no_qt hiddenimports_sync readme_links "
-                 "rpc_contracts_sync code_guardrails core_allowlist layer_boundaries contracts_dataclass "
+                 "rpc_contracts_sync code_guardrails core_allowlist core_no_tool_hardcode layer_boundaries contracts_dataclass "
                  "no_private_reexports static_analysis unit_tests ui_layout").split()
         with patch.multiple(check_release, **{"check_" + k: lambda root, n=k, **kwargs: n for k in names}):
-            for options, end in (({}, 15), ({"skip_ui": True}, 14), ({"skip_tests": True}, 13), ({"fast": True}, 14)):
+            for options, end in (({}, 16), ({"skip_ui": True}, 15), ({"skip_tests": True}, 14), ({"fast": True}, 15)):
                 self.assertEqual(check_release.run_checks(ROOT, **options), tuple(names[:end]))
             self.assertEqual(check_release.run_checks(ROOT, skip_static=True),
                              tuple(name for name in names if name != "static_analysis"))
@@ -271,7 +271,8 @@ class CheckReleaseTests(_ReleasePolicyCases, unittest.TestCase):
     def test_static_checks_pass_on_real_repo(self):
         for check in (check_forbidden_terms, check_version_sync, check_runner_no_qt,
                       check_hiddenimports_sync, check_readme_links, check_release.check_layer_boundaries,
-                      check_release.check_core_allowlist, check_release.check_contracts_dataclass,
+                      check_release.check_core_allowlist, check_release.check_core_no_tool_hardcode,
+                      check_release.check_contracts_dataclass,
                       check_release.check_no_private_reexports):
             with self.subTest(check=check.__name__):
                 result = check(ROOT)
@@ -515,6 +516,36 @@ class CheckReleaseTests(_ReleasePolicyCases, unittest.TestCase):
                     self.assertIn(name, result.detail)
                     self.assertIn("禁止向 src/xytd_cam/core/ 放入业务模块，请归入 src/xytd_cam/modules/ 或对应领域子包",
                                   result.detail)
+
+    def test_core_no_tool_hardcode_allows_generic_contracts_and_unregistered_strings(self):
+        with check_release.scratch_dir(ROOT) as root:
+            source = root / "src/xytd_cam/core/item.py"
+            source.parent.mkdir(parents=True)
+            source.write_text("from xytd_cam.contracts import TOOL_SPECS, GenesisConnectionStatus, get_rpc_policy\n"
+                              "from ..contracts import RpcToolPolicy\n"
+                              "# 'output_drl'\nprofile = 'line_context'\n", encoding="utf-8")
+            result = check_release.check_core_no_tool_hardcode(root)
+            self.assertTrue(result.ok, result.detail)
+
+    def test_core_no_tool_hardcode_reports_nested_imports_and_registered_literals(self):
+        with check_release.scratch_dir(ROOT) as root:
+            source = root / "src/xytd_cam/core/item.py"
+            source.parent.mkdir(parents=True)
+            for statement, symbol in (
+                ("from xytd_cam.contracts import MakeDwgContext as C", "MakeDwgContext"),
+                ("from ..contracts import OriginRequest", "OriginRequest"),
+                ("from ..contracts.origin import OriginResult", "OriginResult"),
+                ("from xytd_cam.contracts import *", "contracts.*"),
+                ("return tool == 'output_drl'", "output_drl"),
+                ("return tool in {'select_pad', 'other'}", "select_pad"),
+                ("return 'fengbian_set'", "fengbian_set"),
+            ):
+                with self.subTest(statement=statement):
+                    source.write_text(f"def load():\n    {statement}\n", encoding="utf-8")
+                    result = check_release.check_core_no_tool_hardcode(root)
+                    self.assertFalse(result.ok)
+                    self.assertIn("core/item.py:2", result.detail)
+                    self.assertIn(symbol, result.detail)
 
     def test_layer_boundaries_resolve_relative_and_nested_imports(self):
         with check_release.scratch_dir(ROOT) as root:

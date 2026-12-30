@@ -17,10 +17,8 @@ from xytd_cam.core.genesis_session import EditorChanged
 from xytd_cam.core.gateway_client import GatewayClient
 from xytd_cam.core.diagnostic_trace import note_gateway, note_request, note_result, observe_call
 from xytd_cam.core.rpc_codec import decode_response, encode_request
-from xytd_cam.contracts import (
-    TOOL_SPECS, AddMarkSmtContext, AlignFrameContext, MakeDwgContext, OriginContext,
-    OutputDrlContext, OutputDrlRequest,
-)
+from xytd_cam import contracts
+from xytd_cam.contracts import TOOL_SPECS, get_rpc_policy
 
 
 if TYPE_CHECKING:
@@ -30,13 +28,11 @@ if TYPE_CHECKING:
 class RpcServiceProxy:
     if TYPE_CHECKING:
         _interactive: bool
-        _context: OutputDrlContext | None
 
     def __init__(self, tool_id, bridge, allowed_actions):
         self._tool_id = tool_id
         self._bridge = bridge
         self._actions = allowed_actions
-        self._editor_token: str | tuple[str, str | None] = ""
         self._job_scope: JobScope | None = None
 
     def _job_options(self):
@@ -57,50 +53,34 @@ class RpcServiceProxy:
         with self._bridge._lock:
             self._job_scope = JobScope.discover_locked(self._bridge._gateway, self._bridge._directory(), job, step)
 
+    def _before_call(self, action, kwargs):
+        """在查找 Runner 前校验调用并作废旧凭证。"""
+
     def _prepare_target(self, action, args, kwargs, directory, confirmation):
         if TYPE_CHECKING:
             assert self._job_scope is not None
         candidate, route, live = self._job_scope.prepare(
             self._bridge._gateway, directory, self._tool_id, action, args, kwargs,
             confirming=confirmation is not None)
-        if isinstance(self, _DrawingRpcProxy) and action == "load_context":
-            kwargs["expected_editor"] = candidate.job, candidate.step
-        if isinstance(self, _OutputDrlRpcProxy) and action != "load_context":
-            item = args[0] if args else kwargs.get("request")
-            self._check_drill(action, item, confirmation, live, kwargs)
-        if self._tool_id in ("select_pad", "delete_plus_layers") and action != "load_context":
-            from xytd_cam.contracts import OriginRequest
-
-            item = args[0] if args else kwargs.get("request")
-            if (not isinstance(item, OriginRequest) or item.action != self._tool_id
-                    or item.step.casefold() != candidate.step.casefold()):
-                raise RuntimeError("请求与本窗口加载的活动页不符，请刷新。")
-            if self._tool_id == "delete_plus_layers" and action == "run" and item.confirmed:
-                if not self._editor_token or self._editor_token != (item.token, candidate.group):
-                    raise RuntimeError("删层预览已失效，请重新预览并确认。")
-                self._editor_token = ""
+        self._prepare_proxy_target(action, args, kwargs, candidate, live, confirmation)
         kwargs["_job_scope"] = route
         return candidate, route[0], live
+
+    def _prepare_proxy_target(self, action, args, kwargs, candidate, live, confirmation):
+        """在工单定位后、编码前检查请求并补充参数。"""
 
     def _accept_target(self, candidate, action, result, selected, live, confirmation, directory):
         source = candidate.step
         if not candidate.accept(self._tool_id, action, result, selected):
             return
-        if isinstance(self, _OutputDrlRpcProxy):
-            if action == "load_context":
-                if not isinstance(result, OutputDrlContext):
-                    raise RuntimeError("钻带加载回执无效，请刷新。")
-                if source != candidate.step:
-                    self._confirm_source(candidate, result, source, directory)
-                self._context = result
-            elif action == "run":
-                if getattr(result, "requires_refresh", True):
-                    self._context = None
-                elif confirmation and live.step == candidate.step:
-                    self._conflict = None
-        if action == "preview" and getattr(result, "ok", False) and getattr(result, "token", ""):
-            self._editor_token = result.token, candidate.group
+        self._accept_proxy_target(candidate, action, result, source, live, confirmation, directory)
         self._job_scope = candidate
+
+    def _accept_proxy_target(self, candidate, action, result, source, live, confirmation, directory):
+        """在目标接受回执后、提交窗口作用域前更新工具状态。"""
+
+    def _on_call_failed(self, action, created):
+        """在请求准备或交换失败后按请求创建状态清理凭证。"""
 
     def __dir__(self):
         return sorted(set(super().__dir__()).union(self._actions))
@@ -123,78 +103,9 @@ class RpcServiceProxy:
         return invoke
 
 
-class _DrawingRpcProxy(RpcServiceProxy):
-    @property
-    def drawing_step_locked(self) -> bool:
-        return bool(self._job_scope and self._job_scope.locked)
-
-    def _select_drawing_step(self, context: MakeDwgContext) -> None:
-        scope = self._job_scope
-        if scope and scope.loaded and context.job.casefold() == scope.job.casefold() and context.step in context.steps:
-            scope.select(context.step)
-
-
-class _OutputDrlRpcProxy(RpcServiceProxy):
-    """选层与导出分属两次 Runner 调用，保留本窗口最近一次成功加载的矩阵。"""
-
-    _context: Optional[OutputDrlContext] = None
-    _conflict: tuple[str, str] | None = None
-
-    @property
-    def drill_step_conflict(self) -> tuple[str, str] | None:
-        return self._conflict
-
-    def run_confirmed_drill(self, request: OutputDrlRequest, conflict: tuple[str, str]):
-        """确认只在本窗使用，不能通过 RPC 请求中的同名字段代替。"""
-        if not self._interactive or conflict is None:
-            raise RuntimeError("未取得本窗口的钻带确认，请刷新。")
-        return self._bridge._call(self._tool_id, "run", (request,), {}, owner=self, confirmation=conflict)
-
-    def _confirm_source(self, candidate, context, source, directory):
-        from .genesis_session import resolve_context
-
-        live = resolve_context(self._bridge._gateway, directory)
-        if (live.instance != candidate.instance or live.job != candidate.job
-                or live.step not in (source, candidate.step)):
-            raise RuntimeError("核对钻带期间活动页已变化，未清孔，请刷新。")
-        if live.step == candidate.step:
-            return
-        if not self._interactive or sum(n.casefold() == source.casefold() for n in context.steps) != 1:
-            raise RuntimeError(f"当前页「{source}」与钻带 Step「{candidate.step}」不一致，请刷新。")
-        self._conflict = source, candidate.step
-        self._conflict_view = live.view
-
-    def _check_drill(self, action, item, confirmation, live, kwargs):
-        if (self._context is None or not isinstance(item, OutputDrlRequest)
-                or sum(n.casefold() == item.step.casefold() for n in self._context.steps) != 1):
-            raise RuntimeError("未在本窗口加载所选钻带 Step，请刷新。")
-        if action == "empty_drill_layers":
-            return
-        if confirmation is not self._conflict:
-            raise RuntimeError("钻带确认已过期，请重新确认。")
-        if confirmation is not None:
-            if TYPE_CHECKING:
-                assert self._job_scope is not None
-            if (live.job != self._job_scope.job or live.step not in confirmation
-                    or item.step != confirmation[1] or live.view != self._conflict_view):
-                raise RuntimeError("钻带确认期间活动页已变化，未清孔，请刷新。")
-            self._conflict = confirmation[0], confirmation[1]
-            kwargs["confirmed_source_step"] = confirmation[0]
-        kwargs["expected_layer_types"] = self._layer_types(item)
-
-    def _layer_types(self, request: OutputDrlRequest):
-        if TYPE_CHECKING:
-            assert self._context is not None
-        types = {layer.name: layer.layer_type for layer in self._context.layers}
-        return {name: types.get(name, "") for name in request.layers}
-
-
 _RUNNER_NAME = "XYTD_Runner"
 _RPC_LOCK = threading.Lock()
 _QUERY_ACTIONS = {"load_context", "load_tools", "empty_drill_layers"}
-_PAGE_CONTEXTS = {"makedwg": MakeDwgContext, "makedwg_smt": MakeDwgContext,
-                  "add_mark_smt": AddMarkSmtContext, "align_frame": AlignFrameContext,
-                  "output_drl": OutputDrlContext}
 _LINE_CONTEXT_HINTS = {
     8008: "请在 Genesis 中打开目标 Step 编辑页，再点「重试 / 刷新」。若已打开，请核对 display_get_conf 命令支持。",
     10004: "请检查 Genesis 是否忙或有未关闭的弹窗。若持续失败，请核对启动脚本是否支持直接运行 Runner EXE。",
@@ -349,13 +260,8 @@ class GenesisRpcBridge:
             context = action == "load_context"
             if "_job_scope" in (kwargs or {}):
                 raise RpcError("protocol_error", "工单只能从工作台清单选择。")
-            drill = isinstance(owner, _OutputDrlRpcProxy)
-            if tool_id == "output_drl" and "confirmed_source_step" in (kwargs or {}):
-                raise RpcError("protocol_error", "钻带确认仅限本次窗口操作。")
-            if drill and context:
-                owner._conflict = owner._context = None
-            if context or action == "preview":
-                owner._editor_token = ""
+            owner._before_call(action, kwargs)
+            policy = get_rpc_policy(tool_id)
             runner = self._runner_finder()
             if runner is None:
                 raise RpcError("runner_missing", RpcError._MESSAGES["runner_missing"])
@@ -376,7 +282,7 @@ class GenesisRpcBridge:
             created = False
             try:
                 if timeout is None:
-                    use_query_timeout = action in _QUERY_ACTIONS and not (context and tool_id == "drill_resize")
+                    use_query_timeout = action in _QUERY_ACTIONS and not (context and policy.query_uses_action_timeout)
                     timeout = self._query_timeout if use_query_timeout else self._action_timeout
                 if owner._job_scope is None:
                     from .job_scope import JobScope
@@ -397,12 +303,12 @@ class GenesisRpcBridge:
                 except (OSError, ValueError, RecursionError) as exc:
                     raise RpcError("protocol_error", f"无法写入 RPC 请求：{exc}") from exc
                 note_request(request, runner, self._gateway)
-                line_context = context and tool_id in ("line_check", "analyze_width_spacing")
+                line_context = context and policy.gateway_hint_profile == "line_context"
                 # 显式目标会在 Runner 内打开并核实编辑组，不对切组操作重发或复用默认组。
                 result = self._exchange(runner, request, response, timeout,
                                         line_context=line_context, session_id=session_id)
-                kind = OriginContext if tool_id in ("select_pad", "delete_plus_layers") else _PAGE_CONTEXTS.get(tool_id)
-                if context and kind and not isinstance(result, kind):
+                if (context and policy.context_type_name
+                        and not isinstance(result, getattr(contracts, policy.context_type_name))):
                     raise RpcError("protocol_error", "加载回执类型与工具不符，请刷新。")
                 owner._accept_target(candidate, action, result, selected, live, confirmation, directory)
                 note_result(result)
@@ -413,9 +319,7 @@ class GenesisRpcBridge:
                 if (scope and not scope.loaded and scope.source != "manual"
                         and (not created or isinstance(exc.__cause__, EditorChanged))):
                     owner._job_scope = None
-                if drill and action == "run" and created:
-                    owner._context = None
-                owner._editor_token = ""
+                owner._on_call_failed(action, created)
                 if not isinstance(exc, RpcError):
                     raise RpcError("gateway_busy", str(exc)) from exc
                 raise
@@ -477,9 +381,7 @@ def create_rpc_service(tool_id: str, bridge: GenesisRpcBridge, *, interactive: b
     spec = TOOL_SPECS.get(tool_id)
     if spec is None:
         raise ValueError(f"未知的 RPC 工具：{tool_id}")
-    proxy = _OutputDrlRpcProxy if tool_id == "output_drl" else RpcServiceProxy
-    if _PAGE_CONTEXTS.get(tool_id) is MakeDwgContext:
-        proxy = _DrawingRpcProxy
+    proxy = get_rpc_policy(tool_id).resolve_proxy_class() or RpcServiceProxy
     service = proxy(tool_id, bridge, spec.actions)
     service._interactive = interactive
     return service

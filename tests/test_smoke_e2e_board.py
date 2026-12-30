@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import patch
 
 from scripts import check_release, smoke_e2e_board as smoke
-from xytd_cam.core.job_scope import _READONLY_LOAD_TOOLS
+from xytd_cam.contracts import get_rpc_policy
 
 
 class BoardSmokeTests(unittest.TestCase):
@@ -38,7 +38,7 @@ class BoardSmokeTests(unittest.TestCase):
                          ["copy_edit", "output_dxf", "output_gerber"])
         for route in routes:
             self.assertEqual(route["job"], "demo_board")
-            if route["action"] == "load_context" and route["tool"] in _READONLY_LOAD_TOOLS:
+            if route["action"] == "load_context" and get_rpc_policy(route["tool"]).readonly_load:
                 self.assertEqual((route["mode"], route["open_entity"]), ("readonly_entity", 0))
             else:
                 self.assertEqual(route["mode"], "editor")

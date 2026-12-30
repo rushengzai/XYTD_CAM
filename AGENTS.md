@@ -10,9 +10,10 @@
 
 ## 架构分层与门禁铁律
 
-- 职责分层为 `contracts/` ← `core/` ← `modules/` ← `ui/`，下列四项由 [check_release.py](scripts/check_release.py) 强制检查。
+- 职责分层为 `contracts/` ← `core/` ← `modules/` ← `ui/`，下列五项由 [check_release.py](scripts/check_release.py) 强制检查。
 - `contracts/` 统一共享 DTO、工具登记和版本。`contracts_dataclass` 要求显式 `@dataclass(frozen=True)`，仅 `ToolSpec` 保留 NamedTuple 解包接口。
 - `core/` 只放基础设施。`core_allowlist` 核对 [16 个模块及包入口](scripts/release_guardrails.py)，不得放入业务文件。
+- `core_no_tool_hardcode` 禁止底座直接导入具体业务 Context、Request、Result 或写死已注册工具 ID。工具策略在 [tools.py](src/xytd_cam/contracts/tools.py) 登记，专属代理放在 [rpc_proxies.py](src/xytd_cam/modules/rpc_proxies.py)。
 - `modules/` 按[六大领域子包](docs/context/MAP.md#源码与入口)与单工具服务组织工艺逻辑。
 - `ui/` 承载窗体、视觉、动效和交互，复用已有契约与服务。
 - `layer_boundaries` 禁止前三层导入 UI 或 Qt，契约层和底座也不得导入业务层，含函数内及类型检查分支。
@@ -34,5 +35,5 @@
 
 ## 验证与交付
 
-- 在仓库根目录运行单测（建议设独立偏好路径避免改写本机主题配置）：`$env:PYTHONPATH="src"; $env:XYTD_THEME_PREFS_PATH="$env:TEMP\xytd_test_prefs.json"; .venv312\Scripts\python.exe -m unittest discover -s tests`，日常开发可先跑快速门禁 `.venv312\Scripts\python.exe scripts/check_release.py --fast`（静态 12 项 + 核心/改动相关测试，≤ 30s），提交与交付前运行完整发布检查 `.venv312\Scripts\python.exe scripts/check_release.py`（默认包含 `ui_layout` 离屏巡检，纯后端验证可加 `--skip-ui`；提交前另由 `.githooks/pre-commit` 执行 `scripts/lint.py` 源码 800 行软告警 / 1000 行硬上限、测试 1000/1500 行、单函数 90 行软告警 / 180 行硬上限及格式校验，例外见[提交检查](docs/context/RUNBOOK.md#提交检查)）。发版时使用 `--check-dist --build-record <构建记录文件> --strict-git`，并按 [实机清单](specs/release_checklist.md) 与 `scripts/smoke_e2e_board.py` 验证受影响项及跨工具核心流程。
+- 在仓库根目录运行单测（建议设独立偏好路径避免改写本机主题配置）：`$env:PYTHONPATH="src"; $env:XYTD_THEME_PREFS_PATH="$env:TEMP\xytd_test_prefs.json"; .venv312\Scripts\python.exe -m unittest discover -s tests`，日常开发可先跑快速门禁 `.venv312\Scripts\python.exe scripts/check_release.py --fast`（静态 13 项及 `static_analysis` + 核心/改动相关测试，≤ 30s），提交与交付前运行完整发布检查 `.venv312\Scripts\python.exe scripts/check_release.py`（默认包含 `ui_layout` 离屏巡检，纯后端验证可加 `--skip-ui`；提交前另由 `.githooks/pre-commit` 执行 `scripts/lint.py` 源码 800 行软告警 / 1000 行硬上限、测试 1000/1500 行、单函数 90 行软告警 / 180 行硬上限及格式校验，例外见[提交检查](docs/context/RUNBOOK.md#提交检查)）。发版时使用 `--check-dist --build-record <构建记录文件> --strict-git`，并按 [实机清单](specs/release_checklist.md) 与 `scripts/smoke_e2e_board.py` 验证受影响项及跨工具核心流程。
 - 文档变更另查本次改动及直接关联的相对路径、标题锚点和迁移内容。改动工具表时按 `tool_id` 逐项对照版本。交付时说明新建、修改、沿用的文件、实际检查结果和未核实项。

@@ -9,7 +9,7 @@ from xytd_cam import contracts
 RPC_PROTOCOL_VERSION = 1
 
 _HINTS_CACHE: dict[type, dict[str, Any]] = {}
-_LOCAL_TYPES = ("_", "Dock", "GenesisConnection", "Install", "Recorder")
+_LOCAL_TYPES = ("_", "Dock", "GenesisConnection", "Install", "Recorder", "RpcToolPolicy")
 _DATACLASSES = {
     name: cls for name, cls in vars(contracts).items()
     if isinstance(cls, type) and cls.__module__.startswith("xytd_cam.contracts")

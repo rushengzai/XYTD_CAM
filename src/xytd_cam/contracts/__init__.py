@@ -37,4 +37,5 @@ from .tools import (
     DockToolItem, GenesisConnectionStatus, DockLaunchResult, InstallerContext, InstallRequest,
     InstallResult, RecorderContext, RecorderNote, RecorderSnapshot, RecorderExportRequest,
     RecorderExportResult, ToolSpec, GEOMETRY_TOOLS, OPERATION_TOOLS, TOOL_SPECS,
+    RpcToolPolicy, RPC_TOOL_POLICIES, get_rpc_policy,
 )

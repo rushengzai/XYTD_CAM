@@ -29,7 +29,7 @@ if __package__:
         _call_guardrail_failures,
         _ORIGIN_SOURCES, _protocol_failures, _walk_guardrail_nodes,
         contracts_dataclass_failures, core_allowlist_failures, layer_boundary_failures,
-        no_private_reexports_failures,
+        core_no_tool_hardcode_failures, no_private_reexports_failures,
     )
 else:
     import release_evidence, sync_docs
@@ -41,7 +41,7 @@ else:
         _call_guardrail_failures,
         _ORIGIN_SOURCES, _protocol_failures, _walk_guardrail_nodes,
         contracts_dataclass_failures, core_allowlist_failures, layer_boundary_failures,
-        no_private_reexports_failures,
+        core_no_tool_hardcode_failures, no_private_reexports_failures,
     )
 
 
@@ -342,6 +342,11 @@ def check_core_allowlist(root: Path) -> CheckResult:
     return CheckResult("core_allowlist", not failures, "\n".join(failures) or "core 目录与基础设施清单一致")
 
 
+def check_core_no_tool_hardcode(root: Path) -> CheckResult:
+    failures = core_no_tool_hardcode_failures(root)
+    return CheckResult("core_no_tool_hardcode", not failures, "\n".join(failures) or "core 无工具 ID 硬编码和业务 DTO 导入")
+
+
 def check_layer_boundaries(root: Path) -> CheckResult:
     failures = layer_boundary_failures(root)
     return CheckResult("layer_boundaries", not failures, "\n".join(failures) or "核心、业务与契约层依赖方向正确")
@@ -590,7 +595,8 @@ def run_checks(root: Path, *, check_dist: bool = False, strict_git: bool = False
         checks = [check_forbidden_terms(root), check_version_sync(root), check_import_cycles(root),
                 check_runner_no_qt(root), check_hiddenimports_sync(root), check_readme_links(root),
                 check_rpc_contracts_sync(root), check_code_guardrails(root),
-                check_core_allowlist(root), check_layer_boundaries(root), check_contracts_dataclass(root),
+                check_core_allowlist(root), check_core_no_tool_hardcode(root),
+                check_layer_boundaries(root), check_contracts_dataclass(root),
                 check_no_private_reexports(root)]
         if not skip_static and (root / "pyproject.toml").is_file():
             checks.append(check_static_analysis(root, fast=fast))

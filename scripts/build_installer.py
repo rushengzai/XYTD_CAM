@@ -99,7 +99,7 @@ modules = (
     'drl.machine_runtime', 'drl.basics', 'drl.registration', 'drl.selection', 'drl.measured',
     'drl.compare', 'drl.verify', 'drl.verify_tools', 'drl.review', 'drl.delivery',
     'makedwg.rules', 'makedwg.layout', 'makedwg.frame_geometry', 'makedwg.frame_inspection', 'makedwg.smt_bom',
-    'export_format', 'char_geometry', 'char_layout',
+    'rpc_proxies', 'export_format', 'char_geometry', 'char_layout',
     'makedwg.drawing', 'dock', 'makedwg.service', 'makedwg.publish', 'fengbian', 'endhole', 'output_tgz',
     'fengbian_fill', 'output_dxf', 'output_gerber', 'align_frame', 'align_frame_geometry',
     'add_mark_smt', 'stretch_edge', 'char_edit', 'gold_area', 'slot_add_one', 'delete_dup_hole',

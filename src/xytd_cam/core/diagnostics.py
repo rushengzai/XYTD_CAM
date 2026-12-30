@@ -17,6 +17,8 @@ from pathlib import Path
 from typing import Dict, Optional, Tuple, cast
 from zipfile import ZIP_DEFLATED, ZipFile
 
+from xytd_cam.contracts import get_rpc_policy
+
 from .diagnostic_trace import recent_actions, runner_details, stack_lines
 from .logging_utils import active_log_directory
 
@@ -421,7 +423,9 @@ def _drl_export_summary(report):
     message = report.get("message", "")
     grades = ("【确认异常】", "【待人工复核】")
     if not message.startswith(grades) or not (
-        report.get("tool") == "导出钻带" or any(c.get("tool") == "output_drl" for c in report.get("calls", []))
+        report.get("tool") == "导出钻带" or any(
+            get_rpc_policy(str(c.get("tool") or "")).diagnostic_profile == "drl" for c in report.get("calls", [])
+        )
     ):
         return report
 

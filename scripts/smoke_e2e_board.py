@@ -15,12 +15,11 @@ if __name__ == "__main__":
 from xytd_cam.core.genesis_client import GenesisClient
 from xytd_cam.core.genesis_session import EditorGroup, ResolvedContext
 from xytd_cam.core.genesis_session import GenesisInstance
-from xytd_cam.core.job_scope import _READONLY_LOAD_TOOLS
 from xytd_cam.core.rpc_bridge import create_rpc_service
 from xytd_cam.core.rpc_codec import decode_request, encode_request
 from xytd_cam.core.job_scope import bind_runner_job
 from xytd_cam.contracts import (
-    TOOL_SPECS, DxfLayerOption, GerberLayerOption, LayerMeta, OriginRequest,
+    TOOL_SPECS, get_rpc_policy, DxfLayerOption, GerberLayerOption, LayerMeta, OriginRequest,
     OutputDxfRequest, OutputGerberRequest,
 )
 
@@ -217,7 +216,7 @@ class OfflineBridge:
         route = kwargs.pop("_job_scope")
         target = (JOB, board.expected)
         require(route[:3] == (INSTANCE.session, *target), f"{tool} 路由漂移 {route}")
-        readonly = action == "load_context" and tool in _READONLY_LOAD_TOOLS
+        readonly = action == "load_context" and get_rpc_policy(tool).readonly_load
         require(route[4] == ("readonly_entity" if readonly else "editor"), f"{tool} 路由模式异常")
         start, focus = len(board.commands), board.focus
         client = OfflineClient(board)

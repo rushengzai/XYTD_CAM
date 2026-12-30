@@ -18,6 +18,8 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple, cast
 
+from xytd_cam.contracts import get_rpc_policy
+
 from .gateway_client import GENESIS_ROOTS, configured_genesis_dir
 from .genesis_log import (
     _default_genesis_log_dirs, _genesis_log_dir_tiers, _genesis_log_prefix,
@@ -585,14 +587,15 @@ def runner_details(call):
                                     k: [s[:max_len] for s in data.get(k, [])[:max_n] if isinstance(s, str)]
                                     for k, (max_n, max_len) in limits.items() if isinstance(data.get(k), list)
                                 }
+                                policy = get_rpc_policy(str(call.get("tool") or ""))
                                 feature = data.get("drl_feature")
-                                if (call.get("tool") == "output_drl" and call.get("action") == "run"
+                                if (policy.diagnostic_profile == "drl" and call.get("action") == "run"
                                         and isinstance(feature, list) and len(feature) == 3
                                         and all(isinstance(s, str) and len(s) <= _FEATURE_LIMIT + 64
                                                 and "\r" not in s and "\n" not in s for s in feature)):
                                     details["drl_feature"] = feature
                                 nc_table = data.get("drl_nc_table")
-                                if (call.get("tool") == "output_drl" and call.get("action") == "run"
+                                if (policy.diagnostic_profile == "drl" and call.get("action") == "run"
                                         and isinstance(nc_table, list)
                                         and 1 <= len(nc_table) <= _NC_TABLE_MAX_LINES + 2
                                         and all(isinstance(s, str) and len(s) <= _NC_TABLE_LINE_LIMIT + 64

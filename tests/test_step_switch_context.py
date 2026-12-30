@@ -13,13 +13,14 @@ from xytd_cam.core.gateway_client import GatewayClient
 from xytd_cam.core.genesis_client import GenesisClient
 from xytd_cam.core.genesis_session import GenesisInstance
 from xytd_cam.core.genesis_session import EditorWindows
-from xytd_cam.core.job_scope import _mode, _READONLY_LOAD_TOOLS
+from xytd_cam.core.job_scope import _mode
 from xytd_cam.core.rpc_bridge import GenesisRpcBridge, RpcError, create_rpc_service
 from xytd_cam.core.rpc_codec import decode_request
 from xytd_cam.modules.align_frame import AlignFrameService
 from xytd_cam.modules.makedwg import MakeDwgService
 from xytd_cam.modules.origin.operations import OriginOperationsService
 from xytd_cam.contracts import (
+    RPC_TOOL_POLICIES,
     AlignFrameContext, AlignFrameRequest, AlignFrameResult, FengbianRequest, FengbianResult,
     LineCheckRequest, LineCheckResult, MakeDwgRequest, OriginRequest, OriginResult,
 )
@@ -190,7 +191,7 @@ class StepSwitchContextTests(unittest.TestCase):
             fill_gap teardrop chamfer smooth_copper
         """.split())
         self.assertEqual(len(readonly), 31)
-        self.assertEqual(_READONLY_LOAD_TOOLS, readonly)
+        self.assertEqual({tool for tool, policy in RPC_TOOL_POLICIES.items() if policy.readonly_load}, readonly)
         for tool in sorted(readonly):
             with self.subTest(tool=tool):
                 self.assertEqual(_mode(tool, "load_context"), "readonly_entity")

@@ -5,29 +5,13 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from typing import cast
 
-from xytd_cam.contracts import GEOMETRY_TOOLS, OPERATION_TOOLS
+from xytd_cam.contracts import get_rpc_policy
 
 from .gateway_client import GatewayClient
 from .genesis_session import EditorGroup, GenesisInstance, NoOpenTargets, resolve_context, runner_jobs, validate_name
 from .genesis_transport import GenesisCommunicationError
 
-_CURRENT = {"select_pad", "delete_plus_layers"}
-_READONLY_LOAD_TOOLS = {
-    "output_tgz", "output_dxf", "output_gerber", "output_drl",
-    "prepare_origin", "zero_point", "tidy_outline", "build_profile", "construct_pads", "copy_edit",
-    "endhole", "slot_add_one", "delete_dup_hole",
-    "line_check", "analyze_width_spacing",
-    "align_frame", "add_mark_smt", "gold_area", "fengbian_vent_pnl", "fengbian_complex",
-    "fengbian_set", "fengbian_pnl", "fengbian_mesh_pnl",
-    "linear_separate", "surface_separate", "copper_to_mesh", "mesh_to_copper",
-    "fill_gap", "teardrop", "chamfer", "smooth_copper",
-}
 _CLEANUP = {"close_results", "clear_ruler"}
-_ROLE = (set(GEOMETRY_TOOLS) | set(OPERATION_TOOLS) | {
-    "output_drl", "line_check", "analyze_width_spacing", "gold_area", "fengbian_set",
-}) - _CURRENT
-# 这些工具在窗口本地切换下拉框，无需单独加载矩阵。
-_LOCAL_STEP = {"output_drl", "output_dxf", "output_gerber", "endhole"}
 
 
 class JobChoiceRequired(Exception):
@@ -35,10 +19,11 @@ class JobChoiceRequired(Exception):
 
 
 def _mode(tool, action):
-    if tool in _CURRENT or action in _CLEANUP:
+    policy = get_rpc_policy(tool)
+    if policy.require_active_editor or action in _CLEANUP:
         return "strict_existing"
     if action in ("preview_layout", "empty_drill_layers", "load_tools") or (
-            action == "load_context" and tool in _READONLY_LOAD_TOOLS):
+            action == "load_context" and policy.readonly_load):
         return "readonly_entity"
     return "editor"
 
@@ -108,7 +93,7 @@ class JobScope:
             raise RuntimeError("请先点击「刷新」加载本窗口的工单。")
         selected = (args[0] if args else kwargs.get("step")) if loading else None
         follow = not self.locked and loading and not selected and (self.loaded or self.source != "manual")
-        current = tool in _CURRENT
+        policy = get_rpc_policy(tool)
         live = (_locked_context(gateway, directory, self.job, self.step) if self.locked else
                 resolve_context(gateway, directory, allow_display=bool(follow or confirming)))
         if live.instance != self.instance and not (follow and self.loaded):
@@ -126,14 +111,14 @@ class JobScope:
             candidate = replace(self, jobs=live.jobs, choices=live.choices, groups=live.groups, job=job)
             candidate.select(selected or self.step, manual=bool(selected))
         check_request_job(candidate.job, action, args, kwargs)
-        if self.locked and loading and tool == "fengbian_set":
+        if self.locked and loading and policy.locked_require_role:
             # run_if_ready 会在返回回执前执行，必须预先阻止自动改选其他 SET。
-            from .step_naming import ROLE_SET, STEP_ROLES, is_step_role, load_step_naming_config
+            from .step_naming import STEP_ROLES, is_step_role, load_step_naming_config
 
             config = load_step_naming_config()
-            if [r for r in STEP_ROLES if is_step_role(candidate.step, r, config)] != [ROLE_SET]:
+            if [r for r in STEP_ROLES if is_step_role(candidate.step, r, config)] != [policy.locked_require_role]:
                 raise RuntimeError("锁定目标不是唯一的连片角色，请在工作台重新选择 SET。")
-        if self.locked and action == "load_context" and not args and tool in _ROLE - {"output_drl", "fengbian_set"}:
+        if self.locked and action == "load_context" and not args and policy.locked_pass_step_on_load:
             kwargs["step"] = candidate.step
         if not loading:
             item = args[0] if args else kwargs.get("request")
@@ -142,11 +127,11 @@ class JobScope:
             else:
                 target = getattr(item, "step", "") or getattr(getattr(item, "place", None), "step", "")
             if target and target.casefold() != candidate.step.casefold():
-                if tool not in _LOCAL_STEP and action not in _CLEANUP:
+                if not policy.local_step_switch and action not in _CLEANUP:
                     raise RuntimeError("请求与本窗口加载的 Step 不一致，请刷新。")
                 candidate.select(target)
         mode = _mode(tool, action)
-        if current and (live.job, live.step) != (candidate.job, candidate.step):
+        if policy.require_active_editor and (live.job, live.step) != (candidate.job, candidate.step):
             label = live.step if live.job == candidate.job else f"{live.job}/{live.step}"
             raise RuntimeError(f"当前 Genesis 活动页已切换为「{label or '无活动页'}」，"
                                f"与本窗口加载的「{candidate.step}」不一致，请切回或点击「刷新」同步后再操作。")
@@ -166,7 +151,7 @@ class JobScope:
                 if self.locked:
                     raise RuntimeError(getattr(context, "error_message", "") or
                                        f"加载结果与工作台锁定的「{self.job}/{self.step}」不符，请重新选择。")
-                if selected or tool not in _ROLE:
+                if selected or not get_rpc_policy(tool).role_step_auto_match:
                     raise RuntimeError(getattr(context, "error_message", "") or "加载结果与目标 Step 不符，请刷新。")
                 if not step and cast(str, getattr(context, "error_message", "")):
                     return False  # 保留业务提示，允许用户从清单选择 Step。
@@ -325,7 +310,7 @@ def bind_runner_job(client, scope, action, args, kwargs, *, tool_id=""):
         raise RuntimeError("编辑组号无效。")
     check_request_job(job, action, args, kwargs)
     validate_name(step)
-    if action in _CLEANUP or tool_id in ("select_pad", "delete_plus_layers"):
+    if action in _CLEANUP or get_rpc_policy(tool_id).require_active_editor:
         if mode != "strict_existing":
             raise RuntimeError("当前操作必须核对已有编辑页，请刷新。")
         if action in _CLEANUP and _argument(args, kwargs, 1, "step").casefold() != step.casefold():

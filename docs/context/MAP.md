@@ -4,7 +4,7 @@
 
 ## 源码与入口
 
-2026-12-29 核对 V3.71 开发版。[契约层](../../src/xytd_cam/contracts/)集中定义冻结数据类和工具注册，[底座](../../src/xytd_cam/core/)按[白名单](../../scripts/release_guardrails.py)保留 16 个基础设施模块（另有 `__init__.py`）。[业务层](../../src/xytd_cam/modules/)包含单工具服务和六个领域子包：[原稿](../../src/xytd_cam/modules/origin/)、[线检](../../src/xytd_cam/modules/line_check/)、[铜皮](../../src/xytd_cam/modules/copper/)、[钻孔](../../src/xytd_cam/modules/drill/)、[钻带](../../src/xytd_cam/modules/drl/)、[出图](../../src/xytd_cam/modules/makedwg/)。[界面层](../../src/xytd_cam/ui/)的合拢入口见下表，依赖限制见[架构门禁](../../AGENTS.md#架构分层与门禁铁律)。
+2026-12-30 核对 V3.73 开发版。[契约层](../../src/xytd_cam/contracts/)集中定义冻结数据类和工具注册，[底座](../../src/xytd_cam/core/)按[白名单](../../scripts/release_guardrails.py)保留 16 个基础设施模块（另有 `__init__.py`）。[业务层](../../src/xytd_cam/modules/)包含单工具服务、[RPC 专属代理](../../src/xytd_cam/modules/rpc_proxies.py)和六个领域子包：[原稿](../../src/xytd_cam/modules/origin/)、[线检](../../src/xytd_cam/modules/line_check/)、[铜皮](../../src/xytd_cam/modules/copper/)、[钻孔](../../src/xytd_cam/modules/drill/)、[钻带](../../src/xytd_cam/modules/drl/)、[出图](../../src/xytd_cam/modules/makedwg/)。[界面层](../../src/xytd_cam/ui/)的合拢入口见下表，依赖限制见[架构门禁](../../AGENTS.md#架构分层与门禁铁律)。
 
 | 对象 | 定位 |
 | --- | --- |
@@ -42,7 +42,7 @@ F10 (sys/bindings -> sys/scripts/xytd_dock.csh)
 
 - **单一上下文解析**：[genesis_session.py](../../src/xytd_cam/core/genesis_session.py) 与 [genesis_log.py](../../src/xytd_cam/core/genesis_log.py) 基于同一 `get.exe` 进程的身份、实时 `list_open_jobs` / `STEPS_LIST` 清单及同进程日志活跃组时间线（屏蔽 `script_run` 内部命令及 `display_get_conf (-1)` 引发的默认组复位噪音，重开已打开 Step 时立即将已有组置顶）唯一确定活动 `(job, step, group)`；仅日志缺失且有展开编辑窗时以校验过的 `display_get_conf` 兜底；多工单无法区分时才由[工单选择窗](../../src/xytd_cam/ui/dock_job_picker.py)手选。
 - **窗口独立目标**　[job_scope.py](../../src/xytd_cam/core/job_scope.py) 为每个工具窗口保存实例、工单、Step、编辑组及启动时的锁定状态。[顶栏选择](../../README.md#多工单选择)仅在工作台会话内有效。自动模式刷新时重新识别活动页，锁定模式重新核验清单，目标失效即停止。强当前页工具仍须匹配实时活动页和已有组。[genesis_session.py](../../src/xytd_cam/core/genesis_session.py) 仅作只读窗口快照核验。
-- **M2.2 加载范围**　`_READONLY_LOAD_TOOLS` 中 31 个工具仅在 `load_context` 时走只读实体查询，铜皮加载不取工作层。字符编辑、拉边、两种出图和钻孔取整仍需编辑器。全选 PAD、删除+++层仅使用已有页。封边 `run_if_ready` 保留编辑器模式。
+- **M2.2 加载范围**　[`RpcToolPolicy.readonly_load`](../../src/xytd_cam/contracts/tools.py) 为真的 31 个工具仅在 `load_context` 时走只读实体查询，铜皮加载不取工作层。字符编辑、拉边、两种出图和钻孔取整仍需编辑器。全选 PAD、删除+++层仅使用已有页。封边 `run_if_ready` 保留编辑器模式。
 - **Runner 统一按组执行**：工作台通过 `_job_scope` 五元组 `(session, job, step, group, mode)` 显式派发，[job_scope.py](../../src/xytd_cam/core/job_scope.py) 在 Runner 管道内核验工单与 Step 后按 `readonly_entity` / `editor` / `strict_existing` 三种模式执行（优先 `AUX set_group` + `display_get_conf` 复核，纯实体查询不强开图形窗，强当前页操作不偷偷新开页，关闭 Runner 内二次读日志篡改目标的后门）。见[切换 Step 端到端回归](../../tests/test_step_switch_context.py)、[识别回归](../../tests/test_active_editor.py)、[工作台回归](../../tests/test_rpc_multi_job.py)、[Runner 回归](../../tests/test_runner_job.py)和[交互回归](../../tests/test_dock_job_picker.py)。
 
 ### 通信与现场保护检查
@@ -53,7 +53,7 @@ F10 (sys/bindings -> sys/scripts/xytd_dock.csh)
   - **全部工具的 `load_context`、`load_tools` 与写入动作均只下发一次，遇 10004 或超时不再自动重试**。其中 `drill_resize` 的 `load_context` 因启动检查表沿用动作超时（默认 300 秒），其余查询沿用查询超时（默认 60 秒）；`makedwg`、`makedwg_smt` 加载可能执行 `delete_unused_sym`，`stretch_edge` 加载在存在合法闭框时可能探测 Profile，失败后须按[安装与排障](RUNBOOK.md#安装与排障)核对现场。
   - 优先处理本次有效正式回执（包括超时或异常时已落盘的正式回执）；临时回执不能证明完成，缺少可信回执时停止并人工核查现场。
   - 工作台对[当前页操作](../../tests/test_rpc_active_editor.py)另作核对。全选 PAD 执行、删除 +++ 层预览与执行先确认唯一会话与实时活动页。会话、料号、Step 或回显不符时不派发。窗口刷新立即作废旧会话和删层凭证，重新预览作废上次确认。
-  - [工作台代理](../../src/xytd_cam/core/rpc_bridge.py)配合 RPC 桥为单体图、贴片图、MARK、模板框和钻带维护窗口独立 `JobScope`。加载前核对唯一会话和完整视野，返回后再比对工单与目标 Step。图纸首次清理无用符号前，Runner 还须比对目标与实时页，恢复进度不清理。刷新失败不能沿用旧凭证。钻带 `empty_drill_layers` 仅读取本窗已加载工单的指定 Step，清孔前重新验证选择；[钻带同料号冲突](../../specs/output_drl.md#1-上下文加载load_context)另须确认并在清孔前打开、核实目标。见[窗口回归](../../tests/test_rpc_active_editor.py)及[钻带回归](../../tests/test_rpc_drill_confirmation.py)。
+  - [工作台代理](../../src/xytd_cam/core/rpc_bridge.py)按[工具策略](../../src/xytd_cam/contracts/tools.py)加载专属代理，配合 RPC 桥为单体图、贴片图、MARK、模板框和钻带维护窗口独立 `JobScope`。加载前核对唯一会话和完整视野，返回后再比对工单与目标 Step。图纸首次清理无用符号前，Runner 还须比对目标与实时页，恢复进度不清理。刷新失败不能沿用旧凭证。钻带 `empty_drill_layers` 仅读取本窗已加载工单的指定 Step，清孔前重新验证选择；[钻带同料号冲突](../../specs/output_drl.md#1-上下文加载load_context)另须确认并在清孔前打开、核实目标。见[窗口回归](../../tests/test_rpc_active_editor.py)及[钻带回归](../../tests/test_rpc_drill_confirmation.py)。
   - 上述受保护的工作台操作还核对[本机 Genesis 实例](../../src/xytd_cam/core/genesis_session.py)（Windows 会话、单一 `get.exe`、本机安装路径、PID 和创建时间），防止重启后复用相同 `WHO` 文本；失配、进程不唯一或无法取得身份时停止（见[同名会话回归](../../tests/test_rpc_instance_change.py)）。识别到[本机 Xmanager 图形窗口](../../src/xytd_cam/core/genesis_session.py)时，[genesis_session.py](../../src/xytd_cam/core/genesis_session.py) 仅提供只读窗口快照供上下文解析与冲突核验使用（不再维护全局 `_lost` 黑名单；见[窗口存续回归](../../tests/test_rpc_window_change.py)）。
   - 原稿、拉边、模板框、铜皮和字符处理在切换与恢复单位前复核现场。原稿与拉边共用[轮廓临时层保护](../../src/xytd_cam/modules/origin/common.py)，仅在创建回执、矩阵、跨 Step 内容和活动页均能确认时删除本次轮廓层。回读与写入之间没有原子锁，操作期间仍须避免换页、换选区或并发改图。
 - **编辑器状态**　[GenesisClient](../../src/xytd_cam/core/genesis_client.py) 与[窗口基类](../../src/xytd_cam/ui/base_dialog.py)结合 `log-genflex*` 操作日志识别当前工单和 Step，校正旧组号。2026-12-21 起，确认原无显示层时恢复前清空显示。读取失败时严格模式提前停止，宽松模式跳过显示层恢复。见[状态测试](../../tests/test_genesis_client.py)。

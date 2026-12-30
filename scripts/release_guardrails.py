@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import re
+import sys
 from pathlib import Path
 from typing import Iterator, Optional, Tuple
 
@@ -61,6 +62,31 @@ def _scan_layers(root: Path, layers, inspect_file) -> list[str]:
             except (OSError, ValueError, SyntaxError) as exc:
                 failures.append(f"{relative} 解析失败：{exc}")
     return failures
+
+
+def core_no_tool_hardcode_failures(root: Path) -> list[str]:
+    """按实际注册表检查，覆盖推导式生成的工具及函数内、相对导入。"""
+    sys.path.insert(0, str(root / "src"))
+    try:
+        from xytd_cam.contracts import TOOL_SPECS
+    except (ImportError, OSError, SyntaxError) as exc:
+        return [f"无法读取 TOOL_SPECS：{exc}"]
+    finally:
+        sys.path.pop(0)
+
+    def violations(tree, _layer, package):
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Constant) and isinstance(node.value, str) and node.value in TOOL_SPECS:
+                yield node.lineno, f"core 禁止硬编码工具 ID {node.value!r}，请使用 get_rpc_policy"
+            if isinstance(node, (ast.Import, ast.ImportFrom)):
+                try:
+                    for name in import_names(node, package):
+                        if name.startswith("xytd_cam.contracts.") and name.endswith(("Context", "Request", "Result", ".*")):
+                            yield node.lineno, f"core 禁止导入具体业务 DTO {name}"
+                except ImportError as exc:
+                    yield node.lineno, f"无法解析相对导入 {ast.unparse(node)}：{exc}"
+
+    return _scan_layers(root, ("core",), violations)
 
 
 def _layer_violations(tree, layer, package):

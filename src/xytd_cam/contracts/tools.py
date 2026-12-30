@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from importlib import import_module
 from typing import NamedTuple, Optional, Tuple
 
-from xytd_cam.core.step_naming import PRESET_ORIG_EDIT
+from xytd_cam.core.step_naming import PRESET_ORIG_EDIT, ROLE_SET
 
 from .copper import COPPER_TOOLS, FENGBIAN_TITLES
 
@@ -215,3 +215,78 @@ TOOL_SPECS = {
     **{name: ToolSpec("xytd_cam.modules.copper.dfm", "CopperScriptService",
                       _RUN_ACTIONS, {"action": name}) for name in COPPER_TOOLS},
 }
+
+
+@dataclass(frozen=True)
+class RpcToolPolicy:
+    """工作台与 Runner 共用的工具路由策略。"""
+
+    require_active_editor: bool = False
+    readonly_load: bool = False
+    role_step_auto_match: bool = False
+    local_step_switch: bool = False
+    locked_require_role: str = ""
+    locked_pass_step_on_load: bool = False
+    context_type_name: str = ""
+    query_uses_action_timeout: bool = False
+    gateway_hint_profile: str = ""
+    diagnostic_profile: str = ""
+    proxy_module: str = ""
+    proxy_class_name: str = ""
+
+    def resolve_proxy_class(self):
+        if not self.proxy_module or not self.proxy_class_name:
+            return None
+        return getattr(import_module(self.proxy_module), self.proxy_class_name)
+
+
+_ACTIVE_EDITOR_TOOLS = {"select_pad", "delete_plus_layers"}
+_READONLY_LOAD_TOOLS = {
+    "output_tgz", "output_dxf", "output_gerber", "output_drl",
+    "prepare_origin", "zero_point", "tidy_outline", "build_profile", "construct_pads", "copy_edit",
+    "endhole", "slot_add_one", "delete_dup_hole",
+    "line_check", "analyze_width_spacing",
+    "align_frame", "add_mark_smt", "gold_area", "fengbian_vent_pnl", "fengbian_complex",
+    "fengbian_set", "fengbian_pnl", "fengbian_mesh_pnl",
+    "linear_separate", "surface_separate", "copper_to_mesh", "mesh_to_copper",
+    "fill_gap", "teardrop", "chamfer", "smooth_copper",
+}
+_ROLE_TOOLS = (set(GEOMETRY_TOOLS) | set(OPERATION_TOOLS) | {
+    "output_drl", "line_check", "analyze_width_spacing", "gold_area", "fengbian_set",
+}) - _ACTIVE_EDITOR_TOOLS
+_DRAWING_TOOLS = {"makedwg", "makedwg_smt"}
+_CONTEXT_TYPES = {
+    **dict.fromkeys(_ACTIVE_EDITOR_TOOLS, "OriginContext"),
+    **dict.fromkeys(_DRAWING_TOOLS, "MakeDwgContext"),
+    "add_mark_smt": "AddMarkSmtContext",
+    "align_frame": "AlignFrameContext",
+    "output_drl": "OutputDrlContext",
+}
+_PROXY_CLASSES = {
+    **dict.fromkeys(_ACTIVE_EDITOR_TOOLS, "OriginEditorRpcProxy"),
+    **dict.fromkeys(_DRAWING_TOOLS, "DrawingRpcProxy"),
+    "output_drl": "OutputDrlRpcProxy",
+}
+
+RPC_TOOL_POLICIES: dict[str, RpcToolPolicy] = {
+    tool: RpcToolPolicy(
+        require_active_editor=tool in _ACTIVE_EDITOR_TOOLS,
+        readonly_load=tool in _READONLY_LOAD_TOOLS,
+        role_step_auto_match=tool in _ROLE_TOOLS,
+        local_step_switch=tool in {"output_drl", "output_dxf", "output_gerber", "endhole"},
+        locked_require_role=ROLE_SET if tool == "fengbian_set" else "",
+        locked_pass_step_on_load=tool in _ROLE_TOOLS and tool not in {"output_drl", "fengbian_set"},
+        context_type_name=_CONTEXT_TYPES.get(tool, ""),
+        query_uses_action_timeout=tool == "drill_resize",
+        gateway_hint_profile="line_context" if tool in {"line_check", "analyze_width_spacing"} else "",
+        diagnostic_profile="drl" if tool == "output_drl" else "",
+        proxy_module="xytd_cam.modules.rpc_proxies" if tool in _PROXY_CLASSES else "",
+        proxy_class_name=_PROXY_CLASSES.get(tool, ""),
+    )
+    for tool in TOOL_SPECS
+}
+_DEFAULT_RPC_POLICY = RpcToolPolicy()
+
+
+def get_rpc_policy(tool_id: str) -> RpcToolPolicy:
+    return RPC_TOOL_POLICIES.get(tool_id, _DEFAULT_RPC_POLICY)
