@@ -18,8 +18,8 @@ from .machine_runtime import bind_rounds
 from .measured import check_converted_numbers, needs_measured, needs_split, needs_via
 from .review import ReviewLayer, check_fractional_origin, check_xytd_tools, registration_risk
 from .basics import _decimal
-from .registration import _is_canned_text_dot, _is_zero_length_tail_line, _lines, _non_plated_text
-from .verify import _feature_structure, _split_feature_body, has_drill_text
+from .registration import _is_canned_text_dot, _lines, _non_plated_text
+from .verify import _split_feature_body, has_drill_text
 from .verify_tools import checked_number_refresh, needs_flat_tools, needs_numbered_tools
 from xytd_cam.core.genesis_client import ENCODING, GenesisClient, GenesisCommunicationError
 from xytd_cam.modules.delete_dup_hole import require_drill_page
@@ -232,28 +232,25 @@ def _parts(line):
     return _split_feature_body(line.partition(";")[0])[0]
 
 
-def _identity(line, *, keep_tool=False):
+def _identity(line):
     # 剪切到另一钻层时局部刀号和图元序号可变，几何、极性和属性必须相同。
     fields = _parts(line)
     if fields[0] in ("#P", "P", "#L", "L"):
         index = 5 if fields[0].endswith("P") else 7
         if len(fields) <= index or not fields[index].isdecimal():
-            raise ValueError("零长尾孔线转换前后图元刀号无效。" if keep_tool else "钻字剪切前后图元刀号无效。")
-        if not keep_tool:
-            fields[index] = ""
+            raise ValueError("钻字剪切前后图元刀号无效。")
+        fields[index] = ""
         return tuple(fields), line.partition(";")[2]
     return line.strip()
 
 
-def _select(cleanup, kind, expected, *, canned=False, at=None, tail=False):
+def _select(cleanup, kind, expected, *, canned=False, at=None):
     write = cleanup.write
     write("sel_clear_feat")
     write("filter_reset", filter_name="popup")
     write("filter_set", filter_name="popup", update_popup="no", feat_types=kind, polarity="positive")
     if canned:
         write("filter_atr_set", filter_name="popup", condition="yes", attribute=".canned_text")
-    if tail:
-        write("filter_atr_set", filter_name="popup", condition="yes", attribute=".drill_first_last", option="last")
     write("filter_area_strt")
     if at:
         for margin in (-_TEXT_MARGIN, _TEXT_MARGIN):
@@ -263,8 +260,7 @@ def _select(cleanup, kind, expected, *, canned=False, at=None, tail=False):
           intersect_area="yes" if at else "no")
     count = cleanup.client.checked_com("get_select_count").strip()
     if not expected or not count.isdecimal() or int(count) != expected:
-        label = "零长尾孔线" if tail else "钻字"
-        raise RuntimeError(f"{label} {kind} 选中数量不一致（预期 {expected}，实际 {count}）。")
+        raise RuntimeError(f"钻字 {kind} 选中数量不一致（预期 {expected}，实际 {count}）。")
 
 
 def _confirm_isolation(cleanup, name):
@@ -374,8 +370,6 @@ def _convert_canned_text(service, cleanup, job, step, layer, temp, initial, note
             texts += 1
         elif not _is_canned_text_dot(parts, line.partition(";")[2]):
             continue
-        elif ".drill_first_last" in line.casefold():
-            raise RuntimeError("钻字点阵线同时含首尾孔属性，已停止转换。")
         sources.append(line)
     if not sources:
         return initial, (), ()
@@ -431,78 +425,6 @@ def _convert_canned_text(service, cleanup, job, step, layer, temp, initial, note
     return updated, tuple(sources), pads
 
 
-def _tail_key(parts, attrs, symbol_index):
-    return _decimal(parts[1], "尾孔 X"), _decimal(parts[2], "尾孔 Y"), parts[symbol_index], attrs
-
-
-def _verify_tail_pads(rows, sources, updated, temp):
-    after = _rows(updated, temp)
-    if len(after) != len(rows):
-        raise RuntimeError(f"零长尾孔线转孔后图元数量变化（{len(rows)}→{len(after)}）。")
-    # 先按重数扣除原有孔槽，避免同位旧焊盘掩盖漏转。原有图元连局部刀号也须保留。
-    unchanged = Counter(_identity(row, keep_tool=True) for row in rows)
-    unchanged.subtract(_identity(row, keep_tool=True) for row in sources)
-    expected = Counter(_tail_key(_parts(row), row.partition(";")[2], 5) for row in sources)
-    actual = Counter()
-    for row in after:
-        key = _identity(row, keep_tool=True)
-        if unchanged[key]:
-            unchanged[key] -= 1
-            continue
-        body, _, attrs = row.partition(";")
-        parts, slot, _, tail, oval = _feature_structure(body, attrs, True)
-        if slot or oval or not tail:
-            raise RuntimeError("零长尾孔线转换后原图元变化、未转为圆孔或尾孔属性丢失。")
-        actual[_tail_key(parts, attrs, 3)] += 1
-    if any(unchanged.values()) or actual != expected:
-        raise RuntimeError("零长尾孔线转换后原图元或焊盘坐标、符号、属性、数量不一致。")
-
-
-def _convert_zero_length_tail_lines(service, cleanup, query, layer, temp, initial, notes):
-    if ".drill_first_last" not in initial.casefold():
-        return initial
-    rows = _rows(initial, temp)
-    sources = []
-    for row in rows:
-        if ".drill_first_last" not in row.casefold():
-            continue
-        parts = _parts(row)
-        if parts[:1] in (["#L"], ["L"]):
-            if not _is_zero_length_tail_line(parts, row.partition(";")[2]):
-                raise RuntimeError("临时层含无法确认的首尾孔线，已停止转换。")
-            sources.append(row)
-    if not sources:
-        return initial
-    if temp != f"{layer}_":
-        raise RuntimeError("零长尾孔线转换目标不是本次展平临时层。")
-    client = cleanup.client
-    before = len(cleanup.errors)
-    cleanup.confirm()
-    with client.isolated_layer_scope(
-        temp, work_layer=temp, clear_selection=True, restore_state=True,
-        errors=cleanup.errors, strict_snapshot=True, guard=cleanup.confirm,
-    ):
-        try:
-            cleanup.confirm()
-            service._set_units("mm")
-            if client.checked_com("get_affect_layer").split() != [temp]:
-                raise RuntimeError(f"零长尾孔线转换前影响层隔离未确认：{temp}。")
-            _select(cleanup, "line", len(sources), tail=True)
-            cleanup.write("sel_line2pad")
-        finally:
-            cleanup.attempt("复位零长尾孔线过滤器", client.checked_com, "filter_reset", filter_name="popup")
-            cleanup.attempt("恢复导出单位 inch 未确认", service._set_units, "inch")
-    if len(cleanup.errors) != before:
-        raise RuntimeError("零长尾孔线转换收尾未确认，已停止导出。")
-    updated = client.do_info_text(query + " -d FEATURES", units="mm")
-    _verify_tail_pads(rows, sources, updated, temp)
-    note_stage("convert_zero_length_tail_lines", current_layer=layer, converted_tail_count=len(sources))
-    summary = f"{layer} 临时层已将 {len(sources)} 条零长尾孔线转为圆孔焊盘"
-    notes.append(summary)
-    logger.info("钻带%s", summary)
-    return updated
-
-
 def _prepare_flat(service, job, step, layer, temp, request, cleanup, notes, records, registration, panel):
     try:
         query = f"-t layer -e {job}/{step}/{temp}"
@@ -510,7 +432,6 @@ def _prepare_flat(service, job, step, layer, temp, request, cleanup, notes, reco
         initial, sources, pads = _convert_canned_text(
             service, cleanup, job, step, layer, temp, initial, notes,
         )
-        initial = _convert_zero_length_tail_lines(service, cleanup, query, layer, temp, initial, notes)
         features, normalized_symbols = _normalize_canned_text_pads(
             cleanup.client, service._set_units, job, step, layer, temp, initial, cleanup, notes,
         )

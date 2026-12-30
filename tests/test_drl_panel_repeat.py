@@ -106,61 +106,6 @@ class PanelRepeatTests(unittest.TestCase):
         verify_drl(parse_drl(raw.encode("ascii")), "f01_", self.mm, _NC, _REG, inch_features=self.inch,
                    read_repeat=reader, findings=self.findings)
 
-    @staticmethod
-    def _tail_source(features, index):
-        lines = features.splitlines()
-        _, x, y, symbol, _, number, *_ = lines[index].split()
-        lines[index] = f"#L {x} {y} {x} {y} {symbol} P {number};.drill_first_last=last"
-        return "\n".join(lines)
-
-    def test_local_tail_line_and_converted_text_keep_separate_evidence(self):
-        row = store.ReviewLayer("f01", "preflight", self._tail_source(self.proof.local_mm, 2),
-                                self._tail_source(self.proof.local_inch, 2))
-        check_fractional_origin(row, "jobx", _REG, "risk")
-        self.assertFalse(row.findings)
-        for proof, mm, inch in ((self.proof, self.mm, self.inch), self._converted()):
-            source = replace(proof, local_mm=self._tail_source(proof.local_mm, 2),
-                             local_inch=self._tail_source(proof.local_inch, 2))
-            self.assertEqual(source.resolve("f01_", mm, inch), proof.resolve("f01_", mm, inch))
-            for bad in (replace(source, local_mm=source.local_mm.replace("26 10 26", "26 10 27")),
-                        replace(source, local_inch=source.local_inch.replace("1.023622", "1.023621", 1)),
-                        replace(source, local_mm=source.local_mm.replace("=last", "=first"),
-                                local_inch=source.local_inch.replace("=last", "=first"))):
-                with self.assertRaises(ValueError):
-                    bad.resolve("f01_", mm, inch)
-        self.verify(reader=lambda: replace(self.proof, local_mm=self._tail_source(self.proof.local_mm, 2),
-                                           local_inch=self._tail_source(self.proof.local_inch, 2)))
-
-    def test_translated_child_tail_lines_keep_flat_indices_and_copy_order(self):
-        proof = replace(self.proof, child_mm=self._tail_source(self.proof.child_mm, 1),
-                        child_inch=self._tail_source(self.proof.child_inch, 1))
-
-        def converted(features, append=False, reverse=False):
-            lines = features.splitlines()
-            targets = list(range(1, 17, 4))
-            for i in targets:
-                lines[i] += ";.drill_first_last=last"
-            if append:
-                pads = [lines[i] for i in targets]
-                lines = [line for i, line in enumerate(lines) if i not in targets] + (pads[::-1] if reverse else pads)
-            return "\n".join(lines)
-
-        # LT 每个刀段只认可最后一个孔。四个子板尾孔分别作为 T01 的四段末孔。
-        raw = _FILE.replace("\nX1.658Y1.750", "\nT01\nX1.658Y1.750").replace("\nX10.672", "\nT01\nX10.672")
-        self.mm, self.inch = converted(self.mm), converted(self.inch)
-        with self.assertRaisesRegex(ValueError, "尾孔"):
-            self.verify(reader=lambda: proof)
-        self.verify(raw, reader=lambda: proof)
-        _, mm, inch = _case()
-        self.mm, self.inch = converted(mm, True), converted(inch, True)
-        self.verify(raw, reader=lambda: proof)
-        self.assertEqual(proof.resolve("f01_", self.mm, self.inch)[16], (662400, 700000))
-        with self.assertRaises(ValueError):
-            proof.resolve("f01_", converted(mm, True, True), converted(inch, True, True))
-        with self.assertRaises(ValueError):
-            proof.resolve("f01_", self.mm.replace("=last", "=last,.drill=plated"),
-                          self.inch.replace("=last", "=last,.drill=plated"))
-
     def _converted(self):
         attrs = ";.canned_text,.drill=non_plated"
         text = ("#T 0 0 canned_57 P 0 N 3.0226 4.2164 1.31234 '$$job $$LaYer -FK' "
@@ -243,10 +188,6 @@ class PanelRepeatTests(unittest.TestCase):
                                  "f01", preflight=True)
         dot = feature.replace("#P 1 1", "#L 1 1 1 1").replace("P 2 0 N", "P 2").replace(",.drill=non_plated", "")
         check_xytd_tools(source.replace("hole", "slot"), dot, "f01", preflight=True)
-        mixed = source.replace("350.56)", "350.56 552)").replace("hole)", "hole slot)").replace(
-            "non_plated)", "non_plated plated)").replace("standard)", "standard standard)").replace(
-            "(1)", "(1 1)").replace("(0)", "(0 0)")
-        check_xytd_tools(mixed, feature + "\n#L 2 2 2 2 r552 P 3;.drill_first_last=last", "f01", preflight=True)
         with self.assertRaisesRegex(ValueError, "未验证的小数刀径"):
             check_xytd_tools(source.replace("hole", "slot"), dot.replace(";.canned_text", ""), "f01", preflight=True)
         for invalid in (feature.replace(".canned_text,", ""), feature.replace("non_plated", "plated"),

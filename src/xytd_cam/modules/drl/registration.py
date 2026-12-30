@@ -33,25 +33,6 @@ _LT_UM_FAST_LIMIT = 1_000_000_000_000
 _SR_COUNT_RE = re.compile(r"[1-9][0-9]{0,5}")
 _QUOTED_ATTR_RE = re.compile(r"'[^']*'|\"[^\"]*\"")
 _ATTR_TOKEN_SEP_RE = re.compile(r"[,;\s]+")
-_ROUND_SYMBOL_RE = re.compile(r"r[0-9.]+")
-
-
-def _valid_tail_attrs(attrs: str) -> bool:
-    return ('"' not in attrs and "'" not in attrs and attrs.casefold().count(".drill_first_last") == 1
-            and ".drill_first_last=last" in _ATTR_TOKEN_SEP_RE.split(attrs))
-
-
-def _is_zero_length_tail_line(parts, attrs: str) -> bool:
-    """只接受精确重合的正圆尾孔线，不对坐标取整或套用加工公差。"""
-    if (len(parts) != 8 or parts[0] not in ("#L", "L") or parts[6] != "P" or not parts[7].isdecimal()
-            or not _ROUND_SYMBOL_RE.fullmatch(parts[5]) or ".canned_text" in attrs.casefold()
-            or not _valid_tail_attrs(attrs)):
-        return False
-    try:
-        xs, ys, xe, ye = (_decimal(value, "图元坐标") for value in parts[1:5])
-        return xs == xe and ys == ye and _decimal(parts[5][1:], "图元刀径") > 0
-    except ValueError:
-        return False
 
 
 def _feature_attr_tokens(attrs: str) -> set[str]:
@@ -381,16 +362,16 @@ class AmbiguousPosition(ValueError):
     """同一对回显跨越了加工舍入边界，需要同次 S&R 佐证。"""
 
 
-def _repeat_rows(metric, imperial, *, source=False):
+def _repeat_rows(metric, imperial):
     for a, b in zip_longest(metric, imperial):
         if a is None or b is None:
             raise ValueError("S&R 双单位图元数量不一致。")
         body, _, attrs = a.partition(";")
         other, _, other_attrs = b.partition(";")
         p, q = body.split(), other.split()
-        slot = bool(p and p[0] in ("#L", "L"))
+        slot = bool(p and p[0] == "#L")
         idx = 5 if slot else 3
-        if (len(p) not in ((8,) if slot else (6, 8)) or p[0] not in ("#P", "#L", "P", "L")
+        if (len(p) not in ((8,) if slot else (6, 8)) or p[0] not in ("#P", "#L")
                 or p[idx + 1] != "P" or not p[idx + 2].isdecimal()):
             raise ValueError("S&R 补充核验仅支持有序正极性焊盘和直槽。")
         # 仅层级之间许可重新编号，同层双单位的源刀号、属性和方向须完全相同。
@@ -411,12 +392,7 @@ def _repeat_rows(metric, imperial, *, source=False):
             if raw <= 0:
                 raise ValueError("S&R 图元刀径必须为正。")
             _check_mm_mil(size_mm, size_in, raw, "英制图元刀径", "S&R 双单位图元刀径不一致。")
-        if slot and ".drill_first_last" in attrs.casefold():
-            if not (source and _is_zero_length_tail_line(p, attrs) and _is_zero_length_tail_line(q, other_attrs)):
-                raise ValueError("S&R 尾孔线属性或双单位端点无法确认。")
-            yield tuple(zip(p[1:3], q[1:3])), (p[idx], q[idx]), ("tail_line", attrs)
-            continue
-        meta = ("#L" if slot else "#P", *p[idx + 3:], attrs)
+        meta = (p[0], *p[idx + 3:], attrs)
         yield tuple(zip(p[1:idx], q[1:idx])), (p[idx], q[idx]), meta
 
 
@@ -525,20 +501,6 @@ def _remove_converted_pads(mm, inch, pads):
     return [mm[i] for i in keep], [inch[i] for i in keep], [i + 2 for i in keep]
 
 
-def _align_tail_pads(child, own, copies, mm, inch, indices):
-    """只接受原位转换或按源顺序整组追加，普通孔槽相对顺序与展平行号不变。"""
-    child_pos = [i for i, row in enumerate(child) if row[2][0] == "tail_line"]
-    positions = ([k * len(child) + i for k in range(copies) for i in child_pos] if child_pos else [])
-    positions.extend(copies * len(child) + i for i, row in enumerate(own) if row[2][0] == "tail_line")
-    if all(".drill_first_last=last" in mm[i] for i in positions):
-        return mm, inch, indices
-    tail = iter(range(len(mm) - len(positions), len(mm)))
-    ordinary = iter(range(len(mm) - len(positions)))
-    moved = set(positions)
-    order = [next(tail if i in moved else ordinary) for i in range(len(mm))]
-    return [mm[i] for i in order], [inch[i] for i in order], [indices[i] for i in order]
-
-
 @dataclass(frozen=True)
 class DrillRepeat:
     metric: dict
@@ -590,8 +552,6 @@ class DrillRepeat:
         normalized = set(self.normalized_canned_text)
 
         def matches(flat, origin):
-            if origin[2][0] == "tail_line":
-                return flat[1] == origin[1] and flat[2][0] == "#P" and flat[2][-1] == origin[2][-1]
             if flat[2] != origin[2]:
                 return False
             if flat[1] == origin[1]:
@@ -615,14 +575,13 @@ class DrillRepeat:
             _check_converted_sources(self.converted_sources, self.converted_pads, child_text, own_text,
                                      nx, ny, x0, y0, dx, dy)
             full_mm, full_in, indices = _remove_converted_pads(full_mm, full_in, self.converted_pads)
-        child = list(_repeat_rows(child_mm, child_in, source=True))
-        own = list(_repeat_rows(own_mm, own_in, source=True))
+        child = list(_repeat_rows(child_mm, child_in))
+        own = list(_repeat_rows(own_mm, own_in))
         if not child:
             raise ValueError("S&R 子板无加工记录。")
         count = nx * ny * len(child)
         if len(full_mm) != count + len(own) or len(full_in) != len(full_mm):
             raise ValueError("S&R 展开数量与展平层不一致。")
-        full_mm, full_in, indices = _align_tail_pads(child, own, nx * ny, full_mm, full_in, indices)
         for current, item in zip(_repeat_rows(full_mm[count:], full_in[count:]), own, strict=True):
             if current[0] != item[0] or not matches(current, item):
                 raise ValueError("S&R 本层圆孔与展平层不一致，或本层直槽有差异。")
