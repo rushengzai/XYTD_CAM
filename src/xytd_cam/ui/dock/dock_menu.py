@@ -287,10 +287,6 @@ class _DockMenu:
                     return True
         return super().eventFilter(obj, event)
 
-    def _rebuild_groups(self) -> None:
-        """兼容历史调用入口：仅局部刷新分组可见性，不再销毁重建整个菜单区。"""
-        self._filter_groups()
-
     def _toggle_group(self, group_name: str) -> None:
         folded = not self._group_collapsed.get(group_name, False)
         self._group_collapsed[group_name] = folded
