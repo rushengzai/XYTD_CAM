@@ -229,8 +229,16 @@ class _SmokeLineCheck:
         dlg = win.dialog
         self.assertTrue(dlg.wait_for_idle())
         # 打开即见空层徽标与底栏提示（无顶部横幅）
-        self.assertFalse(dlg._rows["gtl"].empty_badge.isVisibleTo(dlg))
-        self.assertTrue(dlg._rows["gbl"].empty_badge.isVisibleTo(dlg))
+        view = dlg.layer_list
+        self.assertTrue(view.isVisibleTo(dlg))
+        self.assertFalse(view.isRowHidden(1))
+        self.assertIsNone(view.indexWidget(view.model().index(1, 0)))
+        self.assertEqual(dlg._rows["gtl"].badges(), (("参与检查", "monoNeutral"),))
+        empty = ("空层", "warn", "该线路层当前无任何图元")
+        self.assertEqual(dlg._rows["gbl"].badges(), (empty, ("参与检查", "monoNeutral")))
+        dlg._on_toggle_layer("gbl")
+        self.assertEqual(dlg._rows["gbl"].badges(), (empty, ("不参与", "monoNeutral")))
+        dlg._on_toggle_layer("gbl")
         self.assertFalse(hasattr(dlg, "alert_banner"))
         self.assertIn("gbl", dlg.status_label.text())
 

@@ -86,48 +86,57 @@ class _ToolFrameGuard(QObject):
         return False
 
 
-class StandaloneWindowFit(QObject):
-    """独立窗口没有工作台的对齐步骤，显示、换屏或反馈撑高后复核原生外框。"""
-
-    def __init__(self, dialog: QWidget, fixed_from: QWidget) -> None:
-        super().__init__(dialog)
-        self._fixed_from = fixed_from
-        self._pending_control = None
+class DisplayBinding(QObject):
+    def __init__(self, parent, interval_ms):
+        super().__init__(parent)
         self._window = self._screen = None
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
+        self._timer.setInterval(interval_ms)
         self._timer.timeout.connect(self._sync)
+
+    @pyqtSlot()
+    def schedule(self):
+        # WM_DPICHANGED、工作区和 QScreen 通知可能先后到达，等 Qt 完成原生调整。
+        self._timer.start()
+
+    def _bind_window(self, window):
+        if window is not self._window:
+            if self._window is not None and not sip.isdeleted(self._window):
+                self._window.screenChanged.disconnect(self.schedule)
+            self._window = window
+            if window is not None:
+                window.screenChanged.connect(self.schedule)
+        screen = window.screen() if window is not None else None
+        if screen is not self._screen:
+            if self._screen is not None and not sip.isdeleted(self._screen):
+                self._screen.availableGeometryChanged.disconnect(self.schedule)
+                self._screen.logicalDotsPerInchChanged.disconnect(self.schedule)
+            self._screen = screen
+            if screen is not None:
+                screen.availableGeometryChanged.connect(self.schedule)
+                screen.logicalDotsPerInchChanged.connect(self.schedule)
+        return screen
+
+
+class StandaloneWindowFit(DisplayBinding):
+    """独立窗口没有工作台的对齐步骤，显示、换屏或反馈撑高后复核原生外框。"""
+
+    def __init__(self, dialog: QWidget, fixed_from: QWidget) -> None:
+        super().__init__(dialog, 0)
+        self._fixed_from = fixed_from
+        self._pending_control = None
         dialog.installEventFilter(self)
 
     def reveal(self, control: QWidget) -> None:
         """待布局稳定后，滚动至本次操作对应的输入行。"""
         self._pending_control = control
-        self._schedule()
-
-    @pyqtSlot()
-    def _schedule(self) -> None:
-        self._timer.start(0)
+        self.schedule()
 
     def eventFilter(self, dialog, event) -> bool:
         if event.type() in (QEvent.Show, QEvent.Resize, QEvent.WindowStateChange, QEvent.LayoutRequest):
-            self._schedule()
+            self.schedule()
         return False
-
-    def _bind(self, handle) -> None:
-        if handle is not self._window:
-            if self._window is not None and not sip.isdeleted(self._window):
-                self._window.screenChanged.disconnect(self._schedule)
-            self._window = handle
-            handle.screenChanged.connect(self._schedule)
-        screen = handle.screen()
-        if screen is not self._screen:
-            if self._screen is not None and not sip.isdeleted(self._screen):
-                self._screen.availableGeometryChanged.disconnect(self._schedule)
-                self._screen.logicalDotsPerInchChanged.disconnect(self._schedule)
-            self._screen = screen
-            if screen is not None:
-                screen.availableGeometryChanged.connect(self._schedule)
-                screen.logicalDotsPerInchChanged.connect(self._schedule)
 
     @pyqtSlot()
     def _sync(self) -> None:
@@ -136,7 +145,7 @@ class StandaloneWindowFit(QObject):
         if not dialog.isVisible() or handle is None:
             self._pending_control = None
             return
-        self._bind(handle)
+        self._bind_window(handle)
         if dialog.isMinimized():
             # 不把不可见时的滚动请求留到用户还原窗口后。
             self._pending_control = None

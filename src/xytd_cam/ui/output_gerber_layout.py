@@ -21,7 +21,7 @@ from .base_dialog import (
 )
 from xytd_cam.contracts import GerberLayerOption, LayerMeta
 from .export_widgets import OutputDirCard
-from .tokens import COLORS, SPACING
+from .tokens import SPACING
 from .window_effects import CollapsibleReveal
 
 
@@ -281,6 +281,14 @@ class _GerberLayout:
         name_row.addWidget(self.suffix_input, 4)
         naming_group.addLayout(name_row)
 
+        self._add_scale_group(opt_card, opt_layout)
+
+        layout.addWidget(opt_card)
+        layout.addWidget(self._build_netlist_card(panel))
+        layout.addStretch(1)
+        return panel
+
+    def _add_scale_group(self, opt_card: QFrame, opt_layout: QVBoxLayout) -> None:
         scale_group = QVBoxLayout()
         scale_group.setSpacing(6)
         opt_layout.addLayout(scale_group)
@@ -328,11 +336,6 @@ class _GerberLayout:
         self.btn_pin_scale.setCursor(QCursor(Qt.PointingHandCursor))
         self.btn_pin_scale.clicked.connect(self._pin_scale_to_selected)
         scale_group.addWidget(self.btn_pin_scale)
-
-        layout.addWidget(opt_card)
-        layout.addWidget(self._build_netlist_card(panel))
-        layout.addStretch(1)
-        return panel
 
     def _build_netlist_card(self, parent: QWidget) -> QFrame:
         card = QFrame(parent)
@@ -436,11 +439,6 @@ class _GerberLayout:
             hint = "参考与目标 Step 不能相同"
         self.netlist_hint_label.setText(hint)
         self.netlist_hint_label.setVisible(bool(hint))
-        if hint:
-            self.netlist_hint_label.setStyleSheet(
-                f"color: {COLORS.status_warn_fg}; background: transparent;"
-            )
-        else:
-            self.netlist_hint_label.setStyleSheet("")
+        repolish(self.netlist_hint_label, textTone="warn" if hint else None)
         self._netlist_reveal.set_revealed(True, animate=animate)
         self._netlist_reveal.sync_height()

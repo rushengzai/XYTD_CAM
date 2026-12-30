@@ -34,10 +34,14 @@ class DockStatusTests(unittest.TestCase):
 def _check_target_strip(check, dock, painted):
     from xytd_cam.ui.tokens import COLORS, FONTS
 
+    def strip_color(x):
+        image = dock.context_strip.grab().toImage()
+        return image.pixelColor(round(x * image.devicePixelRatioF()), image.height() // 2).name()
+
     check.assertTrue(dock.context_strip.isVisible())
     check.assertEqual(dock.context_strip.height(), 26)
     check.assertEqual(painted(dock.ctx_summary), "自动跟随活动页")
-    check.assertIn(COLORS.bg_subtle, dock.context_strip.styleSheet())
+    check.assertEqual(strip_color(3), COLORS.bg_subtle.lower())
     check.assertTrue(dock.ctx_arrow.isVisible())
     check.assertFalse(dock.btn_unlock.isVisible())
     dock._update_active_context_strip(mock.Mock(job="demo_job", step="set"))
@@ -49,8 +53,8 @@ def _check_target_strip(check, dock, painted):
     check.assertTrue(dock.ctx_summary.font().bold())
     check.assertEqual(dock.ctx_summary.font().family(), FONTS.mono)
     check.assertEqual(dock.ctx_summary.font().pixelSize(), FONTS.small_size)
-    check.assertIn(COLORS.bg_selected, dock.context_strip.styleSheet())
-    check.assertIn(COLORS.border_brand, dock.context_strip.styleSheet())
+    check.assertEqual(strip_color(3), COLORS.bg_selected.lower())
+    check.assertEqual(strip_color(0), COLORS.border_brand.lower())
     check.assertFalse(dock.ctx_mode.pixmap().isNull())
     check.assertTrue(dock.btn_unlock.isVisible())
     check.assertEqual((dock.btn_unlock.width(), dock.btn_unlock.height()), (20, 20))

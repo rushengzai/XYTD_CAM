@@ -284,32 +284,7 @@ class _DialogLayout:
         heading.setSpacing(SPACING.sm)
         layout.setSpacing(SPACING.sm)
 
-        pix = load_logo_pixmap(24)
-        if pix is not None:
-            logo = QLabel(card)
-            logo.setPixmap(pix)
-            heading.addWidget(logo)
-
-        col = QVBoxLayout()
-        col.setContentsMargins(0, 0, 0, 0)
-        col.setSpacing(2)
-        title_lbl = QLabel(title, card)
-        title_lbl.setProperty("role", "pageTitle")
-        if stacked_context:
-            sub_lbl = _ElidedStatusLabel(subtitle, card, elide_mode=Qt.ElideMiddle)
-            sub_lbl.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-        else:
-            sub_lbl = QLabel(subtitle, card)
-        sub_lbl.setProperty("role", "muted")
-        sub_lbl.setVisible(bool(subtitle.strip()))
-        self._header_subtitle_label = sub_lbl
-        col.addWidget(title_lbl)
-        col.addWidget(sub_lbl)
-        if stacked_context:
-            heading.addLayout(col, 1)
-        else:
-            heading.addLayout(col)
-            heading.addStretch(1)
+        self._add_header_title(card, heading, title, subtitle, stacked_context)
 
         job_text = f"JOB: {job.upper()}"
         if stacked_context:
@@ -362,6 +337,36 @@ class _DialogLayout:
 
         return card, step_combo
 
+    def _add_header_title(
+        self, card: QFrame, heading: QHBoxLayout, title: str, subtitle: str, stacked_context: bool,
+    ) -> None:
+        pix = load_logo_pixmap(24)
+        if pix is not None:
+            logo = QLabel(card)
+            logo.setPixmap(pix)
+            heading.addWidget(logo)
+
+        col = QVBoxLayout()
+        col.setContentsMargins(0, 0, 0, 0)
+        col.setSpacing(2)
+        title_lbl = QLabel(title, card)
+        title_lbl.setProperty("role", "pageTitle")
+        if stacked_context:
+            sub_lbl = _ElidedStatusLabel(subtitle, card, elide_mode=Qt.ElideMiddle)
+            sub_lbl.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        else:
+            sub_lbl = QLabel(subtitle, card)
+        sub_lbl.setProperty("role", "muted")
+        sub_lbl.setVisible(bool(subtitle.strip()))
+        self._header_subtitle_label = sub_lbl
+        col.addWidget(title_lbl)
+        col.addWidget(sub_lbl)
+        if stacked_context:
+            heading.addLayout(col, 1)
+        else:
+            heading.addLayout(col)
+            heading.addStretch(1)
+
     def update_header_job(self, job: str) -> None:
         if self._header_job_badge is not None and job:
             self._header_job_badge.setText(f"JOB: {job.upper()}")
@@ -412,8 +417,6 @@ class _DialogLayout:
             exit_ms=MOTION.fast,
         )
         # 避免父容器无选择器内联样式级联覆盖 result_card 的应用级 QSS 成功底色
-        self._result_reveal.setStyleSheet("")
-        self._result_reveal.setAutoFillBackground(False)
         return self._result_reveal
 
     def show_result_banner(self, text: str, open_path: str) -> None:

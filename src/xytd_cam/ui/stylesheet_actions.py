@@ -1,6 +1,56 @@
 """工作台按键、滚动区域和提示样式。"""
 
 
+def _line_check_styles(c, r, f):
+    rules = f"""
+    QWidget[role="reportViewport"] {{ background: transparent; }}
+    QLabel[role="danger"] {{ color: {c.status_danger_fg}; background: transparent; border: none; }}
+    QFrame#lineCheckStatCard QLabel[statPart] {{
+        color: {c.text_secondary}; background: transparent; border: none;
+    }}
+    QFrame#lineCheckStatCard QLabel[statPart="title"] {{ font-weight: 600; }}
+    QFrame#lineCheckStatCard QLabel[statPart="unit"] {{
+        font-family: "{f.mono}", monospace; font-weight: 600; padding-bottom: 3px;
+    }}
+    QFrame#lineCheckStatCard QLabel[statPart="value"] {{
+        font-family: "{f.mono}", monospace; font-size: 24px; font-weight: 700; color: {c.brand_fg};
+    }}
+    QFrame#lineCheckStatCard QLabel[compactValue="true"] {{ font-size: 20px; }}
+    QPushButton[variant="softBrand"] {{
+        background-color: {c.bg_selected}; border: 1px solid {c.border_brand};
+        border-radius: {r.badge}px; padding: 5px 8px; color: {c.brand_fg}; font-weight: 600;
+    }}
+    QPushButton[variant="softBrand"]:hover {{ background-color: {c.bg_hover}; border-color: {c.brand_primary}; }}
+    QPushButton[variant="softBrand"]:pressed {{ background-color: {c.bg_selected}; border-color: {c.brand_primary}; }}
+    QPushButton[variant="softBrand"]:focus {{ border: 2px solid {c.brand_primary}; padding: 4px 7px; }}
+    QPushButton[variant="softBrand"]:disabled {{
+        background-color: {c.bg_subtle}; border: 1px solid {c.border};
+        padding: 5px 8px; color: {c.text_muted}; font-weight: 500;
+    }}
+    QPushButton[variant="inlineChip"][checkable="true"][active="true"] {{
+        background-color: {c.bg_selected}; border: 1px solid {c.brand_primary};
+        border-radius: {r.badge}px; padding: 3px 8px; color: {c.brand_fg}; font-weight: 600;
+    }}
+    """
+    for tone, bg, border, fg in (
+        ("danger", c.status_danger_bg, c.status_danger_border, c.status_danger_fg),
+        ("warn", c.status_warn_bg, c.status_warn_border, c.status_warn_fg),
+    ):
+        rules += f"""
+    QFrame#lineCheckStatCard[statTone="{tone}"] {{
+        background-color: {bg}; border: 1px solid {border}; border-radius: {r.control}px;
+    }}
+    QFrame#lineCheckStatCard[statTone="{tone}"] QLabel[statPart] {{ color: {fg}; }}
+    QPushButton[badge="{tone}"][variant="inlineChip"],
+    QPushButton[badge="{tone}"][variant="inlineChip"]:focus {{
+        background-color: {bg}; border: 1px solid {border}; border-radius: {r.badge}px;
+        padding: 2px 8px; color: {fg}; font-weight: 600;
+    }}
+    QPushButton[badge="{tone}"][variant="inlineChip"]:hover {{ border-color: {fg}; }}
+    """
+    return rules
+
+
 def action_styles(c, r, f, icon_px, small_px):
     # Qt 5 不会自动钳制过大的圆角，按小号字加上下各 5px 的紧凑高度取半。
     pill_radius = min(r.pill, (small_px + 10) // 2)
@@ -290,6 +340,7 @@ def action_styles(c, r, f, icon_px, small_px):
         border: none;
         padding: 0px;
     }}
+    {_line_check_styles(c, r, f)}
     QListWidget {{
         background-color: transparent;
         border: none;

@@ -11,6 +11,7 @@ from xytd_cam.contracts import (
     LineCheckContext, LineCheckLocateResult, LineCheckPlace, LineCheckResult, LineFinding,
 )
 from xytd_cam.ui.line_check_window import LineCheckWindow
+from xytd_cam.ui.tokens import COLORS
 from xytd_cam.ui.window_utils import ensure_qt_app
 
 
@@ -42,6 +43,25 @@ class LineCheckOwnershipTests(unittest.TestCase):
         self.assertTrue(dlg.wait_for_idle())
         self.assertTrue(dlg.btn_view_spacing.isEnabled())
         return dlg
+
+    def test_stat_card_tone_updates_frame_metrics_and_label_palette(self):
+        dlg = self.run_check()
+        dlg.ensurePolished()
+        for tone, value, px, color, border in (
+            ("danger", "0.064", 20, COLORS.status_danger_fg, 1),
+            ("warn", "0.05", 24, COLORS.status_warn_fg, 1),
+            ("normal", "0.064", 24, COLORS.brand_fg, 0),
+        ):
+            with self.subTest(tone=tone):
+                dlg._spacing_tone = tone
+                dlg.spacing_value.setText(value)
+                dlg._apply_theme_styles()
+                self.assertEqual(dlg.spacing_card.contentsRect().left(), border)
+                self.assertEqual(dlg.spacing_value.font().pixelSize(), px)
+                self.assertEqual(dlg.spacing_value.palette().windowText().color().name(), color.lower())
+                secondary = color if border else COLORS.text_secondary
+                for label in (dlg._spacing_title, dlg._spacing_unit, dlg.spacing_count, dlg.spacing_place):
+                    self.assertEqual(label.palette().windowText().color().name(), secondary.lower())
 
     def test_geometric_spacing_alone_does_not_own_any_selection(self):
         for origin in (False, True):

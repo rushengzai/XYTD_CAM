@@ -42,7 +42,6 @@ _TARGET_UI_FILES = (
     "src/xytd_cam/ui/output_gerber_window.py",
     "src/xytd_cam/ui/output_gerber_layout.py",
     "src/xytd_cam/ui/output_dxf_window.py",
-    "src/xytd_cam/ui/output_dxf_layout.py",
     "src/xytd_cam/ui/output_drl_window.py",
     "src/xytd_cam/ui/output_drl_layout.py",
     "src/xytd_cam/ui/output_tgz_window.py",

@@ -27,7 +27,13 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
             args = sys.argv[1:] if argv is None else argv
             if "--preview" in args:
-                from xytd_cam.ui.preview import _PreviewRecorderService
+                try:
+                    from xytd_cam.ui.preview import _PreviewRecorderService
+                except ModuleNotFoundError as exc:
+                    if not (exc.name or "").startswith("xytd_cam.ui.preview"):
+                        raise
+                    show_error_dialog("离线预览不可用", "当前生产版本不包含离线预览模块，请在源码环境运行预览。")
+                    return 1
 
                 service: object = _PreviewRecorderService()
             else:

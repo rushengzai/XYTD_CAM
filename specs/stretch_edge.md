@@ -1,6 +1,6 @@
 # 行为规格卡：批量拉边（`stretch_edge`）
 
-2026-12-28 核对[拉边服务](../src/xytd_cam/modules/stretch_edge.py)（纯几何解析与拉伸规划见 [stretch_plan.py](../src/xytd_cam/modules/stretch_edge.py)）和[窗口](../src/xytd_cam/ui/stretch_edge_window.py)（布局与画布拆至 [stretch_edge_layout.py](../src/xytd_cam/ui/stretch_edge_layout.py)、[stretch_edge_canvas.py](../src/xytd_cam/ui/stretch_edge_canvas.py)、[stretch_edge_paint.py](../src/xytd_cam/ui/stretch_edge_paint.py)）。当前版本见[工具清单](../README.md#工具清单)。
+2026-12-28 核对[拉边服务](../src/xytd_cam/modules/stretch_edge.py)（纯几何解析与拉伸规划见 [stretch_plan.py](../src/xytd_cam/modules/stretch_edge.py)）和[窗口](../src/xytd_cam/ui/stretch_edge_window.py)（画布见 [stretch_edge_canvas.py](../src/xytd_cam/ui/stretch_edge_canvas.py)、[stretch_edge_paint.py](../src/xytd_cam/ui/stretch_edge_paint.py)）。当前版本见[工具清单](../README.md#工具清单)。
 
 > 所属侧栏分组：**单片处理**（位于「生成贴片图」之后）。
 > 需求来源：`需求采集_未命名需求_20261210_155723`（开窗逐边 `move_triplet` 拉伸）、`需求采集_未命名需求_20261210_162243`（`snap_mode=edge` + `snap_layer=gko` 与 `snap_mode=profile`）及实机 `1s43529a0/edit` 只读探查验证。

@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import os
-import sys
 from dataclasses import replace
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -146,8 +144,6 @@ class MakeDwgSmtWindow(MakeDwgWindow):
             enter_ms=MOTION.normal,
             exit_ms=MOTION.fast,
         )
-        self._bom_detail_reveal.setStyleSheet("")
-        self._bom_detail_reveal.setAutoFillBackground(False)
         bom_group.addWidget(self._bom_detail_reveal)
         layout.addLayout(bom_group)
 
@@ -279,10 +275,3 @@ class MakeDwgSmtWindow(MakeDwgWindow):
         super().on_theme_changed(theme)
         if hasattr(self, "bom_mode"):
             self.bom_mode.update()
-
-
-if __name__ == "__main__":
-    if "--preview" in sys.argv or os.environ.get("XYTD_UI_PREVIEW") == "1":
-        from .preview import _PreviewMockService
-
-        MakeDwgSmtWindow(_PreviewMockService(frame_variant="smt")).show_modal()

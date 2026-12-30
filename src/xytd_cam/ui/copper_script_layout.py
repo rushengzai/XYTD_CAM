@@ -18,9 +18,10 @@ from xytd_cam.modules.copper.common import (
     TEARDROP_HOLE_SPACING_MAX, TEARDROP_SPACING_MAX, TOOL_DEFS,
 )
 from .base_dialog import (
-    LayerSelectCard, LayerSelectRow, SegmentedControl, ToggleOptionRow,
-    make_help_badge, make_layer_type_badge,
+    LayerSelectCard, SegmentedControl, ToggleOptionRow,
+    make_help_badge,
 )
+from .layer_controls import layer_type_badge_info
 from xytd_cam.contracts import (
     DEFAULT_CHAMFER_RADIUS, DEFAULT_GAP_SIZE, DEFAULT_GRID_SPACING, DEFAULT_GRID_WIDTH,
     DEFAULT_HOLE_THRESHOLD, DEFAULT_SUFFIX, DEFAULT_TEARDROP_COPPER, DEFAULT_TEARDROP_HOLE,
@@ -204,31 +205,11 @@ class _CopperNumberSpin(QDoubleSpinBox):
             edit.blockSignals(False)
 
 
-class _CopperLayerRow(LayerSelectRow):
-    """铜皮/板层勾选行：层名 + 层类型徽章 + 面别徽章 + 参与状态。"""
-
-    def __init__(
-        self, name: str, meta: Optional[LayerMeta], checked: bool, on_click,
-        parent: Optional[QWidget] = None,
-    ) -> None:
-        super().__init__(parent, name, checked, on_click, "copperLayerRow")
-        row = self.layout()
-        type_badge = make_layer_type_badge(meta.layer_type if meta is not None else "", self, layer_name=name)
-        if type_badge is not None:
-            row.addWidget(type_badge)
-        side_info = _SIDE_BADGES.get((meta.side if meta is not None else "").strip().lower())
-        if side_info is not None:
-            side_badge = QLabel(side_info[0], self)
-            side_badge.setProperty("badge", side_info[1])
-            row.addWidget(side_badge)
-        self.state_label = QLabel("", self)
-        self.state_label.setProperty("badge", "monoNeutral")
-        row.addWidget(self.state_label)
-        self._refresh()
-
-    def _refresh(self) -> None:
-        self.state_label.setText("参与" if self._checked else "不参与")
-        super()._refresh()
+def _copper_badges(name: str, meta: Optional[LayerMeta], checked: bool) -> Tuple[Tuple[str, str], ...]:
+    layer_type = layer_type_badge_info(meta.layer_type if meta else "", layer_name=name)
+    side = _SIDE_BADGES.get(meta.side.strip().lower()) if meta else None
+    state = ("参与" if checked else "不参与", "monoNeutral")
+    return tuple(badge for badge in (layer_type, side, state) if badge is not None)
 
 
 class _CopperScriptLayout:

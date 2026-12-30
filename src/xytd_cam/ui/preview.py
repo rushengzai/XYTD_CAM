@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import sys
-from typing import Tuple
+from typing import Callable, Tuple
 
 from xytd_cam.modules.makedwg.layout import smt_output_layers
 from xytd_cam.modules.dock import GROUP_ORDER, TOOLS
@@ -62,7 +62,7 @@ class _PreviewMockService:
 
     def __init__(self, *, frame_variant: str = "dwg"):
         self._step = "edit"
-        self._outputs = set()
+        self._outputs: set[str] = set()
         self._frame_variant = frame_variant
 
     def load_context(self, *, resume_keys=()) -> MakeDwgContext:
@@ -234,7 +234,7 @@ class _PreviewDockService:
             return self._smt
         if tool_id in GEOMETRY_TOOLS or tool_id in OPERATION_TOOLS:
             return _PreviewOriginService(tool_id)
-        services = {
+        services: dict[str, Callable[[], object]] = {
             "analyze_width_spacing": lambda: _PreviewLineCheckService("orig"),
             **{f"fengbian_{mode}": (lambda m=mode: _PreviewFengbianService(m, simulate_missing=True))
                for mode in FENGBIAN_TITLES},
@@ -260,8 +260,9 @@ class _PreviewDockService:
         return factory()
 
 
-def main(target: str = "dock") -> int:
-    from .dock_window import DockWindow
+def main(target: str = "dock", *flags: str) -> int:
+    from .dock_window import DockWindow, tool_window_options
+    from .window_utils import ensure_qt_app
 
     svc = _PreviewDockService()
     if target == "dock":
@@ -274,11 +275,30 @@ def main(target: str = "dock") -> int:
         from .recorder_window import RecorderWindow
 
         return RecorderWindow(_PreviewRecorderService()).show_modal()
-    factory = DockWindow._window_factory(target)
+    # 保留旧窗体入口的场景开关；按工具 ID 预览封边仍默认模拟缺层。
+    mode = "set" if "--set" in flags else "pnl"
+    tool_id = f"fengbian_{mode}" if target == "fengbian" else target
+    factory = DockWindow._window_factory(tool_id)
     if factory is None:
         raise SystemExit(f"未知预览目标：{target}")
-    return factory(svc.create_tool_service(target)).show_modal()
+    options = tool_window_options(tool_id)
+    if target == "fengbian":
+        service: object = _PreviewFengbianService(mode, "--missing" in flags)
+    elif target == "stretch_edge" and "--empty" in flags:
+        service = _PreviewStretchEdgeService("empty")
+    elif target == "align_frame":
+        modes: Tuple[str, ...] = ("widen", "widen_only", "shrink", "aligned", "missing")
+        service = _PreviewAlignFrameService(next((m for m in modes if f"--{m}" in flags), "grow"))
+    elif target == "add_mark_smt":
+        modes = ("non-set", "missing")
+        service = _PreviewAddMarkSmtService(next((m for m in modes if f"--{m}" in flags), "set"))
+        if "--top-bottom" in flags:
+            options["initial_edge_side"] = "top_bottom"
+    else:
+        service = svc.create_tool_service(target)
+    _app = ensure_qt_app()
+    return factory(service, **options).show_modal()
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1] if len(sys.argv) > 1 else "dock"))
+    sys.exit(main(*sys.argv[1:]))

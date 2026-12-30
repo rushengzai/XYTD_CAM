@@ -5,7 +5,7 @@ import subprocess
 import unittest
 import zipfile
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from scripts import build_installer, check_release, sync_docs
 from scripts.check_release import (
@@ -14,9 +14,13 @@ from scripts.check_release import (
 )
 
 if __package__:
-    from .release_policy_cases import make_pe, _ReleasePolicyCases, ROOT, RUNNER_UI
+    from .release_policy_cases import (
+        make_pe, _ReleasePolicyCases, ROOT, RUNNER_UI, PREVIEW_UI, PREVIEW_EXCLUDES, write_suite_spec,
+    )
 else:
-    from release_policy_cases import make_pe, _ReleasePolicyCases, ROOT, RUNNER_UI
+    from release_policy_cases import (
+        make_pe, _ReleasePolicyCases, ROOT, RUNNER_UI, PREVIEW_UI, PREVIEW_EXCLUDES, write_suite_spec,
+    )
 
 
 class DocumentSyncTests(unittest.TestCase):
@@ -431,7 +435,7 @@ class CheckReleaseTests(_ReleasePolicyCases, unittest.TestCase):
         with check_release.scratch_dir(ROOT) as root:
             package = root / "src" / "xytd_cam"
             for group, stems in (
-                ("ui", ("new_window", "__init__", *RUNNER_UI, "installer_window", "recorder_window")),
+                ("ui", ("new_window", "__init__", *RUNNER_UI, *PREVIEW_UI, "installer_window", "recorder_window")),
                 ("modules", ("new_module", "__init__", "installer", "recorder")),
                 ("core", ("rpc_codec", "extra_helper", "__init__", "genesis_client", "gateway_client", "logging_utils")),
             ):
@@ -457,10 +461,7 @@ class CheckReleaseTests(_ReleasePolicyCases, unittest.TestCase):
                 with self.subTest(ui=ui, modules=modules, core=core):
                     source = f"ui = {ui + RUNNER_UI!r}\nmodules = {modules!r}\ncore = {core!r}\nrunner_ui = {RUNNER_UI!r}\n"
                     source += "contracts = ('nested.dto',)\n"
-                    installer.write_text(
-                        f"_SHARED = 'import sys\\n'\n_SUITE_SPEC = _SHARED + ({source[:5]!r} + {source[5:]!r})\n",
-                        encoding="utf-8",
-                    )
+                    write_suite_spec(installer, source)
                     result = check_hiddenimports_sync(root)
                     self.assertEqual(result.ok, not diagnostics, result.detail)
                     if diagnostics:
@@ -468,6 +469,20 @@ class CheckReleaseTests(_ReleasePolicyCases, unittest.TestCase):
                         for diagnostic in diagnostics:
                             self.assertIn(diagnostic, result.detail)
 
+            valid = (f"ui = {('new_window', *RUNNER_UI)!r}\nrunner_ui = {RUNNER_UI!r}\n"
+                     "contracts = ('nested.dto',)\nmodules = ('new_module',)\ncore = ('rpc_codec', 'extra_helper')\n")
+            for name, module in zip(PREVIEW_UI, PREVIEW_EXCLUDES, strict=True):
+                with self.subTest(forbidden=name):
+                    write_suite_spec(installer, valid.replace("ui = (", f"ui = ({name!r}, ", 1))
+                    result = check_hiddenimports_sync(root)
+                    self.assertFalse(result.ok)
+                    self.assertIn(f"ui 禁止包含离线预览模块：{name}", result.detail)
+                with self.subTest(missing=module):
+                    write_suite_spec(installer, valid, [item for item in PREVIEW_EXCLUDES if item != module])
+                    result = check_hiddenimports_sync(root)
+                    self.assertFalse(result.ok)
+                    self.assertIn(f"_SUITE_SPEC excludes 缺失项：{module}", result.detail)
+            write_suite_spec(installer, valid)
             (nested / "dto.py").rename(nested / "new.py")
             detail = check_hiddenimports_sync(root).detail
             self.assertIn("contracts 缺失项：nested.new", detail)
@@ -654,6 +669,17 @@ class CheckReleaseTests(_ReleasePolicyCases, unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, "Runner 冒烟失败"):
                     build_installer._smoke_runner(runner)
 
+    def test_suite_and_setup_analysis_exclude_all_preview_modules(self):
+        for spec, count in ((build_installer._SUITE_SPEC, 2), (build_installer._SETUP_SPEC, 1)):
+            analysis = Mock()
+            namespace = {"SPECPATH": str(ROOT / "build"), "Analysis": analysis, "PYZ": Mock(side_effect=StopIteration)}
+            with self.assertRaises(StopIteration):
+                exec(spec, namespace)
+            self.assertEqual(analysis.call_count, count)
+            for call in analysis.call_args_list:
+                self.assertTrue(set(PREVIEW_EXCLUDES).issubset(call.kwargs["excludes"]))
+                self.assertTrue(set(PREVIEW_EXCLUDES).isdisjoint(call.kwargs.get("hiddenimports", ())))
+
     def test_build_installer_py312_and_numpy_excludes_contract(self):
         namespace = {"SPECPATH": str(ROOT / "build")}
         exec(build_installer._SHARED, namespace)
@@ -686,6 +712,12 @@ class CheckReleaseTests(_ReleasePolicyCases, unittest.TestCase):
             recorder_cmd = run.call_args.args[0]
             rec_excluded = {recorder_cmd[i + 1] for i, arg in enumerate(recorder_cmd[:-1]) if arg == "--exclude-module"}
             self.assertIn("numpy", rec_excluded)
+            build_installer._standalone("dock", dist=dist)
+            self.assertEqual(run.call_count, 3)
+            for call in run.call_args_list:
+                cmd = call.args[0]
+                skipped = {cmd[i + 1] for i, arg in enumerate(cmd[:-1]) if arg == "--exclude-module"}
+                self.assertTrue(set(PREVIEW_EXCLUDES).issubset(skipped), cmd)
 
     def test_read_pe_subsystem_distinguishes_gui_console_and_bad(self):
         with check_release.scratch_dir(ROOT) as root:

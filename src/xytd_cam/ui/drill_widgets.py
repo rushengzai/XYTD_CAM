@@ -4,15 +4,15 @@ from __future__ import annotations
 
 from typing import Optional, Union
 
-from PyQt5.QtCore import QEasingCurve, QRectF, Qt, QVariantAnimation
+from PyQt5.QtCore import QRectF, Qt
 from PyQt5.QtGui import QColor, QCursor, QPainter, QPen
 from PyQt5.QtWidgets import QFrame, QHBoxLayout, QLabel, QWidget
 
 from xytd_cam.contracts import DrillResizeLayerInfo, SlotLayerInfo
 from .dialog_prompts import InlineConfirmBar
-from .layer_controls import paint_animated_checkbox
-from .tokens import COLORS, MOTION, RADII, SPACING
-from .window_effects import PressAnimationMixin, lerp_color, motion_duration
+from .layer_controls import _PoppingCheckMixin
+from .tokens import COLORS, RADII, SPACING
+from .window_effects import _ScalarTrack, lerp_color
 
 
 class DrillConfirmMixin:
@@ -32,7 +32,7 @@ class DrillConfirmMixin:
         self._refresh_summary()
 
 
-class DrillLayerCheckBox(PressAnimationMixin, QWidget):
+class DrillLayerCheckBox(_PoppingCheckMixin, QWidget):
     """仅派发勾选请求，勾选状态由所在窗口同步。"""
 
     tooltip = ""
@@ -52,56 +52,13 @@ class DrillLayerCheckBox(PressAnimationMixin, QWidget):
         self.setCursor(QCursor(Qt.PointingHandCursor))
         self.setToolTip(self.tooltip)
 
-        self._check_anim = QVariantAnimation(self)
-        self._check_anim.setDuration(MOTION.normal)
-        self._check_anim.setEasingCurve(QEasingCurve.OutCubic)
-        self._check_anim.valueChanged.connect(self._on_check_step)
-
-        self._pop_anim = QVariantAnimation(self)
-        self._pop_anim.setDuration(MOTION.panel)
-        self._pop_anim.setEasingCurve(QEasingCurve.OutQuad)
-        self._pop_anim.valueChanged.connect(self._on_pop_step)
-
         self._init_press_animation()
-
-    def _on_check_step(self, value: object) -> None:
-        self._check_progress = max(0.0, min(1.0, float(value)))
-        self.update()
-
-    def _on_pop_step(self, value: object) -> None:
-        self._pop_t = max(0.0, min(1.0, float(value)))
-        self.update()
 
     def set_checked(self, checked: bool) -> None:
         checked = bool(checked)
         if self._checked != checked:
             self._checked = checked
-            target = 1.0 if checked else 0.0
-            self._check_anim.stop()
-            self._pop_anim.stop()
-            dur = (
-                motion_duration(MOTION.normal, ratio=abs(target - self._check_progress), min_ms=70)
-                if self.isVisible()
-                else 0
-            )
-            if dur > 0:
-                self._check_anim.setDuration(dur)
-                self._check_anim.setStartValue(self._check_progress)
-                self._check_anim.setEndValue(target)
-                self._check_anim.start()
-                if checked:
-                    pop_dur = motion_duration(MOTION.panel, ratio=1.0, min_ms=100)
-                    if pop_dur > 0:
-                        self._pop_anim.setDuration(pop_dur)
-                        self._pop_anim.setStartValue(0.0)
-                        self._pop_anim.setEndValue(1.0)
-                        self._pop_anim.start()
-                    else:
-                        self._pop_t = 0.0
-            else:
-                self._check_progress = target
-                self._pop_t = 0.0
-                self.update()
+            self._animate_check(checked)
 
     def is_checked(self) -> bool:
         return self._checked
@@ -137,22 +94,10 @@ class DrillLayerCheckBox(PressAnimationMixin, QWidget):
         super().mouseReleaseEvent(event)
 
     def paintEvent(self, _event) -> None:
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.Antialiasing, True)
-        enabled = self.isEnabled()
-        hovered = self._hovered and (enabled or self.hover_when_disabled)
-        paint_animated_checkbox(
-            painter,
-            float(self.width()) / 2.0,
-            float(self.height()) / 2.0,
-            progress=self._check_progress,
-            pop_t=self._pop_t,
-            press_t=self._press_t,
-            hovered=hovered,
-            enabled=enabled,
-            check_color=self.check_colors.switch_knob,
+        self._paint_check(
+            pop_t=self._pop_t, press_t=self._press_t, check_color=self.check_colors.switch_knob,
+            hovered=self._hovered and (self.isEnabled() or self.hover_when_disabled),
         )
-        painter.end()
 
 
 class DrillLayerRow(QFrame):
@@ -183,18 +128,6 @@ class DrillLayerRow(QFrame):
         self.setCursor(QCursor(Qt.PointingHandCursor))
         self.setMinimumHeight(34)
 
-        self._preview_anim = QVariantAnimation(self)
-        self._preview_anim.setEasingCurve(QEasingCurve.OutCubic)
-        self._preview_anim.valueChanged.connect(self._on_preview_step)
-
-        self._checked_anim = QVariantAnimation(self)
-        self._checked_anim.setEasingCurve(QEasingCurve.OutCubic)
-        self._checked_anim.valueChanged.connect(self._on_checked_step)
-
-        self._hover_anim = QVariantAnimation(self)
-        self._hover_anim.setEasingCurve(QEasingCurve.OutCubic)
-        self._hover_anim.valueChanged.connect(self._on_hover_step)
-
         row = QHBoxLayout(self)
         row.setContentsMargins(15, SPACING.xs, 10, SPACING.xs)
         row.setSpacing(6)
@@ -204,37 +137,18 @@ class DrillLayerRow(QFrame):
         self.name_label.setProperty("role", "mono")
         row.addWidget(self.name_label, 1)
 
-    def _on_preview_step(self, value: object) -> None:
-        self._preview_t = max(0.0, min(1.0, float(value)))
-        self.update()
-
-    def _on_checked_step(self, value: object) -> None:
-        self._checked_t = max(0.0, min(1.0, float(value)))
-        self.update()
-
-    def _on_hover_step(self, value: object) -> None:
-        self._hover_t = max(0.0, min(1.0, float(value)))
-        self.update()
-
-    def _animate_state(self, anim: QVariantAnimation, attr: str, target: float) -> None:
-        current = float(getattr(self, attr))
-        anim.stop()
-        dist = abs(target - current)
-        dur = motion_duration(120, ratio=dist, min_ms=50) if (self.isVisible() and dist > 0.001) else 0
-        if dur > 0:
-            anim.setDuration(dur)
-            anim.setStartValue(current)
-            anim.setEndValue(target)
-            anim.start()
-        else:
-            setattr(self, attr, target)
-            self.update()
+    _preview_track = _ScalarTrack("preview", "_preview_t", 120)
+    _checked_track = _ScalarTrack("checked", "_checked_t", 120)
+    _hover_track = _ScalarTrack("hover", "_hover_t", 120)
+    _preview_anim = property(_preview_track.animation)
+    _checked_anim = property(_checked_track.animation)
+    _hover_anim = property(_hover_track.animation)
 
     def set_checked(self, checked: bool) -> None:
         checked = bool(checked)
         if self.is_checked() != checked:
             self.check_box.set_checked(checked)
-            self._animate_state(self._checked_anim, "_checked_t", 1.0 if checked else 0.0)
+            self._checked_track.play(self, 1.0 if checked else 0.0)
 
     def is_checked(self) -> bool:
         return self.check_box.is_checked()
@@ -243,7 +157,7 @@ class DrillLayerRow(QFrame):
         previewing = bool(previewing)
         if self._previewing != previewing:
             self._previewing = previewing
-            self._animate_state(self._preview_anim, "_preview_t", 1.0 if previewing else 0.0)
+            self._preview_track.play(self, 1.0 if previewing else 0.0)
             self.check_box.update()
 
     def is_previewing(self) -> bool:
@@ -259,19 +173,19 @@ class DrillLayerRow(QFrame):
 
     def refresh_visuals(self) -> None:
         target_checked = 1.0 if self.is_checked() else 0.0
-        if self._checked_anim.state() != QVariantAnimation.Running and abs(self._checked_t - target_checked) > 0.001:
+        if not self._checked_track.running(self) and abs(self._checked_t - target_checked) > 0.001:
             self._checked_t = target_checked
         self.check_box.update()
         self.update()
 
     def enterEvent(self, event) -> None:
         self._hovered = True
-        self._animate_state(self._hover_anim, "_hover_t", 1.0)
+        self._hover_track.play(self, 1.0)
         super().enterEvent(event)
 
     def leaveEvent(self, event) -> None:
         self._hovered = False
-        self._animate_state(self._hover_anim, "_hover_t", 0.0)
+        self._hover_track.play(self, 0.0)
         super().leaveEvent(event)
 
     def mousePressEvent(self, event) -> None:

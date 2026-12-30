@@ -11,7 +11,7 @@ from PyQt5.QtWidgets import QDialog, QFrame, QHBoxLayout, QLabel, QPushButton, Q
 from .liquid_theme import get_theme_manager
 from .tokens import COLORS, MOTION, RADII, SPACING
 from .vector_icons import render_vector_pixmap
-from .window_effects import is_reduced_motion_enabled, lerp_color, motion_duration
+from .window_effects import is_reduced_motion_enabled, lerp_color, motion_duration, repolish
 from .window_presentation import apply_win10_window_chrome
 
 
@@ -21,7 +21,7 @@ def _style_prompt_header(icon: QLabel, heading: QLabel, *, danger: bool) -> None
     radius = min(RADII.pill, icon.width() // 2, icon.height() // 2)
     icon.setStyleSheet(f"background-color: {bg}; border: none; border-radius: {radius}px;")
     icon.setPixmap(render_vector_pixmap("error", 18, fg, stroke_width=1.8))
-    heading.setStyleSheet(f"color: {fg}; font-weight: 700; background: transparent;")
+    repolish(heading, textTone="danger" if danger else "warn")
 
 
 class ConfirmDialog(QDialog):
@@ -68,7 +68,7 @@ class ConfirmDialog(QDialog):
         msg_lbl = QLabel(message, card)
         msg_lbl.setWordWrap(True)
         msg_lbl.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        msg_lbl.setStyleSheet("background: transparent;")
+        msg_lbl.setProperty("role", "transparent")
         msg_col.addWidget(self._head_lbl)
         msg_col.addWidget(msg_lbl)
         card_row.addLayout(msg_col, 1)
@@ -170,14 +170,6 @@ class InlineConfirmBar(QFrame):
         self._reveal_anim.setEasingCurve(QEasingCurve.OutCubic)
         self._reveal_anim.valueChanged.connect(self._on_reveal_step)
         self._reveal_anim.finished.connect(self._on_reveal_finished)
-        self._apply_warn_style()
-        get_theme_manager().subscribe(self, "_apply_warn_style")
-
-    def _apply_warn_style(self, _theme: str = "") -> None:
-        self.setStyleSheet(
-            f"QFrame#inlineConfirmBar {{ background-color: {COLORS.status_warn_bg};"
-            f" border: 1px solid {COLORS.status_warn_border}; border-radius: {RADII.control}px; }}"
-        )
 
     def _calc_full_height(self) -> int:
         layout = self.layout()
@@ -287,12 +279,8 @@ class StatusBanner(QFrame):
             self.update()
 
     def refresh(self, *_args) -> None:
-        fg = getattr(COLORS, f"status_{self.level}_fg", COLORS.status_info_fg)
-        self.label.setProperty("role", "secondary")
-        self.label.setStyleSheet(
-            f"color: {fg}; font-weight: 600;"
-            "background: transparent; border: none;"
-        )
+        tone = self.level if self.level in ("success", "warn", "danger", "purple") else "info"
+        repolish(self.label, role="secondary", textTone=tone, bannerText=True)
         self.update()
 
     def paintEvent(self, _event) -> None:
@@ -324,7 +312,7 @@ class _HelpBadge(QLabel):
         self.setFixedSize(28, 28)
         self.setAlignment(Qt.AlignCenter)
         self.setProperty("badge", "help")
-        self.setStyleSheet("background: transparent; border: none;")
+        self.setProperty("customPaint", True)
         self.setCursor(QCursor(Qt.PointingHandCursor))
         self.setToolTip(tooltip)
         self._hover_anim = QVariantAnimation(self)

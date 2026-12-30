@@ -39,6 +39,8 @@ icon = str(root / 'assets/xytd_logo.ico')
 excludes = [
     'tkinter', 'matplotlib', 'scipy', 'pytest',
     'numpy.testing', 'numpy.tests', 'numpy.f2py', 'numpy.distutils',
+    'xytd_cam.ui.preview', 'xytd_cam.ui.preview_artwork', 'xytd_cam.ui.preview_checks',
+    'xytd_cam.ui.preview_tools', 'xytd_cam.ui.preview_exports',
 ]
 
 # Windows Widgets 不使用 WebGL、桌面门户、TUIO、软件 OpenGL/ANGLE 及其专属依赖。
@@ -72,13 +74,12 @@ contracts = ('artwork', 'copper', 'drill', 'exports', 'tools')
 ui = (
     'diagnostic_center',
     'char_controls', 'copper_script_layout', 'makedwg_preview_params',
-    'installer_layout', 'liquid_geometry', 'origin_layout', 'recorder_layout',
-    'align_frame_diagram', 'align_frame_layout', 'dock_ball', 'dock_controls', 'dock_layout',
+    'liquid_geometry', 'origin_layout', 'recorder_layout',
+    'align_frame_diagram', 'dock_ball', 'dock_controls', 'dock_layout',
     'dock_menu', 'dock_status',
-    'endhole_diagram', 'endhole_layout', 'line_check_layout', 'line_check_report', 'line_check_state', 'makedwg_controls',
-    'makedwg_panels', 'makedwg_progress', 'mark_smt_diagram', 'mark_smt_layout', 'output_dxf_layout',
-    'preview_artwork', 'preview_checks', 'preview_tools', 'preview_exports',
-    'slot_add_one_layout', 'step_naming_dialog', 'stretch_edge_canvas', 'stretch_edge_layout',
+    'endhole_diagram', 'line_check_layout', 'line_check_report', 'line_check_state', 'makedwg_controls',
+    'makedwg_panels', 'makedwg_progress', 'mark_smt_diagram',
+    'step_naming_dialog', 'stretch_edge_canvas',
     'stretch_edge_paint',
     'dock_window', 'dock_job_picker', 'makedwg_window', 'makedwg_smt_window', 'makedwg_preview', 'makedwg_rules_dialog',
     'smt_bom_dialog', 'fengbian_window', 'fengbian_controls', 'endhole_window',
@@ -314,6 +315,8 @@ def _standalone(target, dist=DIST):
     excludes = [
         "tkinter", "matplotlib", "scipy", "pytest",
         "numpy.testing", "numpy.tests", "numpy.f2py", "numpy.distutils",
+        "xytd_cam.ui.preview", "xytd_cam.ui.preview_artwork", "xytd_cam.ui.preview_checks",
+        "xytd_cam.ui.preview_tools", "xytd_cam.ui.preview_exports",
     ]
     if recorder:
         excludes.append("numpy")

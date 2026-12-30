@@ -117,6 +117,18 @@ class InstallerCase(unittest.TestCase):
 
 
 class InstallerTests(InstallerCase):
+    def test_frozen_preview_reports_missing_child_without_stderr(self):
+        with (
+            patch.object(app_installer.sys, "frozen", True, create=True),
+            patch.object(app_installer.sys, "stderr", None),
+            patch.object(app_installer, "_prepare_gui_runtime", return_value=None),
+            patch("xytd_cam.ui.window_utils.show_error_dialog") as report,
+            patch.dict(app_installer.sys.modules, {"xytd_cam.ui.preview_exports": None}),
+        ):
+            app_installer.sys.modules.pop("xytd_cam.ui.preview", None)
+            self.assertEqual(app_installer.main(["--preview"]), 1)
+        report.assert_called_once_with("离线预览不可用", "当前生产版本不包含离线预览模块，请在源码环境运行预览。")
+
     def test_gui_reuses_suite_bindings_and_assets_without_extracting_runner(self):
         (self.root / "payload").mkdir()
         bundle = self.root / "payload/XYTD_CAM_Suite.zip"

@@ -151,8 +151,10 @@ class DeleteDupHoleWindowTests(unittest.TestCase):
     def test_no_drill_badge_count_active_and_local_sync_refresh(self):
         row = self.window._rows["f01"]
         self.assertFalse(hasattr(row, "drill_badge"))
+        self.assertEqual(row.badges(), (("参与检查", "brand"),))
         self.assertEqual(self.window.count_label.property("badge"), "countActive")
         self.window._clear_selection()
+        self.assertEqual(row.badges(), (("不参与", "monoNeutral"),))
         self.assertEqual(self.window.count_label.property("badge"), "count")
         self.window._on_toggle_layer("f01")
         self.assertEqual(self.window.count_label.property("badge"), "countActive")

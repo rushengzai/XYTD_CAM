@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Optional, Tuple
+from typing import Tuple
 
 from PyQt5.QtCore import QSize, Qt, QTimer
 from PyQt5.QtGui import QCursor, QDoubleValidator
@@ -10,7 +10,7 @@ from PyQt5.QtWidgets import (
     QFrame, QHBoxLayout, QLabel, QLineEdit, QPushButton, QScrollArea, QSizePolicy, QVBoxLayout, QWidget,
 )
 
-from .base_dialog import CopyButton, LayerSelectCard, LayerSelectRow, make_help_badge, repolish
+from .base_dialog import CopyButton, LayerSelectCard, make_help_badge, repolish
 from .line_check_state import _LineCheckStateMixin, format_limit_mm
 from .tokens import COLORS, MOTION, SPACING
 from .window_utils import CollapsibleReveal, make_vector_icon
@@ -34,39 +34,6 @@ _LIMIT_TOOLTIP = (
     "输入大于 0 且不超过 10 mm 的数值后，点击「开始扫描 / 重新扫描」，"
     "低于该值的异网络间距将在右侧下框明细表以红字统计处数，并支持逐处定位。"
 )
-
-
-class _LineLayerRow(LayerSelectRow):
-    """线路层勾选行（制程指示条 + 统一复选框 + 层名 + 空层徽标 + 参与状态）。"""
-
-    def __init__(
-        self,
-        name: str,
-        checked: bool,
-        on_click,
-        parent: Optional[QWidget] = None,
-        *,
-        empty: bool = False,
-    ) -> None:
-        super().__init__(parent, name, checked, on_click, "lineLayerRow")
-        self.empty = empty
-        row = self.layout()
-
-        self.empty_badge = QLabel("空层", self)
-        self.empty_badge.setProperty("badge", "warn")
-        self.empty_badge.setToolTip("该线路层当前无任何图元")
-        self.empty_badge.setVisible(empty)
-        row.addWidget(self.empty_badge)
-
-        self.state_label = QLabel("", self)
-        self.state_label.setProperty("badge", "monoNeutral")
-        row.addWidget(self.state_label)
-
-        self._refresh()
-
-    def _refresh(self) -> None:
-        self.state_label.setText("参与检查" if self._checked else "不参与")
-        super()._refresh()
 
 
 class _LineCheckLayout(_LineCheckStateMixin):
@@ -219,12 +186,14 @@ class _LineCheckLayout(_LineCheckStateMixin):
         self.help_badge = make_help_badge(_RULE_TOOLTIP, card)
         self._badge_short = QPushButton("", card)
         self._badge_short.setProperty("variant", "inlineChip")
+        self._badge_short.setProperty("badge", "danger")
         self._badge_short.setCursor(QCursor(Qt.PointingHandCursor))
         self._badge_short.setToolTip("点击快速跳转到网络短路明细")
         self._badge_short.clicked.connect(lambda: self._jump_to_finding_kind("short"))
         self._badge_short.hide()
         self._badge_limit = QPushButton("", card)
         self._badge_limit.setProperty("variant", "inlineChip")
+        self._badge_limit.setProperty("badge", "warn")
         self._badge_limit.setCursor(QCursor(Qt.PointingHandCursor))
         self._badge_limit.setToolTip("点击快速跳转到异网络超限明细")
         self._badge_limit.clicked.connect(lambda: self._jump_to_finding_kind("limit"))
@@ -330,13 +299,13 @@ class _LineCheckLayout(_LineCheckStateMixin):
         self._detail_scroll.setWidgetResizable(True)
         self._detail_scroll.setMaximumHeight(240)
         self._detail_scroll.setMinimumHeight(72)
-        self._detail_scroll.viewport().setStyleSheet("background: transparent;")
+        self._detail_scroll.viewport().setProperty("role", "reportViewport")
 
         self.detail_label = QLabel("尚未检查", self._detail_scroll)
         self.detail_label.setTextFormat(Qt.PlainText)
         self.detail_label.setWordWrap(True)
         self.detail_label.setAlignment(Qt.AlignTop | Qt.AlignLeft)
-        self.detail_label.setProperty("role", "secondary")
+        self.detail_label.setProperty("role", "metaInline")
         self.detail_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
         self._detail_scroll.setWidget(self.detail_label)
         detail_layout.addWidget(self._detail_scroll)
@@ -347,9 +316,6 @@ class _LineCheckLayout(_LineCheckStateMixin):
             enter_ms=MOTION.normal,
             exit_ms=MOTION.fast,
         )
-        # 避免父容器无选择器内联样式级联覆盖 _detail_box[ruleBox="true"] 的应用级 QSS 底色
-        self._detail_reveal.setStyleSheet("")
-        self._detail_reveal.setAutoFillBackground(False)
         body_layout.addWidget(self._detail_reveal)
         body_layout.addStretch(1)
 
@@ -375,6 +341,7 @@ class _LineCheckLayout(_LineCheckStateMixin):
         header_row = QHBoxLayout()
         header_row.setSpacing(SPACING.xs)
         title_lbl = QLabel(title, box)
+        title_lbl.setProperty("statPart", "title")
         title_lbl.setProperty("role", "secondary")
         layer_badge = QLabel("—", box)
         layer_badge.setProperty("badge", "monoNeutral")
@@ -394,7 +361,9 @@ class _LineCheckLayout(_LineCheckStateMixin):
         value_row.setContentsMargins(0, 0, 0, 0)
         value_row.setSpacing(SPACING.xs)
         value_lbl = QLabel("—", box)
+        value_lbl.setProperty("statPart", "value")
         unit_lbl = QLabel("mm", box)
+        unit_lbl.setProperty("statPart", "unit")
         unit_lbl.setProperty("role", "secondary")
         unit_lbl.hide()
         value_row.addWidget(value_lbl, 0, Qt.AlignBottom)
@@ -402,6 +371,7 @@ class _LineCheckLayout(_LineCheckStateMixin):
         value_row.addStretch(1)
 
         count_lbl = QLabel("等待检查…", box)
+        count_lbl.setProperty("statPart", "count")
         count_lbl.setProperty("role", "secondary")
         count_lbl.setWordWrap(True)
         kpi_box.addLayout(value_row)
@@ -412,6 +382,7 @@ class _LineCheckLayout(_LineCheckStateMixin):
         column.addSpacing(SPACING.md - column.spacing())
 
         place_lbl = QLabel(f"{place_prefix}：等待检查…", box)
+        place_lbl.setProperty("statPart", "place")
         place_lbl.setProperty("role", "secondary")
         place_lbl.setWordWrap(True)
         place_lbl.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
@@ -422,6 +393,7 @@ class _LineCheckLayout(_LineCheckStateMixin):
 
         # 4) 行动行：底部通栏 Genesis 定位按钮
         locate_btn = QPushButton(locate_text, box)
+        locate_btn.setProperty("variant", "softBrand")
         locate_btn.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         locate_btn.setCursor(QCursor(Qt.PointingHandCursor))
         locate_btn.setEnabled(False)
@@ -470,13 +442,13 @@ class _LineCheckLayout(_LineCheckStateMixin):
         empty_set = {name.lower() for name in self._context.empty_layers}
         # 刷新/换 Step 后只保留仍存在的层的勾选状态
         self._selected = {name for name in self._selected if name in layers}
-        self._rows = self._layer_card.populate(
-            layers,
-            lambda name: _LineLayerRow(
-                name,
-                name in self._selected,
-                self._on_toggle_layer,
-                self.layer_list,
-                empty=name.lower() in empty_set,
-            ),
+
+        def badges(name: str, checked: bool):
+            state = ("参与检查" if checked else "不参与", "monoNeutral")
+            if name.lower() in empty_set:
+                return (("空层", "warn", "该线路层当前无任何图元"), state)
+            return (state,)
+
+        self._rows = self._layer_card.populate_virtual(
+            layers, checked=self._selected, on_click=self._on_toggle_layer, badges_resolver=badges,
         )

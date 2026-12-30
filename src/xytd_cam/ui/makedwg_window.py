@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 from dataclasses import asdict, replace
-import os
-import sys
 from typing import Any, Dict, FrozenSet, List, Optional, Set, Tuple
 
 from PyQt5.QtCore import QEvent
@@ -480,10 +478,3 @@ class MakeDwgWindow(_MakedwgPanels, _MakedwgProgress, BaseToolDialog):
             self.show_error("导出失败", str(exc))
 
         self.run_async(lambda: self._service.export_dwg(req), on_success=_on_ok, on_error=_on_err)
-
-
-if __name__ == "__main__":
-    if "--preview" in sys.argv or os.environ.get("XYTD_UI_PREVIEW") == "1":
-        from .preview import _PreviewMockService
-
-        MakeDwgWindow(_PreviewMockService()).show_modal()

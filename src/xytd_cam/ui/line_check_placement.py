@@ -5,10 +5,10 @@ from __future__ import annotations
 from weakref import ref
 
 from PyQt5 import sip
-from PyQt5.QtCore import QEvent, QObject, QPoint, QRect, QSize, QTimer, pyqtSlot
+from PyQt5.QtCore import QEvent, QPoint, QRect, QSize, QTimer, pyqtSlot
 from PyQt5.QtWidgets import QWidget
 
-from .compact_tool_body import fit_tool_body
+from .compact_tool_body import DisplayBinding, fit_tool_body
 from .dock_ball import BALL_DIAMETER
 from .tokens import SPACING
 
@@ -56,39 +56,6 @@ def _beside(area: QRect, anchor: QPoint | None, size: QSize, minimum: QSize, obs
                 (frame.topLeft() - pos).manhattanLength())
         choices.append((rank, frame))
     return min(choices, key=lambda item: item[0])[1] if choices else None
-
-
-class DisplayBinding(QObject):
-    def __init__(self, parent, interval_ms):
-        super().__init__(parent)
-        self._window = self._screen = None
-        self._timer = QTimer(self)
-        self._timer.setSingleShot(True)
-        self._timer.setInterval(interval_ms)
-        self._timer.timeout.connect(self._sync)
-
-    @pyqtSlot()
-    def schedule(self):
-        # WM_DPICHANGED、工作区和 QScreen 通知可能先后到达，等 Qt 完成原生调整。
-        self._timer.start()
-
-    def _bind_window(self, window):
-        if window is not self._window:
-            if self._window is not None and not sip.isdeleted(self._window):
-                self._window.screenChanged.disconnect(self.schedule)
-            self._window = window
-            if window is not None:
-                window.screenChanged.connect(self.schedule)
-        screen = window.screen() if window is not None else None
-        if screen is not self._screen:
-            if self._screen is not None and not sip.isdeleted(self._screen):
-                self._screen.availableGeometryChanged.disconnect(self.schedule)
-                self._screen.logicalDotsPerInchChanged.disconnect(self.schedule)
-            self._screen = screen
-            if screen is not None:
-                screen.availableGeometryChanged.connect(self.schedule)
-                screen.logicalDotsPerInchChanged.connect(self.schedule)
-        return screen
 
 
 class _DialogDisplay(DisplayBinding):

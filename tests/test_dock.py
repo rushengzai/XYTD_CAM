@@ -15,6 +15,30 @@ from tests.temp_paths import temp_dir
 
 
 class DockTests(unittest.TestCase):
+    def test_frozen_preview_reports_missing_service(self):
+        from xytd_cam import app_dock
+
+        with (
+            patch.object(sys, "frozen", True, create=True),
+            patch.object(sys, "argv", ["XYTD_Dock", "--preview"]),
+            patch.dict(sys.modules, {"xytd_cam.ui.preview": None}),
+            patch.object(app_dock, "show_error_dialog") as report,
+        ):
+            self.assertEqual(app_dock.main(), 1)
+        report.assert_called_once_with("离线预览不可用", "当前生产版本不包含离线预览模块，请在源码环境运行预览。")
+
+    def test_preview_does_not_mask_unrelated_missing_dependency(self):
+        from xytd_cam import app_dock
+
+        error = ModuleNotFoundError(name="xytd_cam.ui.tokens")
+        with (
+            patch.object(sys, "argv", ["XYTD_Dock", "--preview"]),
+            patch("builtins.__import__", side_effect=error),
+            self.assertRaises(ModuleNotFoundError) as caught,
+        ):
+            app_dock.main()
+        self.assertIs(caught.exception, error)
+
     def setUp(self):
         self.gateway = Mock(spec=GatewayClient)
         self.service = DockService(self.gateway)

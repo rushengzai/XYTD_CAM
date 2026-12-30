@@ -8,7 +8,7 @@ from PyQt5.QtCore import QEvent, Qt
 from PyQt5.QtGui import QCursor
 from PyQt5.QtWidgets import QFrame, QHBoxLayout, QLabel, QVBoxLayout, QWidget
 from xytd_cam.contracts import DockToolItem
-from .tokens import COLORS, FONTS, SPACING
+from .tokens import SPACING
 
 from .dock_controls import _ChevronIcon, _CollapsibleSection, _GroupHeaderButton, _ToolCardButton
 
@@ -37,88 +37,7 @@ class _DockMenu:
         group_names += [name for name in grouped if name not in group_names]
 
         for group_name in group_names:
-            items = grouped.get(group_name, [])
-            is_empty = not items
-            card = QFrame(self.menu_container)
-            if is_empty:
-                card.setObjectName("emptyGroupCard")
-                card_layout = QHBoxLayout(card)
-                card_layout.setContentsMargins(SPACING.sm, 4, SPACING.sm, 4)
-                card_layout.setSpacing(SPACING.xs)
-            else:
-                card.setProperty("dockGroup", True)
-                card_layout = QVBoxLayout(card)
-                # 收起时卡片高度稍后才更新，避免多余空间把标题和工具项往下推。
-                card_layout.setAlignment(Qt.AlignTop)
-                card_layout.setContentsMargins(SPACING.sm, 6, SPACING.sm, SPACING.sm)
-                card_layout.setSpacing(0)
-
-            chevron = _ChevronIcon(expanded=True, parent=card)
-            header_btn = _GroupHeaderButton(chevron, card)
-            header_btn.setProperty("variant", "groupHeader")
-            header_btn.setCursor(QCursor(Qt.PointingHandCursor))
-            header_btn.clicked.connect(lambda _checked=False, g=group_name: self._toggle_group(g))
-
-            hdr_inner = QHBoxLayout(header_btn)
-            hdr_inner.setContentsMargins(6, 0, 6, 0)
-            hdr_inner.setSpacing(4)
-            chevron.setParent(header_btn)
-            hdr_inner.addWidget(chevron, 0, Qt.AlignVCenter)
-            name_lbl = QLabel(group_name, header_btn)
-            name_lbl.setProperty("role", "secondary")
-            name_lbl.setStyleSheet(
-                f"color: {COLORS.text_secondary}; font-weight: 700;"
-                "background: transparent; border: none;"
-            )
-            name_lbl.setAttribute(Qt.WA_TransparentForMouseEvents, True)
-            count_lbl = QLabel(str(len(items)), header_btn)
-            count_lbl.setProperty("role", "muted")
-            count_lbl.setStyleSheet(
-                f"font-family: '{FONTS.mono}', monospace;"
-                "background: transparent; border: none;"
-            )
-            count_lbl.setAttribute(Qt.WA_TransparentForMouseEvents, True)
-            hdr_inner.addWidget(name_lbl, 1)
-            hdr_inner.addWidget(count_lbl)
-            header_btn.setMinimumHeight(28)
-
-            buttons: List[Tuple[DockToolItem, _ToolCardButton]] = []
-            if is_empty:
-                # 空分组（如「原稿处理」待接入）收拢为单行轻量占位，保留组头与待接入提示
-                items_host: QWidget = QWidget(card)
-                items_host.setStyleSheet("background: transparent;")
-                items_layout = QHBoxLayout(items_host)
-                items_layout.setContentsMargins(0, 0, 0, 0)
-                items_layout.setSpacing(0)
-                placeholder = QLabel("待接入", items_host)
-                placeholder.setProperty("badge", "planned")
-                items_layout.addWidget(placeholder, 0, Qt.AlignVCenter)
-                card_layout.addWidget(header_btn, 1)
-                card_layout.addWidget(items_host, 0, Qt.AlignVCenter)
-            else:
-                collapsible = _CollapsibleSection(card, on_progress=chevron.set_progress)
-                for tool in items:
-                    btn = _ToolCardButton(tool, collapsible.content_widget)
-                    if tool.enabled:
-                        btn.clicked.connect(lambda _checked=False, t=tool: self._on_click_tool(t))
-                    collapsible.content_layout.addWidget(btn)
-                    buttons.append((tool, btn))
-                    self._tool_buttons[tool.tool_id] = btn
-                    self._sync_tool_button_state(tool.tool_id)
-                card_layout.addWidget(header_btn)
-                card_layout.addWidget(collapsible)
-                items_host = collapsible
-
-            self.menu_layout.addWidget(card)
-            self._group_sections[group_name] = {
-                "card": card,
-                "header_btn": header_btn,
-                "chevron": chevron,
-                "name_lbl": name_lbl,
-                "count_lbl": count_lbl,
-                "items_host": items_host,
-                "buttons": buttons,
-            }
+            self._add_menu_section(group_name, grouped.get(group_name, []))
 
         # 2. 搜索空态提示
         self.empty_label = QLabel("未匹配到相关功能", self.menu_container)
@@ -128,6 +47,81 @@ class _DockMenu:
         self.empty_label.setVisible(False)
         self.menu_layout.addWidget(self.empty_label)
         self.menu_layout.addStretch(1)
+
+    def _add_menu_section(self, group_name: str, items: List[DockToolItem]) -> None:
+        is_empty = not items
+        card = QFrame(self.menu_container)
+        if is_empty:
+            card.setObjectName("emptyGroupCard")
+            card_layout = QHBoxLayout(card)
+            card_layout.setContentsMargins(SPACING.sm, 4, SPACING.sm, 4)
+            card_layout.setSpacing(SPACING.xs)
+        else:
+            card.setProperty("dockGroup", True)
+            card_layout = QVBoxLayout(card)
+            # 收起时卡片高度稍后才更新，避免多余空间把标题和工具项往下推。
+            card_layout.setAlignment(Qt.AlignTop)
+            card_layout.setContentsMargins(SPACING.sm, 6, SPACING.sm, SPACING.sm)
+            card_layout.setSpacing(0)
+
+        chevron = _ChevronIcon(expanded=True, parent=card)
+        header_btn = _GroupHeaderButton(chevron, card)
+        header_btn.setProperty("variant", "groupHeader")
+        header_btn.setCursor(QCursor(Qt.PointingHandCursor))
+        header_btn.clicked.connect(lambda _checked=False, g=group_name: self._toggle_group(g))
+
+        hdr_inner = QHBoxLayout(header_btn)
+        hdr_inner.setContentsMargins(6, 0, 6, 0)
+        hdr_inner.setSpacing(4)
+        chevron.setParent(header_btn)
+        hdr_inner.addWidget(chevron, 0, Qt.AlignVCenter)
+        name_lbl = QLabel(group_name, header_btn)
+        name_lbl.setProperty("role", "secondary")
+        name_lbl.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        count_lbl = QLabel(str(len(items)), header_btn)
+        count_lbl.setProperty("role", "muted")
+        count_lbl.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        hdr_inner.addWidget(name_lbl, 1)
+        hdr_inner.addWidget(count_lbl)
+        header_btn.setMinimumHeight(28)
+
+        buttons: List[Tuple[DockToolItem, _ToolCardButton]] = []
+        if is_empty:
+            # 空分组（如「原稿处理」待接入）收拢为单行轻量占位，保留组头与待接入提示
+            items_host: QWidget = QWidget(card)
+            items_host.setProperty("role", "transparent")
+            items_layout = QHBoxLayout(items_host)
+            items_layout.setContentsMargins(0, 0, 0, 0)
+            items_layout.setSpacing(0)
+            placeholder = QLabel("待接入", items_host)
+            placeholder.setProperty("badge", "planned")
+            items_layout.addWidget(placeholder, 0, Qt.AlignVCenter)
+            card_layout.addWidget(header_btn, 1)
+            card_layout.addWidget(items_host, 0, Qt.AlignVCenter)
+        else:
+            collapsible = _CollapsibleSection(card, on_progress=chevron.set_progress)
+            for tool in items:
+                btn = _ToolCardButton(tool, collapsible.content_widget)
+                if tool.enabled:
+                    btn.clicked.connect(lambda _checked=False, t=tool: self._on_click_tool(t))
+                collapsible.content_layout.addWidget(btn)
+                buttons.append((tool, btn))
+                self._tool_buttons[tool.tool_id] = btn
+                self._sync_tool_button_state(tool.tool_id)
+            card_layout.addWidget(header_btn)
+            card_layout.addWidget(collapsible)
+            items_host = collapsible
+
+        self.menu_layout.addWidget(card)
+        self._group_sections[group_name] = {
+            "card": card,
+            "header_btn": header_btn,
+            "chevron": chevron,
+            "name_lbl": name_lbl,
+            "count_lbl": count_lbl,
+            "items_host": items_host,
+            "buttons": buttons,
+        }
 
     def _on_view_tab_changed(self, tab: object) -> None:
         self._active_view_tab = str(tab or "all")

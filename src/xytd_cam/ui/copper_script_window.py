@@ -15,8 +15,8 @@ from xytd_cam.contracts import (
     DEFAULT_TEARDROP_HOLE, CopperContext, CopperRequest, CopperResult, LayerMeta,
 )
 from .copper_script_layout import (
-    COPPER_WINDOW_DEFS, _CopperLayerRow, _CopperNumberSpin, _CopperScriptLayout,
-    _SELECTION_ONLY_TOOLS, _SMOOTH_DESCS,
+    COPPER_WINDOW_DEFS, _CopperNumberSpin, _CopperScriptLayout,
+    _SELECTION_ONLY_TOOLS, _SMOOTH_DESCS, _copper_badges,
 )
 from .tokens import module_version
 from .window_utils import bring_to_front, ensure_qt_app, shake_widget
@@ -95,13 +95,10 @@ class CopperScriptWindow(_SelectionBarMixin, _CopperScriptLayout, LayerSelection
         layers = self._layer_names()
         meta_map = self._layer_meta_map()
         self._selected = {name for name in self._selected if name in layers}
-        self._rows = self._layer_card.populate(
-            layers,
-            lambda name: _CopperLayerRow(name, meta_map.get(name), name in self._selected, self._on_toggle_layer, self.layer_list),
+        self._rows = self._layer_card.populate_virtual(
+            layers, checked=self._selected, on_click=self._on_toggle_layer,
+            badges_resolver=lambda name, checked: _copper_badges(name, meta_map.get(name), checked),
         )
-        for _key, item in self._layer_card.items:
-            hint = item.sizeHint()
-            item.setSizeHint(hint.__class__(0, hint.height()))
 
     # ---------- 模式、预设与实时预览 ----------
 

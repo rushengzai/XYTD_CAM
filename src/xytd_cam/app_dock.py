@@ -126,7 +126,13 @@ def _schedule_history_prune() -> None:
 
 def main() -> int:
     if "--preview" in sys.argv:
-        from xytd_cam.ui.preview import _PreviewDockService
+        try:
+            from xytd_cam.ui.preview import _PreviewDockService
+        except ModuleNotFoundError as exc:
+            if not (exc.name or "").startswith("xytd_cam.ui.preview"):
+                raise
+            show_error_dialog("离线预览不可用", "当前生产版本不包含离线预览模块，请在源码环境运行预览。")
+            return 1
 
         return DockWindow(_PreviewDockService(), preview_mode=True).run()
     dev_mode = _is_dev_mode()

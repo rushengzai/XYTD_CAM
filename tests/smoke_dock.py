@@ -3,16 +3,14 @@
 from __future__ import annotations
 
 import os
-from dataclasses import replace
 from unittest.mock import Mock, call, patch
 from xytd_cam.core.rpc_bridge import create_rpc_service
 from xytd_cam.modules.dock import TOOLS
 from xytd_cam.modules.fengbian import FengbianService
-from xytd_cam.ui.base_dialog import BaseToolDialog
 from xytd_cam.contracts import FengbianContext, FengbianLayerStatus, FengbianResult, LayerMeta
 from xytd_cam.ui.dock_window import DockWindow, _load_dock_prefs, _save_dock_prefs
 from xytd_cam.ui.fengbian_window import FengbianWindow
-from PyQt5.QtWidgets import QLabel, QMessageBox
+from PyQt5.QtWidgets import QLabel
 from xytd_cam.ui.preview import _PreviewDockService, _PreviewFengbianService
 
 from pathlib import Path
@@ -23,8 +21,24 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class _SmokeDock:
+    def test_preview_main_dispatches_shared_windows_and_scenarios(self):
+        from xytd_cam.ui.base_dialog import BaseToolDialog
+        from xytd_cam.ui.preview import main
+
+        with patch.object(BaseToolDialog, "show_modal", lambda window: self._track(window)):
+            self.assertEqual(main("prepare_origin").action, "prepare_origin")
+            self.assertTrue(main("analyze_width_spacing")._origin)
+            self.assertFalse(main("line_check")._origin)
+            self.assertEqual(main("stretch_edge", "--empty")._context.selected_box_count, 0)
+            self.assertEqual(main("align_frame", "--shrink")._service._mode, "shrink")
+            mark = main("add_mark_smt", "--non-set", "--top-bottom")
+            self.assertEqual(mark._service._mode, "non-set")
+            self.assertEqual(mark._initial_edge_side, "top_bottom")
+            edge = main("fengbian", "--set", "--missing")
+            self.assertEqual(edge._context.mode, "set")
+            self.assertTrue(edge._context.missing_layers)
+
     def test_dock_prefs_no_recent_card_and_no_raw_critical_dialogs(self):
-        from PyQt5.QtWidgets import QLabel
 
         with temp_dir() as tmp:
             with patch.dict(os.environ, {"APPDATA": tmp}):
@@ -121,7 +135,7 @@ class _SmokeDock:
         self.assertAlmostEqual(section["chevron"]._progress, host._progress)
 
     def test_dock_reopens_paused_origin_with_a_new_service_and_live_geometry(self):
-        from test_origin_geometry import Fake, rectangle
+        from tests.origin_geometry_fake import Fake, rectangle
         from xytd_cam.modules.origin.geometry import OriginGeometryService
 
         cam = Fake()

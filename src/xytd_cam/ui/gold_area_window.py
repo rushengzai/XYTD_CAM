@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import os
-import sys
 from typing import Any, Optional
 
 from PyQt5.QtCore import Qt, QTimer, pyqtSignal
@@ -25,7 +23,7 @@ from xytd_cam.contracts import (
     GoldAreaRequest,
     GoldAreaResult,
 )
-from .tokens import COLORS, SPACING, module_version
+from .tokens import SPACING, module_version
 from .window_utils import ensure_qt_app
 
 __all__ = [
@@ -155,6 +153,7 @@ class GoldAreaWindow(BaseToolDialog):
         self.area_value_label.clicked.connect(self._on_copy_value)
         self.area_unit_label = QLabel("dm²", card)
         self.area_unit_label.setProperty("role", "sectionTitle")
+        self.area_unit_label.setProperty("metricUnit", True)
         self.copy_toast_badge = QLabel("已复制", card)
         self.copy_toast_badge.setProperty("badge", "board")
         self.copy_toast_badge.hide()
@@ -195,16 +194,7 @@ class GoldAreaWindow(BaseToolDialog):
 
         self._refresh_side_chips()
         self._refresh_hint()
-        self._apply_theme_styles()
         return card
-
-    def _apply_theme_styles(self) -> None:
-        self.area_value_label.setStyleSheet(
-            f"color: {COLORS.brand_fg}; background: transparent; border: none;"
-        )
-        self.area_unit_label.setStyleSheet(
-            f"color: {COLORS.text_secondary}; background: transparent; border: none; padding-bottom: 2px;"
-        )
 
     def _resolve_side_hits(self) -> tuple:
         sides = getattr(self._context, "active_sides", ()) or ()
@@ -443,13 +433,5 @@ class GoldAreaWindow(BaseToolDialog):
         self.btn_copy.copy(self._last_result_text)
 
     def on_theme_changed(self, _theme: str) -> None:
-        self._apply_theme_styles()
         self._refresh_side_chips()
         self._refresh_hint()
-
-
-if __name__ == "__main__":
-    if "--preview" in sys.argv or os.environ.get("XYTD_UI_PREVIEW") == "1":
-        from .preview import _PreviewGoldAreaService
-
-        GoldAreaWindow(_PreviewGoldAreaService()).show_modal()

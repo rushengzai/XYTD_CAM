@@ -2,13 +2,10 @@
 
 from __future__ import annotations
 
-import os
-import sys
 from typing import Any, Optional, Tuple
 
 from PyQt5.QtWidgets import (
     QFrame,
-    QLabel,
     QVBoxLayout,
     QWidget,
 )
@@ -16,7 +13,6 @@ from PyQt5.QtWidgets import (
 from .base_dialog import (
     LayerSelectionDialog,
     LayerSelectCard,
-    LayerSelectRow,
     StatusBanner,
     repolish,
     show_confirm_dialog,
@@ -42,24 +38,6 @@ _RULE_TOOLTIP = (
     "非钻孔图元不动，重复孔标记一并清除，执行后核对临时层清理结果。"
 )
 _WARN_TOOLTIP = "直接删除 STEP 内的重复孔图元，Genesis 侧无撤销通道，执行前请确认料号已备份。"
-
-
-class _DupLayerRow(LayerSelectRow):
-    """钻孔层勾选行（制程指示条 + 统一复选框 + 层名 + 参与状态）。"""
-
-    def __init__(self, name: str, checked: bool, on_click, parent: Optional[QWidget] = None) -> None:
-        super().__init__(parent, name, checked, on_click, "dupLayerRow")
-        row = self.layout()
-
-        self.state_label = QLabel("", self)
-        row.addWidget(self.state_label)
-
-        self._refresh()
-
-    def _refresh(self) -> None:
-        self.state_label.setText("参与检查" if self._checked else "不参与")
-        repolish(self.state_label, badge="brand" if self._checked else "monoNeutral")
-        super()._refresh()
 
 
 class DeleteDupHoleWindow(LayerSelectionDialog):
@@ -139,14 +117,10 @@ class DeleteDupHoleWindow(LayerSelectionDialog):
             for name, row in self._rows.items():
                 row.set_checked(name in self._selected)
             return
-        self.layer_list.setUpdatesEnabled(False)
-        try:
-            self._rows = self._layer_card.populate(
-                layers,
-                lambda name: _DupLayerRow(name, name in self._selected, self._on_toggle_layer, self.layer_list),
-            )
-        finally:
-            self.layer_list.setUpdatesEnabled(True)
+        self._rows = self._layer_card.populate_virtual(
+            layers, checked=self._selected, on_click=self._on_toggle_layer,
+            badges_resolver=lambda _, checked: (("参与检查", "brand") if checked else ("不参与", "monoNeutral"),),
+        )
 
     # ---------- 状态 ----------
 
@@ -290,10 +264,3 @@ class DeleteDupHoleWindow(LayerSelectionDialog):
         for row in self._rows.values():
             row._refresh()
         self._refresh_summary()
-
-
-if __name__ == "__main__":
-    if "--preview" in sys.argv or os.environ.get("XYTD_UI_PREVIEW") == "1":
-        from .preview import _PreviewDeleteDupHoleService
-
-        DeleteDupHoleWindow(_PreviewDeleteDupHoleService()).show_modal()

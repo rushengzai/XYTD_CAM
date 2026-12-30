@@ -245,8 +245,6 @@ class _MakedwgPanels:
             enter_ms=MOTION.normal,
             exit_ms=MOTION.fast,
         )
-        self._export_reveal.setStyleSheet("")
-        self._export_reveal.setAutoFillBackground(False)
         return self._export_reveal
 
     def _build_layers_card(self) -> QFrame:

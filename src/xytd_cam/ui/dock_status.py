@@ -18,7 +18,7 @@ from .diagnostic_center import new_task
 from .dock_ball import BALL_DIAMETER, clamp_dock_position
 from .dock_controls import _StatusDot
 from .tokens import COLORS, RADII
-from .window_utils import bring_to_front, set_window_topmost
+from .window_utils import bring_to_front, repolish, set_window_topmost
 
 
 _EXPANDED_WIDTH = 308
@@ -175,7 +175,7 @@ class _DockStatus:
     def _show_feedback(self, text: str, is_error: bool, auto_hide_ms: int = 0) -> None:
         self._feedback_timer.stop()
         self._feedback_is_error = bool(is_error)
-        self._refresh_feedback_style()
+        repolish(self.feedback_label, role="secondary", feedback="danger" if is_error else "success")
         self.feedback_label.setText(text)
         if hasattr(self, "_feedback_reveal"):
             was_revealed = self._feedback_reveal.is_revealed()
@@ -186,15 +186,6 @@ class _DockStatus:
             self.feedback_label.setVisible(True)
         if not self._feedback_is_error and auto_hide_ms > 0:
             self._feedback_timer.start(int(auto_hide_ms))
-
-    def _refresh_feedback_style(self) -> None:
-        bg = COLORS.status_danger_bg if self._feedback_is_error else COLORS.status_success_bg
-        fg = COLORS.status_danger_fg if self._feedback_is_error else COLORS.status_success_fg
-        self.feedback_label.setProperty("role", "secondary")
-        self.feedback_label.setStyleSheet(
-            f"background-color: {bg}; color: {fg}; border: none;"
-            f"border-radius: {RADII.control}px; padding: 6px 10px;"
-        )
 
     def _refresh_connection_async(self) -> None:
         if getattr(self, "_conn_check_in_flight", False) or getattr(self, "_closed", False) or getattr(self, "_loading_tools", None):
@@ -242,13 +233,7 @@ class _DockStatus:
     def _refresh_status_card_style(self) -> None:
         color = COLORS.brand_accent if self._last_connected else COLORS.text_muted
         self._set_dot_color(color)
-        if self._last_connected:
-            self.status_card.setStyleSheet(
-                f'QFrame[card="true"] {{ background-color: {COLORS.bg_header_tint};'
-                f"border: 1px solid {COLORS.card_border}; border-radius: {RADII.card}px; }}"
-            )
-        else:
-            self.status_card.setStyleSheet("")
+        repolish(self.status_card, connected=bool(self._last_connected))
 
     def _set_dot_color(self, color: str) -> None:
         if isinstance(self.status_dot, _StatusDot):
