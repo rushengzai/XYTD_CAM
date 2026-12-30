@@ -70,17 +70,22 @@ class _GatedMakeDwgService:
 class _GatedDirectService:
     """直执行类工具（select_pad / fengbian_* / delete_plus_layers）受控替身。"""
 
-    def __init__(self, tool_id: str, gate: threading.Event) -> None:
+    def __init__(self, tool_id: str, gate: threading.Event, *, fail: bool = False) -> None:
         self._tool_id = tool_id
         self._gate = gate
+        self._fail = fail
+        self.calls = 0
         self.entered = threading.Event()
         self.run_called = False
 
     def load_context(self, **_kwargs):
+        self.calls += 1
         self.entered.set()
         self._gate.wait(timeout=3.0)
-        if self._tool_id in ("fengbian_pnl", "fengbian_set"):
-            mode = self._tool_id.split("_")[1]
+        if self._fail:
+            raise RuntimeError("模拟直执行读取失败")
+        if self._tool_id.startswith("fengbian_"):
+            mode = self._tool_id.removeprefix("fengbian_")
             pair = FengbianLayerStatus("t", "t++", "gtl", True, True)
             return FengbianContext("JOB1", mode, mode, f"{mode.upper()}封边", (pair,))
         layer = LayerMeta("gtl", "board", "signal", "top")
@@ -88,7 +93,7 @@ class _GatedDirectService:
 
     def run(self, request):
         self.run_called = True
-        if self._tool_id in ("fengbian_pnl", "fengbian_set"):
+        if self._tool_id.startswith("fengbian_"):
             return FengbianResult(True, request.mode, ("gtl",), "封边完成")
         return OriginResult(True, "直执行完成")
 
@@ -188,7 +193,8 @@ class Phase4SkeletonLaunchTests(unittest.TestCase):
     def test_registered_windows_have_specs_and_flexible_minimum_sizes(self):
         fallback = skeleton_spec_for("unknown")
         self.assertEqual((fallback.width, fallback.height, fallback.layout_kind), (520, 340, "single"))
-        for tid in _WINDOW_FACTORY_SPECS:
+        direct_windows = {"fengbian_pnl", "fengbian_mesh_pnl", "fengbian_set", "delete_plus_layers"}
+        for tid in _WINDOW_FACTORY_SPECS.keys() - direct_windows:
             self.assertNotEqual(skeleton_spec_for(tid), fallback, tid)
         for tid, w, h, kind in (
             ("line_check", 1040, 768, "split"), ("drill_resize", 940, 660, "split"),
@@ -297,7 +303,7 @@ class Phase4SkeletonLaunchTests(unittest.TestCase):
         self.assertNotIn("makedwg", dock._open_windows)
 
     def test_direct_exec_tools_never_open_skeleton_dialog(self) -> None:
-        direct_ids = ("select_pad", "fengbian_pnl", "fengbian_set", "delete_plus_layers")
+        direct_ids = ("select_pad", "fengbian_pnl", "fengbian_mesh_pnl", "fengbian_set", "delete_plus_layers")
         expected = {"select_pad": "直执行完成", "delete_plus_layers": "当前料号没有以三个加号结尾的图层。"}
         gates = {tid: threading.Event() for tid in direct_ids}
         services = {tid: _GatedDirectService(tid, gates[tid]) for tid in direct_ids}
@@ -308,17 +314,36 @@ class Phase4SkeletonLaunchTests(unittest.TestCase):
             with self.subTest(tool_id=tid):
                 tool = dock._tools_by_id[tid]
                 dock._on_click_tool(tool)
-                self.assertNotIn(tid, dock._skeleton_windows)
-                self.assertEqual(self._live_skeletons(), [])
                 self.assertTrue(services[tid].entered.wait(timeout=2.0))
+                self.assertEqual(dock._skeleton_timers, {})
+                self.assertEqual(dock._skeleton_windows, {})
+                self.assertEqual(self._live_skeletons(), [])
                 dock._on_click_tool(tool)
                 self.assertEqual(dock._service.create_counts[tid], 1)
                 gates[tid].set()
                 self.assertTrue(dock.wait_for_launches())
-                self.assertNotIn(tid, dock._skeleton_windows)
+                self.assertEqual(services[tid].calls, 1)
+                self.assertEqual(dock._skeleton_timers, {})
+                self.assertEqual(dock._skeleton_windows, {})
+                self.assertEqual(self._live_skeletons(), [])
                 self.assertNotIn(tid, dock._open_windows)
                 self.assertIn(expected.get(tid, "封边完成"), dock.feedback_label.text())
                 self.assertEqual(services[tid].run_called, tid != "delete_plus_layers")
+
+        gate = threading.Event()
+        gate.set()
+        failures = {tid: _GatedDirectService(tid, gate, fail=True) for tid in direct_ids}
+        dock = self._track(DockWindow(_CustomDockService(failures), preview_mode=True))
+        dock._poll_timer.stop()
+        for tid in direct_ids:
+            with self.subTest(tool_id=tid, fail=True):
+                dock._on_click_tool(dock._tools_by_id[tid])
+                self.assertTrue(dock.wait_for_launches())
+                self.assertEqual(failures[tid].calls, 1)
+                self.assertEqual(dock._skeleton_windows, {})
+                self.assertEqual(self._live_skeletons(), [])
+                self.assertIn("模拟直执行读取失败", dock.feedback_label.text())
+                self.assertTrue(dock._feedback_is_error)
 
     def test_run_if_ready_without_result_opens_window_without_a_second_run(self) -> None:
         service = mock.Mock(spec=["run_if_ready", "load_context", "run"])

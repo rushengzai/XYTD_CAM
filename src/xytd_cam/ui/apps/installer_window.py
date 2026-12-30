@@ -87,24 +87,6 @@ class _InstallWorker(QThread):
         self.finished_result.emit(result)
 
 
-class _SegmentPresetProxy:
-    """兼容历史接口对 radio_preset_* 的 isChecked/setChecked/setEnabled 访问。"""
-
-    def __init__(self, segment: SegmentedControl, preset_key: str) -> None:
-        self._segment = segment
-        self._preset_key = preset_key
-
-    def isChecked(self) -> bool:
-        return self._segment.currentData() == self._preset_key
-
-    def setChecked(self, checked: bool) -> None:
-        if checked:
-            self._segment.setCurrentData(self._preset_key, animate=False)
-
-    def setEnabled(self, enabled: bool) -> None:
-        self._segment.setEnabled(enabled)
-
-
 class InstallerWindow(BaseToolDialog):
     """一键安装 / 升级 / 卸载向导对话框（全内联状态反馈，零 QMessageBox）。"""
 
@@ -278,8 +260,6 @@ class InstallerWindow(BaseToolDialog):
             self.preset_segment.setCurrentData(PRESET_NET_PCS, animate=False, emit_signal=False)
         else:
             self.preset_segment.setCurrentData(PRESET_ORIG_EDIT, animate=False, emit_signal=False)
-        self.radio_preset_orig = _SegmentPresetProxy(self.preset_segment, PRESET_ORIG_EDIT)
-        self.radio_preset_net = _SegmentPresetProxy(self.preset_segment, PRESET_NET_PCS)
         preset_group.addWidget(self.preset_segment)
 
         preset_hint = QLabel(

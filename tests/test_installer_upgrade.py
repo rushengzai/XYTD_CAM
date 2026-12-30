@@ -213,7 +213,7 @@ class UpgradeTests(fixtures.InstallerCase):
 
     def test_explicit_preset_change_survives_revalidation(self):
         win = self.window(self.install_dir)
-        win.radio_preset_orig.setChecked(True)
+        win.preset_segment.setCurrentData(PRESET_ORIG_EDIT, animate=False)
         win.genesis_dir_input.setText(self.sys_dir.as_posix())
         win.btn_ok.click()
         self.worker.assert_called_once()

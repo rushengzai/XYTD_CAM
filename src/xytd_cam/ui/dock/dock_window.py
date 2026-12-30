@@ -286,7 +286,7 @@ class DockWindow(_DockLayout, _DockMenu, _DockStatus, _DockSkeletonMixin, Target
         self.floating_ball.set_status(self._last_connected, self._raw_status_text)
         self._init_menu_sections()
         self._sync_view_tab_labels()
-        self._rebuild_groups()
+        self._filter_groups()
         QShortcut(QKeySequence("Ctrl+K"), self, activated=self._focus_search)
         self._liquid_controller = LiquidThemeController(
             self, initial_theme=get_theme_manager().current_theme, apply_theme_fn=self._apply_theme_from_controller,
