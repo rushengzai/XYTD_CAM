@@ -14,8 +14,8 @@ from uuid import uuid4
 
 from PIL import Image
 
-from scripts.iso_builder import verify_iso
-from scripts import vm_verify_runner as runner
+from scripts.vm.iso_builder import verify_iso
+from scripts.vm import vm_verify_runner as runner
 
 
 class VerificationTests(unittest.TestCase):
@@ -341,7 +341,7 @@ class VerificationTests(unittest.TestCase):
 
     def test_iso_cleanup_on_io_failure(self):
         self.write("input.txt")
-        for target in ("scripts.vm_verify_runner.write_iso", "scripts.vm_verify_runner.json.dump"):
+        for target in ("scripts.vm.vm_verify_runner.write_iso", "scripts.vm.vm_verify_runner.json.dump"):
             with patch(target, side_effect=OSError("failed")):
                 self.invoke(*self.build, ok=False)
             self.assertFalse(self.manifest.exists())

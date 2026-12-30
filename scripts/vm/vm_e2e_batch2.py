@@ -263,7 +263,7 @@ def stage_payload(root, dest):
     require(not dest.exists() or not any(dest.iterdir()), "载荷目录须为空")
     suite = root / "dist/XYTD_CAM_Suite"
     package = root / "src/xytd_cam"
-    scripts = [root / "scripts" / name for name in
+    scripts = [root / "scripts/vm" / name for name in
                ("vm_e2e_harness.py", "vm_e2e_batch2.py", "vm_e2e_batch2_fixture.py")]
     for source in [suite / "XYTD_Runner.exe", *scripts]:
         require(source.is_file() and source.stat().st_size, f"缺少载荷文件 {source}")

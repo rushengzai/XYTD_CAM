@@ -11,7 +11,7 @@ import shutil
 import subprocess
 import sys
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "src"))
 from xytd_cam.contracts.tools import APP_VERSION
 
@@ -313,7 +313,7 @@ def offline(op, **fields):
 def stage_payload(dest, setup):
     dest.mkdir()
     for name in ("vm_e2e_batch3.py", "vm_e2e_harness.py"):
-        shutil.copy2(ROOT / "scripts" / name, dest / name)
+        shutil.copy2(ROOT / "scripts/vm" / name, dest / name)
     shutil.copy2(setup, dest / "Setup.exe")
     shutil.copytree(ROOT / "src/xytd_cam", dest / "src/xytd_cam", ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
     for name, command in {

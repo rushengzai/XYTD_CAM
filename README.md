@@ -48,7 +48,7 @@ XYTD_CAM 为 Genesis 2000 提供 38 个 CAM 工具，覆盖原稿、单片、钻
 
 ## 开发入口
 
-工程边界见 [AGENTS.md](AGENTS.md)，开发依赖见 [requirements.txt](requirements.txt)。查找源码、配置和运行路径用 [项目结构](docs/context/MAP.md)，修改界面前查阅 [设计规范](design.md)，钻带独立机台开发与盘库见 [机台开发专属.md](机台开发专属.md)。改动后先做[文档核验](docs/context/RUNBOOK.md#文档核验)。测试与打包见 [操作手册](docs/context/RUNBOOK.md)，发布检查由 [check_release.py](scripts/check_release.py) 执行（日常快测可用 `--fast`，跨工具离线连跑见 [smoke_e2e_board.py](scripts/smoke_e2e_board.py)）。
+工程边界见 [AGENTS.md](AGENTS.md)，开发依赖见 [requirements.txt](requirements.txt)。查找源码、配置和运行路径用 [项目结构](docs/context/MAP.md)，修改界面前查阅 [设计规范](design.md)，钻带独立机台开发与盘库见 [机台开发专属](docs/context/DRL_MACHINE.md)。改动后先做[文档核验](docs/context/RUNBOOK.md#文档核验)。测试与打包见 [操作手册](docs/context/RUNBOOK.md)，发布检查由 [check_release.py](scripts/check_release.py) 执行（日常快测可用 `--fast`，跨工具离线连跑见 [smoke_e2e_board.py](scripts/smoke_e2e_board.py)）。
 
 ## 工具清单
 

@@ -8,10 +8,10 @@ XYTD_CAM 为 Genesis 2000 提供 CAM 工作台、独立执行器、安装器和�
 | 安装、使用、查工具名称和版本 | [README](README.md) · [工具清单](README.md#工具清单) | 能力、用法或版本变化 |
 | 接续未完成的工作 | [NOW](docs/context/NOW.md) | 目标、进度、阻塞或下一步变化 |
 | 找进程、源码、版本定义、配置和安装位置 | [MAP](docs/context/MAP.md) | 目录或对应关系变化 |
-| 测试、构建、预览、部署和排障 | [RUNBOOK](docs/context/RUNBOOK.md) · [实机冒烟](specs/release_checklist.md) · [跨工具离线冒烟](scripts/smoke_e2e_board.py) · [E105 回放样本](tests/fixtures/e105_logs/README.md) · [代码体检](scripts/lint.py) | 操作流程、回放样本或验收标准变化 |
-| 开发、盘库或验收钻带独立机台 | [机台开发专属](机台开发专属.md) · [独立机台规格](specs/output_drl.md#常规双面板独立机台) · [批次盘库入口](scripts/drl_batch_entries.py) | 独立机台路径、盘库入口或停批口径变化 |
+| 测试、构建、预览、部署和排障 | [RUNBOOK](docs/context/RUNBOOK.md) · [脚本分类](scripts/README.md) · [实机冒烟](specs/release_checklist.md) · [跨工具离线冒烟](scripts/smoke_e2e_board.py) · [E105 回放样本](tests/fixtures/e105_logs/README.md) · [代码体检](scripts/lint.py) | 操作流程、回放样本或验收标准变化 |
+| 开发、盘库或验收钻带独立机台 | [机台开发专属](docs/context/DRL_MACHINE.md) · [独立机台规格](specs/output_drl.md#常规双面板独立机台) · [批次盘库入口](scripts/drl_batch_entries.py) | 独立机台路径、盘库入口或停批口径变化 |
 | 查询工作台报错、导出或离线分诊诊断包 | [故障诊断中心](README.md#故障诊断中心) · [记录范围](docs/context/MAP.md#配置与日志) · [诊断分诊 CLI](scripts/triage_diag.py) | 诊断入口、保留、分诊或导出规则变化 |
-| 离线审计开发包或规划 Hyper-V 验收介质 | [分支开发包审计](scripts/audit_branch_pack.py) · [VM 验收规划](scripts/vm_verify_runner.py) · [只读 ISO 构建](scripts/iso_builder.py) | 离线审计或虚拟机验收流程变化 |
+| 离线审计开发包或规划 Hyper-V 验收介质 | [分支开发包审计](scripts/audit_branch_pack.py) · [VM 验收规划](scripts/vm/vm_verify_runner.py) · [只读 ISO 构建](scripts/vm/iso_builder.py) | 离线审计或虚拟机验收流程变化 |
 | 定位改动影响、同步工具表或排查文档检查失败 | [文档核验](docs/context/RUNBOOK.md#文档核验) · [同步脚本](scripts/sync_docs.py) · [影响分析](scripts/doc_impact.py) · [链接检查](scripts/doc_links.py) | 同步范围、命令或诊断变化 |
 | 查版本策略、架构选择及原因 | [DECISIONS](docs/context/DECISIONS.md) | 决策得到确认或被替代 |
 | 查验证缺口、异常料号和保护措施 | [RISKS](docs/context/RISKS.md) | 证据、风险或处置状态变化 |

@@ -12,7 +12,7 @@ description: 驱动并验证 XYTD_CAM（PyQt5 桌面工作台、独立 Runner、
 在仓库根 `D:\XYTD_CAM` 运行：
 
 ```powershell
-.\.venv312\Scripts\python.exe scripts/vm_verify_runner.py --doctor
+.\.venv312\Scripts\python.exe scripts/vm/vm_verify_runner.py --doctor
 .\.venv312\Scripts\python.exe scripts/check_release.py --skip-tests --skip-ui
 ```
 
@@ -27,8 +27,8 @@ description: 驱动并验证 XYTD_CAM（PyQt5 桌面工作台、独立 Runner、
   必须设置 `QT_QPA_PLATFORM=offscreen` 并通过临时 `XYTD_THEME_PREFS_PATH` 隔离用户主题配置，严禁污染本机配置。
 - **Hyper-V 断网实机（涉及 Genesis E105、安装卸载、F10 唤起、原稿/钻带实算）**：
   严格遵循 [hyperv-isolated-testing](file:///C:/Users/Administrator/.gemini/config/skills/hyperv-isolated-testing/SKILL.md)：
-  1. 用 `scripts/vm_verify_runner.py --build-iso --source <样本目录> --out-iso <临时ISO路径>` 生成只读 ISO 9660 介质与 SHA256 清单；
-  2. 用 `scripts/vm_verify_runner.py --plan-vm-run --vm-id <GUID> --vm-name <名称> --iso <ISO路径> --evidence-dir <证据目录> --tools <模块列表>` 生成单操作者串行批跑清单；
+  1. 用 `scripts/vm/vm_verify_runner.py --build-iso --source <样本目录> --out-iso <临时ISO路径>` 生成只读 ISO 9660 介质与 SHA256 清单；
+  2. 用 `scripts/vm/vm_verify_runner.py --plan-vm-run --vm-id <GUID> --vm-name <名称> --iso <ISO路径> --evidence-dir <证据目录> --tools <模块列表>` 生成单操作者串行批跑清单；
   3. 仅在授权的限时会话内集中执行预检 → 挂盘 → 实测 → 采证 → 弹盘与恢复 VM 状态。
 
 ## 3. Drive（分层验证驱动）
@@ -57,7 +57,7 @@ $env:PYTHONPATH="src"
 
 1. 按改动模块在 `features/` 8 大验收地图中选择受影响路径；
 2. 1–2 次集中命令完成实机运行、回执 JSON 与无焦点截屏采集；
-3. 运行 `.\.venv312\Scripts\python.exe scripts/vm_verify_runner.py --collect-evidence --evidence-dir <dir> --out-md <report.md>` 校验回执与截图完整性。
+3. 运行 `.\.venv312\Scripts\python.exe scripts/vm/vm_verify_runner.py --collect-evidence --evidence-dir <dir> --out-md <report.md>` 校验回执与截图完整性。
 
 ## 4. Evidence & Cleanup（证据与善后红线）
 

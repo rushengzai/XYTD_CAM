@@ -12,8 +12,8 @@ import unittest
 from unittest.mock import Mock, call, patch
 from uuid import uuid4
 
-from scripts import vm_e2e_batch1 as batch
-from scripts import vm_e2e_harness as harness
+from scripts.vm import vm_e2e_batch1 as batch
+from scripts.vm import vm_e2e_harness as harness
 
 
 def make_dxf(layers, declared=None):
@@ -27,7 +27,9 @@ def make_dxf(layers, declared=None):
 
 class BatchFilesTests(unittest.TestCase):
     def setUp(self):
-        self.work = Path(__file__).resolve().parents[1] / f"tmp-batch1-{uuid4().hex}"
+        base = Path(__file__).resolve().parents[1] / "build" / "test_tmp"
+        base.mkdir(parents=True, exist_ok=True)
+        self.work = base / f"tmp-batch1-{uuid4().hex}"
         self.work.mkdir()
         self.addCleanup(shutil.rmtree, self.work)
         self.root = self.work / "repo"
@@ -91,8 +93,8 @@ class BatchFilesTests(unittest.TestCase):
             "dist/XYTD_CAM_Suite/XYTD_Runner.exe": "XYTD_CAM_Suite/XYTD_Runner.exe",
             "dist/XYTD_CAM_Suite/_internal/data.bin": "XYTD_CAM_Suite/_internal/data.bin",
             "src/xytd_cam/core/genesis_client.py": "src/xytd_cam/core/genesis_client.py",
-            "scripts/vm_e2e_batch1.py": "vm_e2e_batch1.py",
-            "scripts/vm_e2e_harness.py": "vm_e2e_harness.py",
+            "scripts/vm/vm_e2e_batch1.py": "vm_e2e_batch1.py",
+            "scripts/vm/vm_e2e_harness.py": "vm_e2e_harness.py",
         }
         for src in paths:
             self.write(self.root / src, src.encode("ascii"))

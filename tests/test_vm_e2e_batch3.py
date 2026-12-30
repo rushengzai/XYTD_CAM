@@ -12,7 +12,7 @@ from unittest.mock import MagicMock, Mock, call, patch
 from uuid import uuid4
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "scripts"))
+sys.path.insert(0, str(ROOT / "scripts/vm"))
 import vm_e2e_batch3 as guest
 import vm_e2e_batch3_host as host
 
@@ -20,7 +20,7 @@ import vm_e2e_batch3_host as host
 class GuestTests(unittest.TestCase):
     def test_portable_python_import_without_qt(self):
         code = (
-            "import sys; sys.path.insert(0, 'scripts'); import vm_e2e_batch3; "
+            "import sys; sys.path.insert(0, 'scripts/vm'); import vm_e2e_batch3; "
             "assert not any(m.startswith('PyQt5') for m in sys.modules)"
         )
         subprocess.run([sys.executable, "-I", "-S", "-B", "-c", code], cwd=ROOT, check=True, capture_output=True)

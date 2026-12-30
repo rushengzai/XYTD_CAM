@@ -10,7 +10,7 @@ from unittest.mock import Mock, call, patch
 from uuid import uuid4
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "scripts"))
+sys.path.insert(0, str(ROOT / "scripts/vm"))
 import vm_e2e_batch2 as batch
 import vm_e2e_batch2_fixture as fx
 
@@ -20,7 +20,9 @@ BOX = [96, 14, 126, 26]
 
 class Workspace(unittest.TestCase):
     def setUp(self):
-        self.work = ROOT / f"tmp-batch2-{uuid4().hex}"
+        base = ROOT / "build" / "test_tmp"
+        base.mkdir(parents=True, exist_ok=True)
+        self.work = base / f"tmp-batch2-{uuid4().hex}"
         self.work.mkdir()
         self.addCleanup(shutil.rmtree, self.work)
         self.vm = batch.VM(self.work)
@@ -47,7 +49,7 @@ class PayloadTests(Workspace):
                 batch.parse_args(args)
 
     def test_embeddable_import_without_qt_or_pythonpath(self):
-        code = ("import sys; sys.path.insert(0, 'scripts'); "
+        code = ("import sys; sys.path.insert(0, 'scripts/vm'); "
                 "import vm_e2e_batch2 as b, vm_e2e_batch2_fixture as f; "
                 "assert not any(m.startswith('PyQt5') for m in sys.modules); "
                 "assert str(b.HERE) in sys.path and str(f.PAYLOAD/'src') in sys.path")
@@ -57,14 +59,14 @@ class PayloadTests(Workspace):
         root, dest = self.work / "repo", self.work / "payload"
         files = ("dist/XYTD_CAM_Suite/XYTD_Runner.exe", "dist/XYTD_CAM_Suite/_internal/data.bin",
                  "src/xytd_cam/core/genesis_client.py", "src/xytd_cam/__init__.py",
-                 "scripts/vm_e2e_harness.py", "scripts/vm_e2e_batch2.py", "scripts/vm_e2e_batch2_fixture.py")
+                 "scripts/vm/vm_e2e_harness.py", "scripts/vm/vm_e2e_batch2.py", "scripts/vm/vm_e2e_batch2_fixture.py")
         for src in files:
             self.write(root / src, src.encode("ascii"))
         self.write(root / "src/xytd_cam/__pycache__/old.pyc", b"stale")
         self.assertRaises(AssertionError, batch.stage_payload, root, root / "unsafe")
         batch.stage_payload(root, dest)
         for src in files:
-            dst = src.removeprefix("dist/").removeprefix("scripts/")
+            dst = src.removeprefix("dist/").removeprefix("scripts/vm/")
             self.assertEqual((dest / dst).read_bytes(), src.encode("ascii"))
         self.assertFalse(list(dest.rglob("*.tgz")) + list(dest.rglob("*.pyc")))
         self.assertEqual((dest / "runner_entry.csh").read_bytes(),

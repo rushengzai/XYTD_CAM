@@ -18,7 +18,7 @@ else:
     from iso_builder import write_iso
 
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 GUEST_SCRIPTS = Path(r"C:\Users\Administrator\.gemini\config\skills\hyperv-isolated-testing\scripts")
 EXCLUDED = (".git", "*.log", "*.key", "*token*", "*secret*")
 REQUIRED = ("run_id", "target_version", "tool_id", "status", "proven", "skipped")

@@ -38,13 +38,13 @@ def stage_payload(root, dest, mb, mb4):
     require(not dest.exists() or not any(dest.iterdir()), "载荷目录须为空")
     suite = root / "dist/XYTD_CAM_Suite"
     scripts = ["vm_e2e_harness.py", "vm_e2e_batch1.py"]
-    for file in (mb, mb4, suite / "XYTD_Runner.exe", *(root / "scripts" / s for s in scripts)):
+    for file in (mb, mb4, suite / "XYTD_Runner.exe", *(root / "scripts/vm" / s for s in scripts)):
         require(file.is_file() and file.stat().st_size, f"载荷源文件缺失或为空 {file}")
     (dest / "templates").mkdir(parents=True)
     shutil.copytree(suite, dest / suite.name)
     shutil.copytree(root / "src", dest / "src", ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
     for name in scripts:
-        shutil.copy2(root / "scripts" / name, dest / name)
+        shutil.copy2(root / "scripts/vm" / name, dest / name)
     for src, name in ((mb, "mb.tgz"), (mb4, "mb+4.tgz")):
         shutil.copy2(src, dest / "templates" / name)
     for name, cmd in {
@@ -414,7 +414,10 @@ def select_all(c, expected):
 
 
 def dirty_origin(c, job, step):
-    from vm_e2e_batch1 import _frame_profile
+    if __package__:
+        from .vm_e2e_batch1 import _frame_profile
+    else:
+        from vm_e2e_batch1 import _frame_profile
 
     base = f"{job}/{step}"
     com = c.checked_com
@@ -671,7 +674,10 @@ def seed_clean_orig(c, job, state, original_digest):
 
 
 def _smt_fixture(c, folder, op, job, step, options):
-    from vm_e2e_batch1 import cleanup_smt, remove_smt_layers, smt_seed_plan
+    if __package__:
+        from .vm_e2e_batch1 import cleanup_smt, remove_smt_layers, smt_seed_plan
+    else:
+        from vm_e2e_batch1 import cleanup_smt, remove_smt_layers, smt_seed_plan
 
     receipt = folder / "seed_smt.json"
     if op == "cleanup_smt":
@@ -693,7 +699,10 @@ def _smt_fixture(c, folder, op, job, step, options):
 
 
 def dispatch(c, folder, op, job, step, sid, options, state):
-    from vm_e2e_batch1 import align_fixture
+    if __package__:
+        from .vm_e2e_batch1 import align_fixture
+    else:
+        from vm_e2e_batch1 import align_fixture
 
     require(op == "jobs" or job in {"e2e_2s_b1", "e2e_4l_b1", "e2e_fb_neg", "mb", "mb+4"}, "工单越界")
     if op in {"jobs", "exists", "create", "open", "close", "delete"}:
