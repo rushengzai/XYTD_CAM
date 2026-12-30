@@ -11,7 +11,7 @@ from xytd_cam.core.step_naming import PRESET_ORIG_EDIT, ROLE_SET
 from .copper import COPPER_TOOLS, FENGBIAN_TITLES
 
 
-APP_VERSION = "V3.75"
+APP_VERSION = "V3.76"
 RECORDER_VERSION = "V1.10"
 MODULE_VERSIONS = {
     "prepare_origin": "V1.1",
@@ -28,7 +28,7 @@ MODULE_VERSIONS = {
     "output_tgz": "V1.11",
     "output_dxf": "V1.18",
     "output_gerber": "V2.43",
-    "output_drl": "V1.37",
+    "output_drl": "V1.38",
     "fengbian_pnl": "V1.5",
     "fengbian_mesh_pnl": "V1.1",
     "fengbian_vent_pnl": "V1.1",
