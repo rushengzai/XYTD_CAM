@@ -8,7 +8,7 @@ XYTD_CAM 为 Genesis 2000 提供 38 个 CAM 工具，覆盖原稿、单片、钻
 
 | 组件 | 版本 | 构建产物 |
 | --- | --- | --- |
-| CAM 套件 | **V3.75** | `dist/XYTD_CAM_Setup_V3.75.exe` |
+| CAM 套件 | **V3.77** | `dist/XYTD_CAM_Setup_V3.77.exe` |
 | 需求采集器 | **V1.10** | `dist/XYTD_Recorder_V1.10.exe` |
 
 版本由 [contracts/tools.py](src/xytd_cam/contracts/tools.py) 定义，经 [ui/theme/tokens.py](src/xytd_cam/ui/theme/tokens.py) 导出。支持 Windows 10/11 x64，开发与构建使用 64 位 Python 3.12。表中列出预期文件名，同名旧包仍需按[构建记录](docs/context/RUNBOOK.md#构建与发布检查)核实来源。部署前核对[实机验证缺口](docs/context/RISKS.md)和[冒烟清单](specs/release_checklist.md)。
@@ -84,7 +84,7 @@ XYTD_CAM 为 Genesis 2000 提供 38 个 CAM 工具，覆盖原稿、单片、钻
 | SET 处理 | **加 MARK 点与定位孔** | `add_mark_smt` | **`V1.13`** | 顶栏支持切换 STEP 与一键刷新；`QPainter` 等比板框空间蓝图（实时绘制工艺边、SMT 铜环、MARK 靶点与右下角 `+5mm` 防呆标尺）+ 2×2 紧凑坐标矩阵 + 2 列目标层芯片网格；按连片 Step 角色识别并读取四角 `PROF_LIMITS` 精确生成 9 层标准 MARK 点与 SMT 定位孔，写入前后通过 `preserve_editor_state` / `isolated_layer_scope` 保护并恢复现场 | [add_mark_smt.md](specs/add_mark_smt.md) |
 | SET 处理 | **SET封边** | `fengbian_set` | **`V1.4`** | 自动定位唯一连片 Step，按 2~10 层实际存在层对自适应封边（整对缺层跳过，不成对拦截）。先复位实心填充参数后按 `sr_margin=0.2 mm` 批量填铜并逆序直通反相合并，先临时层试算再备份写回并复核 | [fengbian.md](specs/fengbian.md) |
 | PNL 处理 | **对齐模板框** | `align_frame` | **`V1.21`** | 五点定位兼容 `mb` 和 `mb+4`，支持宽度 `X` 与高度 `Y` 自动对齐（如 250→260 宽幅拉宽、缩窄及二次微调），界面提供二维左下锚点叠加预览与 X/Y 双轴常驻位移展示；无 `mk` 也可全层平移，自动避开底边文字与板外备件区并保持中部孔组相对位置，逐层核验并重绘完整横/竖框线，规格文字更新扫描全部矩阵图层（不限 `board`/`misc` 属性）并保留非钻孔层顶边打散 | [align_frame.md](specs/align_frame.md) |
-| PNL 处理 | **加尾孔** | `endhole` | **`V1.11`** | 仅列钻孔属性层，默认不选，换料号刷新后清空。按微米刀径本地预览，核实毫米单位、目标和刀径后直接写入 `.drill_first_last=last` 的 PAD，回读核对新增孔。中断可能部分写入，先核对再处理 | [endhole.md](specs/endhole.md) |
+| PNL 处理 | **加尾孔** | `endhole` | **`V1.12`** | 仅列钻孔属性层，默认不选，换料号刷新后清空。按微米刀径本地预览。写入前自动将本层合法零长度尾孔线转为圆孔焊盘，回读核对孔位、刀径和原属性，再写入并复核新增尾孔。中断后先核对现场，勿重复写入 | [endhole.md](specs/endhole.md) |
 | PNL 处理 | **PNL封边** | `fengbian_pnl` | **`V1.5`** | 仅在角色唯一的拼板 Step 执行，按 2~10 层实际存在层对自适应封边（整对缺层跳过，不成对拦截）。复位实心填充参数后按 `sr_margin=0.3 mm` 批量填铜并逆序直通反相合并（零 PROFILE 裁剪与文字铜底冗余），先临时层试算再备份写回并复核 | [fengbian.md](specs/fengbian.md) |
 | PNL 处理 | **网格PNL封边** | `fengbian_mesh_pnl` | **`V1.1`** | 仅在唯一拼板 Step 执行：先铺 45° 交叉网格，再于全局复用单层 `fedge` 锁死参数铺四周实心铜合并，负层非文字图元原地外扩 0.25 mm 并以 PROFILE 0.6 mm 裁剪归一化，字符区缓存尺寸并分批建局部实铜底后反相掏空 | [fengbian.md](specs/fengbian.md) |
 | PNL 处理 | **排气槽PNL封边** | `fengbian_vent_pnl` | **`V1.1`** | 仅在唯一拼板 Step 执行：始终弹窗手工选层与逐层设定 45°/135°，铺 8 mm 线宽 / 10 mm 线距表格式斜线（不铺四周实心铜），线/弧/文字不外扩，静态文字分批建局部铜底、`$$` 动态文字在试算层按 3 mm 负性开窗避让并正性叠回 | [fengbian.md](specs/fengbian.md) |

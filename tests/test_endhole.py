@@ -25,6 +25,10 @@ class FakeGenesis(PanelFake):
         self.pads = []
         self.attributes = {}
         self.features = []
+        self.converted_features = []
+        self.affected = "via f01"
+        self.isolated_reply = "f01"
+        self.selected = "1"
         self.calls = Mock()
 
     def get_active_context(self, *, live=False):
@@ -59,7 +63,13 @@ class FakeGenesis(PanelFake):
         if command == "get_work_layer":
             return "0", "via"
         if command == "get_affect_layer":
-            return "0", "via f01"
+            return "0", self.affected
+        if command == "affected_layer":
+            self.affected = self.isolated_reply if params["affected"] == "yes" else ""
+        if command == "get_select_count":
+            return "0", self.selected
+        if command == "sel_line2pad":
+            self.features = list(self.converted_features)
         if command == "open_entity":
             self.step = params["name"]
             return "0", " 0 "
@@ -74,6 +84,156 @@ class FakeGenesis(PanelFake):
             attrs = ",".join(f"{k}={v}" for k, v in self.attributes.items()) if params["attributes"] == "yes" else ""
             self.features.append(f"#P {params['x']} {params['y']} {params['symbol']} P 0 0 N ;{attrs}")
         return "0", ""
+
+
+class TailLineTests(unittest.TestCase):
+    line = "#1 #L 27.8582375 3.948865 27.85823750 3.948865 r552 P 3 ;.drill_first_last=last,.drill=plated"
+    pad = "#2 #P 27.8582375 3.948865 r552.0 P 4 0 N ;.drill=plated ;.drill_first_last=last"
+    other_line = "L 1 2 1 2 r200 P 1 ;.drill=non_plated,.drill_first_last=last"
+    other_pad = "P 1 2 r200 P 1 ;.drill_first_last=last .drill=non_plated"
+    slot = "#L 1 2 1 3 r200 P 1 ;.drill=plated"
+    request = EndholeRequest("JobX", "pnl", "f01")
+
+    def apply_case(self, before, after=(), *, selected="1", affected="f01", failure=""):
+        client = FakeGenesis()
+        client.features = list(before)
+        client.converted_features = after
+        client.selected = selected
+        client.isolated_reply = affected
+        client.failure = failure
+        result = EndholeService(client).apply(self.request)
+        self.assertEqual(client.units, "inch")
+        self.calls = client.calls.com.call_args_list
+        self.reads = client.calls.do_info_text.call_args_list
+        self.commands = [item.args[0] for item in self.calls]
+        return result
+
+    def test_single_conversion_precedes_tail_attributes_and_writes(self):
+        result = self.apply_case([self.line], [self.pad])
+        self.assertTrue(result.ok, result.message)
+        self.assertEqual(result.message, "已将 f01 的 1 颗零长度尾孔线转为圆孔焊盘，并写入 3 颗尾孔")
+        start = self.commands.index("sel_clear_feat")
+        self.assertEqual(self.calls[start - 1:self.commands.index("add_pad")], [
+            call("get_affect_layer"), call("sel_clear_feat"), call("filter_reset", filter_name="popup"),
+            call("filter_set", filter_name="popup", include_syms="", exclude_syms="", polarity="positive",
+                 feat_types="line"),
+            call("filter_atr_set", filter_name="popup", condition="yes", attribute=".drill_first_last",
+                 option="last"),
+            call("filter_area_strt"),
+            call("filter_area_end", layer="", filter_name="popup", operation="select", area_type="none",
+                 inside_area="no", intersect_area="no", lines_only="no", ovals_only="no",
+                 min_len=0, max_len=0, min_angle=0, max_angle=0),
+            call("get_select_count"), call("sel_line2pad"), call("sel_clear_feat"),
+            call("filter_reset", filter_name="popup"), call("cur_atr_reset"),
+            call("cur_atr_set", attribute=".drill_first_last", option="last"),
+        ])
+        self.assertEqual(self.reads, [call("-t layer -e JobX/pnl/f01 -d FEATURES", units="mm")] * 3)
+        self.assertEqual(self.commands.count("add_pad"), 3)
+
+    def test_duplicate_lines_and_distinct_plating_coexist_with_slot_and_old_pad(self):
+        old = [self.slot, self.pad, "#P 5 6 r300 P 0", "#T 1 2 text"]
+        result = self.apply_case([*old, self.line, self.line, self.other_line],
+                                 [self.other_pad, self.pad, *old, self.pad], selected=" 3 ")
+        self.assertTrue(result.ok, result.message)
+        self.assertIn("3 颗零长度尾孔线", result.message)
+        self.assertEqual(self.commands.count("sel_line2pad"), 1)
+        self.assertEqual(self.commands.count("add_pad"), 3)
+
+    def test_plain_slot_and_tail_pad_skip_conversion(self):
+        result = self.apply_case([self.slot, self.pad])
+        self.assertTrue(result.ok, result.message)
+        self.assertEqual(result.message, "已向 f01 写入 3 颗尾孔")
+        self.assertFalse(any(cmd.startswith("filter_") for cmd in self.commands))
+        self.assertNotIn("sel_line2pad", self.commands)
+
+    def test_any_unsafe_tail_line_blocks_the_entire_batch(self):
+        for invalid in (
+            self.line.replace("23750", "23751"), self.line.replace(" P ", " N "),
+            self.line.replace(" P 3", " P -1"), self.line.replace(" P 3", " P 3 0"),
+            self.line.replace("=last", "=first"), self.line + ",.drill_first_last=last",
+            self.line + ",.CANNED_TEXT=abc", self.line + ',.a="x"', self.line + ",.a='x'",
+            self.line.replace(".drill_first_last", ".DRILL_FIRST_LAST"),
+            *(self.line.replace("r552", sym) for sym in ("s552", "r0", "r-1", "r1..2")),
+        ):
+            with self.subTest(invalid=invalid):
+                result = self.apply_case([self.other_line, invalid])
+                self.assertFalse(result.ok)
+                self.assertFalse({"filter_set", "sel_line2pad", "cur_atr_set", "add_pad"} & set(self.commands))
+
+    def test_mismatched_affect_layer_stops_before_selection(self):
+        for affected in ("", "via", "f01 via"):
+            with self.subTest(affected=affected):
+                result = self.apply_case([self.line], affected=affected)
+                self.assertFalse(result.ok)
+                self.assertEqual(self.commands.count("get_affect_layer"), 2)
+                self.assertFalse({"filter_set", "sel_line2pad", "add_pad"} & set(self.commands))
+
+    def test_bad_selection_count_resets_filters_without_editing(self):
+        for selected in ("0", "2", "1.0", "", "+1"):
+            with self.subTest(selected=selected):
+                result = self.apply_case([self.line], selected=selected)
+                self.assertFalse(result.ok)
+                self.assertFalse({"sel_line2pad", "add_pad"} & set(self.commands))
+                index = self.commands.index("get_select_count") + 1
+                self.assertEqual(self.calls[index:index + 2], [
+                    call("sel_clear_feat"), call("filter_reset", filter_name="popup"),
+                ])
+
+    def assert_conversion_warning(self, result):
+        self.assertFalse(result.ok)
+        self.assertIn("可能已转换零长度尾孔线", result.message)
+        self.assertIn("不要重复写入", result.message)
+
+    def test_corrupt_readback_blocks_writing_new_pads(self):
+        for changed in (
+            self.line, self.pad.replace("2375", "2376"), self.pad.replace("552", "551"),
+            self.pad.replace(" P ", " N "), self.pad.replace(" P 4", " P bad"),
+            self.pad.replace("0 N", "bad N"), self.pad.replace("0 N", "0 X"),
+            self.pad.replace("r552", "s552"), self.pad.replace(".drill=plated", ""),
+            self.pad.split(" ;.drill_first_last")[0], self.pad + ',.a="x"',
+            self.pad.replace("#P", "#L"),
+        ):
+            with self.subTest(changed=changed):
+                result = self.apply_case([self.line], [changed])
+                self.assert_conversion_warning(result)
+                self.assertNotIn("add_pad", self.commands)
+        before = [self.line, self.slot, self.other_line]
+        for after in (
+            [self.pad, self.other_pad], [self.slot, self.pad, self.pad, self.other_pad],
+            [self.slot, self.pad.replace("=plated", "=non_plated"), self.other_pad.replace("=non_plated", "=plated")],
+        ):
+            with self.subTest(after=after):
+                result = self.apply_case(before, after, selected="2")
+                self.assert_conversion_warning(result)
+                self.assertNotIn("add_pad", self.commands)
+
+    def test_conversion_error_still_cleans_selection_and_filter(self):
+        result = self.apply_case([self.line], failure="sel_line2pad")
+        self.assert_conversion_warning(result)
+        index = self.commands.index("sel_line2pad") + 1
+        self.assertEqual(self.calls[index:index + 2], [call("sel_clear_feat"), call("filter_reset", filter_name="popup")])
+        self.assertNotIn("add_pad", self.commands)
+
+    def test_lost_conversion_reply_stops_all_commands(self):
+        transport = FakeTransport({"f01", "via"})
+        transport.failures = {"COM get_select_count": ("0", "1"), "COM sel_line2pad": ("0",)}
+        client = GenesisClient(transport)
+        fake = FakeGenesis()
+        fake.features = [self.line]
+        with patch.object(client, "do_info", fake.do_info), \
+                patch.object(client, "get_active_context", fake.get_active_context), \
+                patch.object(client, "do_info_text", fake.do_info_text):
+            result = EndholeService(client).apply(self.request)
+        self.assertTrue(client.communication_failed)
+        self.assertEqual(transport.commands[-1].strip(), "COM sel_line2pad")
+        self.assert_conversion_warning(result)
+        self.assertIn("过滤器", result.message)
+
+    def test_pad_failure_after_verified_conversion_warns_against_repeating(self):
+        result = self.apply_case([self.line], [self.pad], failure="add_pad")
+        self.assert_conversion_warning(result)
+        self.assertEqual(len(self.reads), 2)
+        self.assertEqual(self.commands.count("add_pad"), 1)
 
 
 class EndholeTests(unittest.TestCase):

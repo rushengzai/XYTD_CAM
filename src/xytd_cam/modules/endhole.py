@@ -70,26 +70,99 @@ def _layer_features(client: GenesisClient, job: str, step: str, layer: str) -> C
     return Counter(_FEATURE_INDEX.sub("", line.strip()) for line in lines if line.strip())
 
 
+def _tail_geometry(x: str, y: str, symbol: str, attrs: str) -> Tuple[Decimal, Decimal, Decimal]:
+    if (not _NUMBER.fullmatch(x) or not _NUMBER.fullmatch(y)
+            or not re.fullmatch(r"r[0-9.]+", symbol) or not _NUMBER.fullmatch(symbol[1:])
+            or Decimal(symbol[1:]) <= 0):
+        raise ValueError("尾孔坐标或正圆刀径无效。")
+    if '"' in attrs or "'" in attrs or _TAIL_ATTRIBUTE.findall(attrs) != ["last"]:
+        raise ValueError(f"{symbol} 孔 ({x}, {y}) 未确认 .drill_first_last=last。")
+    return Decimal(x), Decimal(y), Decimal(symbol[1:])
+
+
+def _attribute_tokens(attrs: str) -> Tuple[str, ...]:
+    return tuple(sorted(token for token in re.split(r"[,;\s]+", attrs) if token))
+
+
+def _tail_lines(before: Counter) -> Tuple[Counter, Counter]:
+    lines, expected = Counter(), Counter()
+    for row, count in before.items():
+        body, _, attrs = row.partition(";")
+        fields = body.split()
+        if not fields or fields[0] not in ("#L", "L") or ".drill_first_last" not in attrs.casefold():
+            continue
+        if (len(fields) != 8 or fields[6] != "P" or not fields[7].isdecimal()
+                or ".canned_text" in attrs.casefold() or attrs.casefold().count(".drill_first_last") != 1
+                or not _NUMBER.fullmatch(fields[3]) or not _NUMBER.fullmatch(fields[4])):
+            raise ValueError("带 .drill_first_last 的线格式或属性异常，未转换。")
+        geometry = _tail_geometry(fields[1], fields[2], fields[5], attrs)
+        if geometry[:2] != (Decimal(fields[3]), Decimal(fields[4])):
+            raise ValueError("带 .drill_first_last 的线不是零长度尾孔线，未转换。")
+        lines[row] = count
+        expected[(*geometry, _attribute_tokens(attrs))] += count
+    return lines, expected
+
+
+def _pad_counts(rows: Counter, *, include_attrs: bool) -> Counter:
+    pads = Counter()
+    for row, count in rows.items():
+        body, _, attrs = row.partition(";")
+        fields = body.split()
+        if (len(fields) not in (6, 8) or fields[0] not in ("#P", "P") or fields[4] != "P"
+                or not fields[5].isdecimal()
+                or (len(fields) == 8 and (not _NUMBER.fullmatch(fields[6]) or fields[7] not in ("N", "Y")))):
+            raise ValueError("新增图元不是预期的正极性圆孔。")
+        geometry = _tail_geometry(fields[1], fields[2], fields[3], attrs)
+        key = (*geometry, _attribute_tokens(attrs)) if include_attrs else geometry
+        pads[key] += count
+    return pads
+
+
+@contextmanager
+def _selected_tail_lines(client: GenesisClient, layer: str, count: int, errors: List[str]) -> Iterator[None]:
+    com = client.checked_com
+    if com("get_affect_layer").strip().split() != [layer]:
+        raise RuntimeError(f"未确认唯一影响层为 {layer}，未转换零长度尾孔线。")
+    try:
+        com("sel_clear_feat")
+        com("filter_reset", filter_name="popup")
+        com("filter_set", filter_name="popup", include_syms="", exclude_syms="", polarity="positive",
+            feat_types="line")
+        com("filter_atr_set", filter_name="popup", condition="yes", attribute=".drill_first_last", option="last")
+        com("filter_area_strt")
+        com("filter_area_end", layer="", filter_name="popup", operation="select", area_type="none",
+            inside_area="no", intersect_area="no", lines_only="no", ovals_only="no",
+            min_len=0, max_len=0, min_angle=0, max_angle=0)
+        selected = com("get_select_count").strip()
+        if not selected.isdecimal() or int(selected) != count:
+            raise RuntimeError(f"零长度尾孔线选中数量异常，预期 {count}，实际 {selected!r}。")
+        yield
+    finally:
+        for command, params in (("sel_clear_feat", {}), ("filter_reset", {"filter_name": "popup"})):
+            if client.communication_failed:
+                break
+            try:
+                com(command, **params)
+            except (RuntimeError, OSError, EOFError) as exc:
+                logger.exception("尾孔转换清理失败")
+                errors.append(f"尾孔转换清理失败（{command}）：{exc}")
+        if client.communication_failed:
+            errors.append("通信中断，未复位过滤器，请核对选区和 popup 过滤器。")
+
+
+def _verify_conversion(before: Counter, after: Counter, lines: Counter, expected: Counter) -> None:
+    if before - after != lines:
+        raise ValueError("零长度尾孔线转换复核失败，原图元变化与预期不符。")
+    if _pad_counts(after - before, include_attrs=True) != expected:
+        raise ValueError("零长度尾孔线转换复核失败，孔位、刀径或属性不符。")
+
+
 def _verify_additions(before: Counter, after: Counter, placements: Tuple[EndholePlacement, ...]) -> None:
     """只接受正圆、中心、微米刀径及 last 属性都与计划吻合的新增孔。"""
     if before - after:
         raise ValueError("原有图元减少或发生变化。")
     expected = Counter((Decimal(str(p.x)), Decimal(str(p.y)), Decimal(str(p.diameter_um))) for p in placements)
-    added = Counter()
-    for row, count in (after - before).items():
-        body, _, attrs = row.partition(";")
-        fields = body.split()
-        if (len(fields) not in (6, 8) or fields[0] not in ("#P", "P") or fields[4] != "P"
-                or not fields[3].startswith("r") or not fields[5].isdecimal()
-                or (len(fields) == 8 and (not _NUMBER.fullmatch(fields[6]) or fields[7] not in ("N", "Y")))):
-            raise ValueError("新增图元不是预期的正极性圆孔。")
-        numbers = fields[1], fields[2], fields[3][1:]
-        if not all(_NUMBER.fullmatch(part) for part in numbers):
-            raise ValueError("新增尾孔坐标或刀径无法解析。")
-        # 不把带引号的备注内容误作 Genesis 独立属性。
-        if '"' in attrs or "'" in attrs or _TAIL_ATTRIBUTE.findall(attrs) != ["last"]:
-            raise ValueError(f"{fields[3]} 孔 ({fields[1]}, {fields[2]}) 未确认 .drill_first_last=last。")
-        added[tuple(map(Decimal, numbers))] += count
+    added = _pad_counts(after - before, include_attrs=False)
     if added != expected:
         raise ValueError(f"新增尾孔与预览不符，缺少 {sum((expected - added).values())} 颗，"
                          f"多出 {sum((added - expected).values())} 颗。请核对坐标和刀径。")
@@ -175,7 +248,8 @@ class EndholeService(StepService):
             return EndholeResult(False, layer, message="请提供有限坐标、正间距和有效的排布方向。")
 
         client = self._client
-        written = 0
+        written = converted = 0
+        conversion_sent = False
         pending = None
         verified = False
         cleanup_errors = []
@@ -197,6 +271,7 @@ class EndholeService(StepService):
                 client.open_step(job, step)
                 with client.working_units("mm", cleanup_errors):
                     before = _layer_features(client, job, step, layer)
+                    lines, expected = _tail_lines(before)
                     self._check_target(job, step, layer, tools)
                     active_job, active_step = client.get_active_context(live=True)
                     if (active_job.casefold(), active_step.casefold()) != (job.casefold(), step.casefold()):
@@ -205,14 +280,25 @@ class EndholeService(StepService):
                         com("clear_layers")
                         with client.isolated_layer_scope(
                             layer, work_layer=layer, clear_selection=False, restore_state=False, errors=cleanup_errors,
-                        ), _tail_attributes(client, cleanup_errors):
-                            for p in placements:
-                                pending = p
-                                com("add_pad", xscale=1, symbol=p.symbol, nx=1, yscale=1, mirror="no", dx=0,
-                                    angle=0, x=format_endhole_coordinate(p.x), y=format_endhole_coordinate(p.y),
-                                    ny=1, dy=0, polarity="positive", attributes="yes")
-                                written += 1
-                                pending = None
+                        ):
+                            if lines:
+                                with _selected_tail_lines(client, layer, lines.total(), cleanup_errors):
+                                    conversion_sent = True
+                                    com("sel_line2pad")
+                                if client.communication_failed or cleanup_errors:
+                                    raise RuntimeError("尾孔转换后未确认选区和过滤器已复位。")
+                                after_convert = _layer_features(client, job, step, layer)
+                                _verify_conversion(before, after_convert, lines, expected)
+                                before = after_convert
+                                converted = lines.total()
+                            with _tail_attributes(client, cleanup_errors):
+                                for p in placements:
+                                    pending = p
+                                    com("add_pad", xscale=1, symbol=p.symbol, nx=1, yscale=1, mirror="no", dx=0,
+                                        angle=0, x=format_endhole_coordinate(p.x), y=format_endhole_coordinate(p.y),
+                                        ny=1, dy=0, polarity="positive", attributes="yes")
+                                    written += 1
+                                    pending = None
                     if not client.communication_failed:
                         _verify_additions(before, _layer_features(client, job, step, layer), placements)
                         verified = True
@@ -229,10 +315,17 @@ class EndholeService(StepService):
 
         if failure or cleanup_errors or not verified:
             messages = [message for message in (failure, *cleanup_errors) if message]
+            target = f"{job}/{step}/{layer}"
+            if conversion_sent:
+                messages.append(f"{target} 现场可能已转换零长度尾孔线。")
             if written and not verified and pending is None:
-                messages.append(f"{job}/{step}/{layer} 有 {written} 次 add_pad 返回成功，图元未通过复核。"
-                                "请核对现场，不要重复写入。")
+                messages.append(f"{target} 有 {written} 次 add_pad 返回成功，图元未通过复核。")
             elif written or pending is not None:
-                messages.append(f"{job}/{step}/{layer} 按命令回复已确认写入 {written} 颗尾孔，请核对现场，不要重复写入。")
+                messages.append(f"{target} 按命令回复已确认写入 {written} 颗尾孔。")
+            if conversion_sent or written or pending is not None:
+                messages.append("请核对现场，不要重复写入。")
             return EndholeResult(False, layer, message="\n".join(messages))
-        return EndholeResult(True, layer, placements, f"已向 {layer} 写入 {written} 颗尾孔")
+        message = f"已向 {layer} 写入 {written} 颗尾孔"
+        if converted:
+            message = f"已将 {layer} 的 {converted} 颗零长度尾孔线转为圆孔焊盘，并写入 {written} 颗尾孔"
+        return EndholeResult(True, layer, placements, message)
