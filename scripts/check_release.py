@@ -21,7 +21,10 @@ from pathlib import Path
 from typing import Dict, Set, Tuple
 if __package__:
     from . import release_evidence, sync_docs
-    from .release_imports import RUNNER_UI, check_runner_analysis, import_names, runner_import_failures
+    from .release_imports import (
+        DEV_ONLY_PREVIEW_UI, RUNNER_UI, check_runner_analysis, import_names,
+        preview_exclusion_failures, runner_import_failures,
+    )
     from .release_carchive import (
         CArchiveEntry as CArchiveEntry, inspect_suite_carchive_and_dlls, read_carchive_toc, verify_payload,
     )
@@ -33,7 +36,10 @@ if __package__:
     )
 else:
     import release_evidence, sync_docs
-    from release_imports import RUNNER_UI, check_runner_analysis, import_names, runner_import_failures
+    from release_imports import (
+        DEV_ONLY_PREVIEW_UI, RUNNER_UI, check_runner_analysis, import_names,
+        preview_exclusion_failures, runner_import_failures,
+    )
     from release_carchive import (
         CArchiveEntry as CArchiveEntry, inspect_suite_carchive_and_dlls, read_carchive_toc, verify_payload,
     )
@@ -213,23 +219,23 @@ for order in (pairs, [pair[::-1] for pair in pairs]):
     return CheckResult("import_cycles", True, f"{len(pairs)} 对前后端模块正反导入无循环依赖")
 
 
-def _suite_spec_text(node: ast.AST) -> str:
+def _suite_spec_text(node: ast.AST, shared: ast.AST | None = None) -> str:
     if isinstance(node, ast.Constant) and isinstance(node.value, str):
         return node.value
-    if isinstance(node, ast.Name):
-        # _SHARED 等引用只提供公共配置，清单从字面量提取。
-        return ""
+    if isinstance(node, ast.Name) and node.id == "_SHARED" and shared is not None:
+        return _suite_spec_text(shared)
     if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
-        return _suite_spec_text(node.left) + _suite_spec_text(node.right)
+        return _suite_spec_text(node.left, shared) + _suite_spec_text(node.right, shared)
     raise ValueError("_SUITE_SPEC 须使用字符串字面量或其拼接")
 
 
-def _read_hiddenimports(path: Path) -> Dict[str, Set[str]]:
+def _read_hiddenimports(path: Path) -> tuple[Dict[str, Set[str]], list[str]]:
     tree = ast.parse(path.read_bytes(), filename=str(path))
-    spec = _assignments(tree).get("_SUITE_SPEC")
+    build = _assignments(tree)
+    spec = build.get("_SUITE_SPEC")
     if spec is None:
         raise ValueError("缺少 _SUITE_SPEC 赋值")
-    suite = ast.parse(_suite_spec_text(spec))
+    suite = ast.parse(_suite_spec_text(spec, build.get("_SHARED")))
     assignments = _assignments(suite)
     check_runner_analysis(suite, assignments)
     hiddenimports = {}
@@ -244,26 +250,25 @@ def _read_hiddenimports(path: Path) -> Dict[str, Set[str]]:
             duplicates = sorted({name for name in names if names.count(name) > 1})
             raise ValueError(f"runner_ui 重复项：{', '.join(duplicates)}")
         hiddenimports[group] = set(names)
-    return hiddenimports
+    return hiddenimports, preview_exclusion_failures(tree, assignments)
 
 
 def check_hiddenimports_sync(root: Path) -> CheckResult:
     installer = "scripts/build_installer.py"
     target = f"{installer} 的 _SUITE_SPEC"
     try:
-        hiddenimports = _read_hiddenimports(root / installer)
+        hiddenimports, failures = _read_hiddenimports(root / installer)
     except (OSError, ValueError, SyntaxError) as exc:
         return CheckResult("hiddenimports_sync", False, f"{target} 解析失败：{exc}")
 
     package = root / "src" / "xytd_cam"
     exclusions = {
         "contracts": set(),
-        "ui": {"preview", "installer_window", "recorder_window"},
+        "ui": {*DEV_ONLY_PREVIEW_UI, "installer_window", "recorder_window"},
         # 安装器及其权限检查仅随 Setup 打包。
         "modules": {"installer", "recorder"},
         "core": {"genesis_client", "gateway_client", "logging_utils"},
     }
-    failures = []
     runner = hiddenimports.pop("runner_ui")
     for group, listed in hiddenimports.items():
         directory = package / group
@@ -272,6 +277,8 @@ def check_hiddenimports_sync(root: Path) -> CheckResult:
             for path in directory.rglob("*.py") if path.is_file() and path.name != "__init__.py"
         }
         if group == "ui":
+            if forbidden := listed & DEV_ONLY_PREVIEW_UI:
+                failures.append(f"ui 禁止包含离线预览模块：{', '.join(sorted(forbidden))}")
             for label, names in (("缺失项", RUNNER_UI - runner), ("未允许项", runner - RUNNER_UI),
                                  ("无对应源码", runner - existing)):
                 if names:

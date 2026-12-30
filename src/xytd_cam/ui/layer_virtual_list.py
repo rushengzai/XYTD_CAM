@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple, Union
 
-from PyQt5.QtCore import QAbstractListModel, QModelIndex, QPoint, QRect, QRectF, QSize, Qt
+from PyQt5.QtCore import QAbstractAnimation, QAbstractListModel, QModelIndex, QRect, QRectF, QSize, Qt
 from PyQt5.QtGui import QColor, QCursor, QFont, QFontMetrics, QPainter, QPen
-from PyQt5.QtWidgets import QFrame, QLabel, QListView, QToolTip, QStyleOptionViewItem, QStyledItemDelegate, QWidget
+from PyQt5.QtWidgets import QFrame, QListView, QToolTip, QStyleOptionViewItem, QStyledItemDelegate, QWidget
 
 from .liquid_theme import get_theme_manager
 from .tokens import COLORS, FONTS, RADII, SPACING
@@ -200,33 +200,43 @@ class _LayerItemDelegate(QStyledItemDelegate):
         self._mono_font.setPixelSize(FONTS.body_size)
         self._badge_font = QFont(FONTS.ui)
         self._badge_font.setPixelSize(FONTS.small_size)
-        self._labels: Dict[str, QLabel] = {}
+        self._mono_badge_font = QFont(self._mono_font)
+        self._mono_badge_font.setPixelSize(FONTS.small_size)
+        self._brand_font = QFont(self._mono_badge_font)
+        self._brand_font.setWeight(QFont.DemiBold)
+        self._bold_badge_font = QFont(self._badge_font)
+        self._bold_badge_font.setWeight(QFont.DemiBold)
 
-    def _label(self, text: str, tone: str) -> QLabel:
-        # 每种色调仅复用一个离屏标签，字体回退、内边距和主题均由原 QSS 决定。
-        if tone not in self._labels:
-            label = QLabel(self._view)
-            label.hide()
-            label.setProperty("badge" if tone else "role", tone or "mono")
-            label.ensurePolished()
-            self._labels[tone] = label
-        label = self._labels[tone]
-        label.setText(text)
-        return label
+    def _badge_metrics(self, badge: Badge):
+        text, tone = badge[:2]
+        if tone == "monoNeutral":
+            font = self._mono_badge_font
+        elif tone == "brand":
+            font = self._brand_font
+        elif tone in ("warn", "danger"):
+            font = self._bold_badge_font
+        else:
+            font = self._badge_font
+        metrics = QFontMetrics(font)
+        return font, QSize(metrics.horizontalAdvance(text) + 14, min(22, max(18, metrics.height() + 4)))
 
     def row_hint(self, rec: _LayerItemRecord, preserve_width: bool) -> QSize:
-        sizes = [self._label(rec.name, "").sizeHint()]
-        sizes.extend(self._label(text, tone).sizeHint() for text, tone, *_ in rec.badges())
-        width = 55 + sum(size.width() for size in sizes) + SPACING.sm * (len(sizes) - 1)
-        return QSize(width if preserve_width else 0, max(32, 12 + max(size.height() for size in sizes)))
+        metrics = QFontMetrics(self._mono_font)
+        width = 55 + metrics.horizontalAdvance(rec.name)
+        height = metrics.height()
+        for badge in rec.badges():
+            _, size = self._badge_metrics(badge)
+            width += SPACING.sm + size.width()
+            height = max(height, size.height())
+        return QSize(width if preserve_width else 0, max(32, height + 12))
 
     def _badge_rects(self, rec: _LayerItemRecord, rect: QRect):
         right = rect.x() + rect.width() - 10
+        height = min(22, max(18, rect.height() - 12))
         for badge in reversed(rec.badges()):
-            label = self._label(badge[0], badge[1])
-            width = label.sizeHint().width()
-            right -= width
-            yield label, QRect(right, rect.y() + 6, width, rect.height() - 12), badge
+            font, size = self._badge_metrics(badge)
+            right -= size.width()
+            yield font, QRect(right, rect.y() + (rect.height() - height) // 2, size.width(), height), badge
             right -= SPACING.sm
 
     def helpEvent(self, event, view, option, index) -> bool:
@@ -238,24 +248,24 @@ class _LayerItemDelegate(QStyledItemDelegate):
                     return True
         return super().helpEvent(event, view, option, index)
 
-    def _paint_badged_row(self, painter: QPainter, rect: QRect, rec: _LayerItemRecord, row: int) -> None:
-        painter.save()
-        painter.setClipRect(rect, Qt.IntersectClip)
-        painter.translate(rect.topLeft())
-        painter.setRenderHint(QPainter.Antialiasing, True)
-        if rec.motion is None:
-            rec.motion = self._view._motion_factory(self._view, row, rec.checked)
-        rec.motion.paint_row(painter, rect.width(), rect.height())
-        right = rect.width() - 10
-        for label, box, _ in self._badge_rects(rec, QRect(QPoint(), rect.size())):
-            label.resize(box.size())
-            label.render(painter, box.topLeft(), flags=QWidget.DrawChildren)
+    def _paint_content(self, painter: QPainter, rect: QRect, rec: _LayerItemRecord, enabled: bool) -> None:
+        left = rect.x() + 45
+        right = rect.x() + rect.width() - 10
+        painter.setClipRect(rect.adjusted(45, 0, 0, 0), Qt.IntersectClip)
+        for font, box, badge in self._badge_rects(rec, rect):
+            bg, fg = _badge_palette(badge[1])
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(QColor(bg))
+            painter.drawRoundedRect(box, RADII.badge, RADII.badge)
+            painter.setFont(font)
+            painter.setPen(QColor(fg))
+            painter.drawText(box, Qt.AlignCenter, badge[0])
             right = box.x() - SPACING.sm
-        if right > 45:
-            name = self._label(rec.name, "")
-            name.resize(right - 45, rect.height() - 12)
-            name.render(painter, QPoint(45, 6), flags=QWidget.DrawChildren)
-        painter.restore()
+        if right > left:
+            painter.setFont(self._mono_font)
+            name = QFontMetrics(self._mono_font).elidedText(rec.name, Qt.ElideRight, right - left)
+            painter.setPen(QColor(COLORS.text_primary if enabled else COLORS.text_muted))
+            painter.drawText(QRect(left, rect.y(), right - left, rect.height()), Qt.AlignVCenter | Qt.AlignLeft, name)
 
     def sizeHint(self, option: QStyleOptionViewItem, index: QModelIndex) -> QSize:
         rec = self._view._model.record_at(index.row())
@@ -269,19 +279,29 @@ class _LayerItemDelegate(QStyledItemDelegate):
             return
 
         row = index.row()
-        if rec.resolver is not None:
-            self._paint_badged_row(painter, option.rect, rec, row)
-            return
         enabled = rec.enabled and self._view.isEnabled()
-        hovered = enabled and (row == self._view._hovered_row)
-        pressed = enabled and (row == self._view._pressed_row)
-        checked = rec.checked
-        focused = enabled and self._view.hasFocus() and (row == self._view.currentIndex().row())
-        row_rect = QRectF(option.rect).adjusted(0.0, 1.0, 0.0, -1.0)
-        h = row_rect.height()
-
         painter.save()
         painter.setRenderHint(QPainter.Antialiasing, True)
+        if rec.resolver is not None:
+            if rec.motion is None:
+                rec.motion = self._view._motion_factory(self._view, row, rec.checked)
+            painter.save()
+            painter.setClipRect(option.rect, Qt.IntersectClip)
+            painter.translate(option.rect.topLeft())
+            rec.motion.paint_row(painter, option.rect.width(), option.rect.height())
+            painter.restore()
+        else:
+            self._paint_static_row(painter, option.rect, row, rec.checked, enabled)
+        self._paint_content(painter, option.rect, rec, enabled)
+        painter.restore()
+
+    def _paint_static_row(self, painter: QPainter, rect: QRect, row: int, checked: bool, enabled: bool) -> None:
+        hovered = enabled and (row == self._view._hovered_row)
+        pressed = enabled and (row == self._view._pressed_row)
+        focused = enabled and self._view.hasFocus() and (row == self._view.currentIndex().row())
+        row_rect = QRectF(rect).adjusted(0.0, 1.0, 0.0, -1.0)
+        h = row_rect.height()
+
         if checked or hovered:
             painter.setPen(Qt.NoPen)
             painter.setBrush(QColor(COLORS.bg_selected if checked else COLORS.bg_hover))
@@ -303,30 +323,6 @@ class _LayerItemDelegate(QStyledItemDelegate):
             progress=1.0 if checked else 0.0, pop_t=0.0, press_t=1.0 if pressed else 0.0,
             hovered=hovered, enabled=enabled, check_color=COLORS.brand_on_primary,
         )
-
-        text_right = row_rect.right() - 10.0
-        if rec.badge_text:
-            badge_w = QFontMetrics(self._badge_font).horizontalAdvance(rec.badge_text) + 14
-            badge_h = min(22.0, max(18.0, h - 10.0))
-            badge_x = text_right - badge_w
-            badge_rect = QRectF(badge_x, row_rect.y() + (h - badge_h) / 2.0, float(badge_w), badge_h)
-            bg_hex, fg_hex = _badge_palette(rec.badge_tone)
-            painter.setPen(Qt.NoPen)
-            painter.setBrush(QColor(bg_hex))
-            painter.drawRoundedRect(badge_rect, float(RADII.badge), float(RADII.badge))
-            painter.setFont(self._badge_font)
-            painter.setPen(QColor(fg_hex))
-            painter.drawText(badge_rect, Qt.AlignCenter, rec.badge_text)
-            text_right = badge_x - float(SPACING.sm)
-
-        text_left = row_rect.x() + 45.0
-        avail_w = max(0, int(text_right - text_left))
-        if avail_w > 0:
-            painter.setFont(self._mono_font)
-            shown_name = QFontMetrics(self._mono_font).elidedText(rec.name, Qt.ElideRight, avail_w)
-            painter.setPen(QColor(COLORS.text_primary if enabled else COLORS.text_muted))
-            painter.drawText(QRectF(text_left, row_rect.y(), float(avail_w), h), Qt.AlignVCenter | Qt.AlignLeft, shown_name)
-        painter.restore()
 
 
 class _VirtualLayerListView(QListView):
@@ -390,6 +386,12 @@ class _VirtualLayerListView(QListView):
         self._hovered_row = self._pressed_row = self._anchor_row = -1
         self._on_click = None
         self._on_toggle = None
+        for rec in self._model._records:
+            if rec.motion is not None:
+                for animation in rec.motion.findChildren(QAbstractAnimation):
+                    animation.stop()
+                rec.motion.deleteLater()
+                rec.motion = None
         self._model.clear()
 
     def refresh_row(self, row: int) -> None:

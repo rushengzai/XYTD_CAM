@@ -6,11 +6,32 @@ from importlib.util import resolve_name
 from pathlib import Path
 
 
+DEV_ONLY_PREVIEW_UI = frozenset({
+    "preview", "preview_artwork", "preview_checks", "preview_tools", "preview_exports",
+})
 RUNNER_UI = frozenset({
     "tokens", "theme_palette", "stylesheet_inputs", "stylesheet_actions",
 })
 _ENTRIES = ("xytd_cam.app_runner", "xytd_cam.core.rpc_codec", "xytd_cam.core.rpc_bridge")
 _QT_BINDINGS = frozenset({"PyQt5", "PyQt6", "PySide2", "PySide6"})
+
+
+def preview_exclusion_failures(tree, assignments):
+    """核对套件与独立构建的静态排除清单，不执行构建脚本。"""
+    required = {f"xytd_cam.ui.{name}" for name in DEV_ONLY_PREVIEW_UI}
+    lists = {"_SUITE_SPEC": assignments.get("excludes")}
+    for node in tree.body:
+        if isinstance(node, ast.FunctionDef) and node.name == "_standalone":
+            lists["_standalone"] = next((
+                stmt.value for stmt in node.body if isinstance(stmt, ast.Assign)
+                and any(isinstance(t, ast.Name) and t.id == "excludes" for t in stmt.targets)
+            ), None)
+    failures = []
+    for label, value in lists.items():
+        excluded = set(ast.literal_eval(value)) if isinstance(value, (ast.List, ast.Tuple)) else set()
+        if missing := required - excluded:
+            failures.append(f"{label} excludes 缺失项：{', '.join(sorted(missing))}")
+    return failures
 
 
 def check_runner_analysis(tree, assignments):
@@ -20,7 +41,7 @@ def check_runner_analysis(tree, assignments):
         return  # 单独核对清单片段时没有 Analysis。
     if not (isinstance(runner, ast.Call) and isinstance(runner.func, ast.Name) and runner.func.id == "Analysis"):
         raise ValueError("a_runner 须单独调用 Analysis")
-    for key in ("runner_ui", "contracts", "a_runner"):
+    for key in ("ui", "runner_ui", "contracts", "a_runner"):
         writes = [n for n in ast.walk(tree) if isinstance(n, ast.Name) and n.id == key
                   and isinstance(n.ctx, (ast.Store, ast.Del))]
         if len(writes) != 1:

@@ -39,6 +39,8 @@ icon = str(root / 'assets/xytd_logo.ico')
 excludes = [
     'tkinter', 'matplotlib', 'scipy', 'pytest',
     'numpy.testing', 'numpy.tests', 'numpy.f2py', 'numpy.distutils',
+    'xytd_cam.ui.preview', 'xytd_cam.ui.preview_artwork', 'xytd_cam.ui.preview_checks',
+    'xytd_cam.ui.preview_tools', 'xytd_cam.ui.preview_exports',
 ]
 
 # Windows Widgets 不使用 WebGL、桌面门户、TUIO、软件 OpenGL/ANGLE 及其专属依赖。
@@ -77,7 +79,6 @@ ui = (
     'dock_menu', 'dock_status',
     'endhole_diagram', 'line_check_layout', 'line_check_report', 'line_check_state', 'makedwg_controls',
     'makedwg_panels', 'makedwg_progress', 'mark_smt_diagram',
-    'preview_artwork', 'preview_checks', 'preview_tools', 'preview_exports',
     'step_naming_dialog', 'stretch_edge_canvas',
     'stretch_edge_paint',
     'dock_window', 'dock_job_picker', 'makedwg_window', 'makedwg_smt_window', 'makedwg_preview', 'makedwg_rules_dialog',
@@ -314,6 +315,8 @@ def _standalone(target, dist=DIST):
     excludes = [
         "tkinter", "matplotlib", "scipy", "pytest",
         "numpy.testing", "numpy.tests", "numpy.f2py", "numpy.distutils",
+        "xytd_cam.ui.preview", "xytd_cam.ui.preview_artwork", "xytd_cam.ui.preview_checks",
+        "xytd_cam.ui.preview_tools", "xytd_cam.ui.preview_exports",
     ]
     if recorder:
         excludes.append("numpy")

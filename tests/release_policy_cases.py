@@ -12,6 +12,16 @@ from tests.temp_paths import temp_dir
 
 ROOT = Path(__file__).resolve().parents[1]
 RUNNER_UI = ("tokens", "theme_palette", "stylesheet_inputs", "stylesheet_actions")
+PREVIEW_UI = ("preview", "preview_artwork", "preview_checks", "preview_tools", "preview_exports")
+PREVIEW_EXCLUDES = tuple(f"xytd_cam.ui.{name}" for name in PREVIEW_UI)
+
+
+def write_suite_spec(installer, source, excludes=PREVIEW_EXCLUDES):
+    shared = f"import sys\nexcludes = {list(excludes)!r}\n"
+    installer.write_text(
+        f"_SHARED = {shared!r}\n_SUITE_SPEC = _SHARED + ({source[:5]!r} + {source[5:]!r})\n",
+        encoding="utf-8",
+    )
 
 
 def make_pe(subsystem: int) -> bytes:
@@ -43,7 +53,7 @@ class _ReleasePolicyCases:
             ):
                 with self.subTest(names=names):
                     spec = common + ("" if names is None else f"runner_ui = {names!r}")
-                    installer.write_text(f"_SUITE_SPEC = {spec!r}", encoding="utf-8")
+                    write_suite_spec(installer, spec)
                     result = check_hiddenimports_sync(root)
                     self.assertFalse(result.ok)
                     self.assertIn("runner_ui", result.detail)
@@ -51,12 +61,23 @@ class _ReleasePolicyCases:
             # Dock 清单与源码同时移除一项时，仍须独立核对 Runner 所需源码。
             spec = (f"ui = {RUNNER_UI[1:] + ('dock_window',)!r}\ncontracts = ()\nmodules = ()\n"
                     f"core = ()\nrunner_ui = {RUNNER_UI!r}")
-            installer.write_text(f"_SUITE_SPEC = {spec!r}", encoding="utf-8")
+            write_suite_spec(installer, spec)
             (ui / "tokens.py").unlink()
             result = check_hiddenimports_sync(root)
             self.assertFalse(result.ok)
             self.assertIn("runner_ui", result.detail)
             self.assertIn("tokens", result.detail)
+
+    def test_standalone_preview_exclusions_are_checked_separately(self):
+        source = (ROOT / "scripts/build_installer.py").read_bytes()
+        for module in PREVIEW_EXCLUDES:
+            with self.subTest(module=module):
+                before, separator, standalone = source.partition(b"def _standalone(")
+                altered = standalone.replace(module.encode() + b'"', b'other"')
+                with patch.object(Path, "read_bytes", return_value=before + separator + altered):
+                    result = check_hiddenimports_sync(ROOT)
+                self.assertFalse(result.ok)
+                self.assertIn(f"_standalone excludes 缺失项：{module}", result.detail)
 
     def test_runner_analysis_rejects_dock_list_even_when_both_tuples_are_valid(self):
         spec = (ROOT / "scripts/build_installer.py").read_bytes()

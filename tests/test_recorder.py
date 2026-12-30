@@ -29,6 +29,21 @@ class _Clock(datetime):
 
 
 class RecorderTests(unittest.TestCase):
+    def test_frozen_preview_reports_missing_service_without_traceback(self):
+        from xytd_cam import app_recorder
+
+        with (
+            patch.object(app_recorder.sys, "frozen", True, create=True),
+            patch.object(app_recorder, "single_instance_guard") as guard,
+            patch.object(app_recorder, "show_error_dialog") as report,
+            patch.object(app_recorder.logging, "getLogger") as logger,
+            patch.dict(app_recorder.sys.modules, {"xytd_cam.ui.preview": None}),
+        ):
+            guard.return_value.__enter__.return_value = True
+            self.assertEqual(app_recorder.main(["--preview"]), 1)
+        report.assert_called_once_with("离线预览不可用", "当前生产版本不包含离线预览模块，请在源码环境运行预览。")
+        logger.return_value.exception.assert_not_called()
+
     def setUp(self):
         scratch = temp_dir()
         self.addCleanup(scratch.cleanup)
