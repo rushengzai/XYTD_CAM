@@ -14,6 +14,7 @@ from PyQt5.QtTest import QTest
 from PyQt5.QtWidgets import QApplication, QDialog, QMenu, QPushButton, QScrollArea
 
 from xytd_cam.contracts import DockLaunchResult, DockToolItem, GenesisConnectionStatus
+from xytd_cam.ui.dock.dock_job_picker import JobPickerDialog
 from xytd_cam.ui.dock.dock_window import DockWindow
 from xytd_cam.ui.theme.liquid_theme import get_theme_manager
 from xytd_cam.ui.previews.preview import _PreviewDockService
@@ -345,26 +346,61 @@ class DockUxTests(unittest.TestCase):
                 self.assertEqual(grid.getItemPosition(grid.indexOf(visible[-1]))[1:], (0, 1, 1))
                 self.assertIsNone(grid.itemAtPosition(grid.rowCount() - 1, 1))
 
-    def test_step_changes_follow_role_while_repeated_polls_preserve_manual_choice(self):
+    def test_automatic_step_changes_only_update_summary_and_live_marker(self):
         dock = self._preview()
+        dock._stage_buttons["资料导出"].click()
         for step, group in (("edit", "单片处理"), ("set", "SET 处理"), ("pnl", "PNL 处理"), ("orig", "原稿处理")):
-            context = mock.Mock(job="demo", step=step)
-            dock._update_active_context_strip(context)
-            self.assertEqual(dock._active_stage, group)
-            self.assertTrue(dock.step_badge.isVisible())
-            dock._stage_buttons["资料导出"].click()
-            dock._update_active_context_strip(context)
-            self.assertEqual(dock._active_stage, "资料导出")
-            self.assertTrue(dock._stage_buttons[group].live)
-            self.assertFalse(dock.step_badge.isVisible())
+            with self.subTest(step=step):
+                dock._update_active_context_strip(mock.Mock(job="demo", step=step))
+                self.assertEqual(dock._active_stage, "资料导出")
+                self.assertEqual(dock.ctx_summary.text(), f"DEMO · {step.upper()}")
+                self.assertEqual([g for g, button in dock._stage_buttons.items() if button.live], [group])
+                self.assertFalse(dock.step_badge.isVisible())
+
+    def test_gerber_window_ready_keeps_export_stage(self):
+        dock = self._preview()
+        dock._select_stage("资料导出")
+        dock._update_active_context_strip(mock.Mock(job="demo", step="edit"))
+        with mock.patch.object(DockWindow, "_window_factory", return_value=_FakeToolWindow):
+            dock._on_tool_ready(("output_gerber", object(), mock.Mock(job="demo", step="pnl"), None))
+        self.assertIn("output_gerber", dock._open_windows)
+        self.assertEqual(dock._active_stage, "资料导出")
+        self.assertEqual(dock.ctx_summary.text(), "DEMO · PNL")
+        self.assertTrue(dock._stage_buttons["PNL 处理"].live)
+        dock._open_windows["output_gerber"].dialog.close()
+
+    def test_explicit_lock_and_unlock_follow_stage_until_manual_selection(self):
+        dock = self._preview()
+        dock._update_active_context_strip(mock.Mock(job="demo", step="orig"))
         dock._locked_target = ("demo", "edit")
-        dock._refresh_target_strip()
+        dock._refresh_target_strip(sync_stage=True)
         self.assertEqual(dock._active_stage, "单片处理")
+        self.assertTrue(dock.step_badge.isVisible())
         dock._select_stage("钻孔处理")
         dock._refresh_target_strip()
         self.assertEqual(dock._active_stage, "钻孔处理")
         dock.btn_unlock.click()
         self.assertEqual(dock._active_stage, "原稿处理")
+        dock._select_stage("资料导出")
+        dock._refresh_target_strip()
+        self.assertEqual(dock._active_stage, "资料导出")
+
+    def test_picker_follows_same_live_step_only_after_confirmation(self):
+        dock = self._preview()
+        dock._select_stage("资料导出")
+        choices = (("demo", ("edit", "pnl")),)
+        for lock in (True, False):
+            dock._target_query = object()
+            dock._present_targets((dock._target_query, choices, ("demo", "pnl"), ""))
+            self.assertEqual(dock._active_stage, "资料导出")
+            self.assertTrue(dock._stage_buttons["PNL 处理"].live)
+            picker = next(p for p in dock.findChildren(JobPickerDialog) if p.isVisible())
+            (picker.btn_ok if lock else picker.btn_cancel).click()
+            self.assertEqual(dock._locked_target, ("demo", "pnl") if lock else None)
+            self.assertEqual(dock._active_stage, "PNL 处理")
+            dock._select_stage("资料导出")
+            dock._refresh_target_strip()
+            self.assertEqual(dock._active_stage, "资料导出")
 
     def test_shortcut_search_and_open_window_actions(self):
         dock = self._preview()

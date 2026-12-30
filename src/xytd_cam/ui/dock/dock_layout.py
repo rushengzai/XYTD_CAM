@@ -213,7 +213,7 @@ class _DockLayout:
         row.addWidget(self.btn_unlock)
         return strip
 
-    def _refresh_target_strip(self) -> None:
+    def _refresh_target_strip(self, *, sync_stage: bool = False) -> None:
         locked = self._locked_target is not None
         target = self._locked_target or self._auto_target
         summary = " · ".join(part.upper() for part in target if part) if target else "自动跟随活动页"
@@ -231,7 +231,7 @@ class _DockLayout:
             self.ctx_arrow.setPixmap(render_vector_pixmap("chevron_down", 14, COLORS.text_secondary))
         self.ctx_arrow.setVisible(not locked)
         self.btn_unlock.setVisible(locked)
-        self._sync_stage()
+        self._sync_stage(follow=sync_stage)
 
     def _open_diagnostics(self):
         from ..widgets.diagnostic_center import DiagnosticCenter

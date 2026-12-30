@@ -115,7 +115,7 @@ class TargetPickerMixin:
     def _unlock_target(self):
         self._target_query = None
         self._locked_target = None
-        self._refresh_target_strip()
+        self._refresh_target_strip(sync_stage=True)
 
     def _pick_target(self):
         if self._target_query is not None or self._closed:
@@ -155,7 +155,7 @@ class TargetPickerMixin:
         def finish(result):
             if not self._closed and result == dialog.Accepted:
                 self._locked_target = dialog.target
-                self._refresh_target_strip()
+                self._refresh_target_strip(sync_stage=True)
             dialog.deleteLater()
 
         dialog.finished.connect(finish)
