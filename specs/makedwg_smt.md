@@ -1,8 +1,8 @@
 # 行为规格卡：生成贴片图（MakeDwgSmt）
 
-2026-12-28 核对[单体图与贴片图服务](../src/xytd_cam/modules/makedwg/service.py)和[贴片图主窗口](../src/xytd_cam/ui/makedwg_smt_window.py)。当前版本见[工具清单](../README.md#工具清单)。
+2026-12-28 核对[单体图与贴片图服务](../src/xytd_cam/modules/makedwg/service.py)和[贴片图主窗口](../src/xytd_cam/ui/tools/makedwg_smt_window.py)。当前版本见[工具清单](../README.md#工具清单)。
 
-本工具与[生成单体图](makedwg.md)共用 `MakeDwgService`、[绘图与外形](../src/xytd_cam/modules/makedwg/drawing.py)、[分组与受保护层](../src/xytd_cam/modules/makedwg/rules.py)、[排版模块](../src/xytd_cam/modules/makedwg/layout.py)、[预览窗口](../src/xytd_cam/ui/makedwg_preview.py)、[图层发布与回滚](../src/xytd_cam/modules/makedwg/publish.py)及[图框与 DXF 校验](../src/xytd_cam/modules/makedwg/layout.py)（含 [frame_geometry.py](../src/xytd_cam/modules/makedwg/frame_geometry.py)、[frame_geometry.py](../src/xytd_cam/modules/makedwg/frame_geometry.py)、[frame_inspection.py](../src/xytd_cam/modules/makedwg/frame_inspection.py)），通过 `frame_variant="smt"` 隔离画布、排版合并规则、原生图框与分拣交付。
+本工具与[生成单体图](makedwg.md)共用 `MakeDwgService`、[绘图与外形](../src/xytd_cam/modules/makedwg/drawing.py)、[分组与受保护层](../src/xytd_cam/modules/makedwg/rules.py)、[排版模块](../src/xytd_cam/modules/makedwg/layout.py)、[预览窗口](../src/xytd_cam/ui/tools/makedwg_preview.py)、[图层发布与回滚](../src/xytd_cam/modules/makedwg/publish.py)及[图框与 DXF 校验](../src/xytd_cam/modules/makedwg/layout.py)（含 [frame_geometry.py](../src/xytd_cam/modules/makedwg/frame_geometry.py)、[frame_geometry.py](../src/xytd_cam/modules/makedwg/frame_geometry.py)、[frame_inspection.py](../src/xytd_cam/modules/makedwg/frame_inspection.py)），通过 `frame_variant="smt"` 隔离画布、排版合并规则、原生图框与分拣交付。
 
 2026-12-28 核对[当前页绑定规则](../docs/context/MAP.md#调用链)与[离线用例](../tests/test_rpc_active_editor.py)。贴片图沿用[单体图加载检查](makedwg.md#1-启动前置检查与画布分组排序规则)。常规加载须先确认编辑页才能清理符号，恢复进度时跳过清理。可手选同一料号的其他 Step。刷新失败或会话变化后，须重新加载再预览、生成或导出。
 
@@ -18,7 +18,7 @@
 ## Excel BOM 导入与框选
 
 1. 可直接生成无 BOM 贴片图，也可在「导入 Excel BOM」中选择工作簿。[读取器](../src/xytd_cam/modules/makedwg/smt_bom.py)支持常见 XLSX、XLSM 及 [Excel 97–2003 XLS](../src/xytd_cam/modules/makedwg/smt_bom.py)。只读本地值和合并区域，不运行宏、公式或外链。公式取保存的缓存，错误值或无缓存的公式会阻止导入选区。数值按原值显示，日期、补零等显示格式不复刻，料号请核对前导零。文件限 16 MB，解压限 32 MB，每张可见表预览上限为 5000 行、256 列和 15 万格。
-2. [导入窗口](../src/xytd_cam/ui/smt_bom_dialog.py)优先选中能识别物料表头的工作表，跳过空表与隐藏表。按位号、名称、数量、封装、料号等字段定位，遇到空行、备注或发行记录等结束。可切换工作表，拖动框选含表头的矩形，或点「自动识别」恢复。核对隐藏行列、空位号、替代料和选区外的内容。选区不能切开合并区域。表尾识别出的工艺备注默认附在表下，可关闭。原有替代料行和数量原样保留，不相加。
+2. [导入窗口](../src/xytd_cam/ui/tools/smt_bom_dialog.py)优先选中能识别物料表头的工作表，跳过空表与隐藏表。按位号、名称、数量、封装、料号等字段定位，遇到空行、备注或发行记录等结束。可切换工作表，拖动框选含表头的矩形，或点「自动识别」恢复。核对隐藏行列、空位号、替代料和选区外的内容。选区不能切开合并区域。表尾识别出的工艺备注默认附在表下，可关闭。原有替代料行和数量原样保留，不相加。
 3. 确认后锁定本任务的标准图框。Excel 有变动时重新导入。已生成后换表或移除需重新生成。只在当前料号和 Step 的工作台会话内保留选区快照，成功交付、重新开始或退出后清除。前端提供三段模式切换「无 BOM / 导入 Excel / 上方留白」；要在 CAD 手工贴表，改选「上方留白」并在下拉框选择「预留 30%」至「预留 70%」（步长 10%，默认 40%）的净空高度。
 4. [表格排版](../src/xytd_cam/modules/makedwg/smt_bom.py)按列宽、合并区域和换行计算行高，单页硬上限为最多 `64` 行、`32` 列且总字符数 `<= 30000`。表格在上方居中，至少占净空宽度的 85%，不足部分均分到各列，宽表最多用满净空。超出上限或单页放不下时提示缩小选区或分表，不自动分页。
 5. 带框时先扣除上方 BOM 或手动预留区及右侧工艺区，按左侧剩余纸面宽高试排正反面，自动选择上下排或左右排。模型空间产品保持 1:1。自动列间距取单元平均宽度的 6%，行间距取平均高度的 16%，不再拉开两面填满图框。手动指定的间距和列数优先。无框沿用原排版。右侧工艺说明与产品区垂直居中，五行统一使用 25 mm 模板行高，空间不足时缩小行距，保留两组说明之间的间隔。

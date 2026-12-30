@@ -13,17 +13,17 @@ from PyQt5 import sip
 from PyQt5.QtCore import QPoint, QRect, Qt
 from PyQt5.QtTest import QTest
 
-from xytd_cam.ui import liquid_theme
+from xytd_cam.ui.theme import liquid_theme
 from xytd_cam.contracts import LayerMeta, OutputDrlContext, OutputDrlResult
-from xytd_cam.ui.output_drl_window import OutputDrlWindow
-from xytd_cam.ui.tokens import MOTION, THEME_DARK, THEME_LIGHT
-from xytd_cam.ui.tool_skeleton_dialog import align_dialog_to_skeleton
-from xytd_cam.ui.window_utils import ensure_qt_app
+from xytd_cam.ui.tools.output_drl_window import OutputDrlWindow
+from xytd_cam.ui.theme.tokens import MOTION, THEME_DARK, THEME_LIGHT
+from xytd_cam.ui.dock.tool_skeleton_dialog import align_dialog_to_skeleton
+from xytd_cam.ui.widgets.window_utils import ensure_qt_app
 from tests.temp_paths import temp_dir
 
 _ID = "复核编号 20261228-095300-abcdef012345"
 _STOP = "【确认异常】图层 f01，T02 孔位错误\n删除重孔可能已修改工单，未回滚。\n" + _ID
-_CONFIRM = "xytd_cam.ui.output_drl_window.show_confirm_dialog"
+_CONFIRM = "xytd_cam.ui.tools.output_drl_window.show_confirm_dialog"
 
 
 class OutputDrlRetryTests(unittest.TestCase):
@@ -42,9 +42,9 @@ class OutputDrlRetryTests(unittest.TestCase):
         return OutputDrlContext(job, step, steps, (LayerMeta("f01", "board", "drill"),), str(self.root))
 
     def setUp(self):
-        self.enterContext(patch("xytd_cam.ui.base_dialog.bring_to_front"))
-        self.enterContext(patch("xytd_cam.ui.base_dialog.apply_win10_window_chrome"))
-        self.review = self.enterContext(patch("xytd_cam.ui.drl_review_dialog.show_drl_review"))
+        self.enterContext(patch("xytd_cam.ui.widgets.base_dialog.bring_to_front"))
+        self.enterContext(patch("xytd_cam.ui.widgets.base_dialog.apply_win10_window_chrome"))
+        self.review = self.enterContext(patch("xytd_cam.ui.widgets.drl_review_dialog.show_drl_review"))
         self.service = Mock(spec=["load_context", "run", "run_confirmed_drill"])
         self.service.load_context.return_value = self.context()
         self.success = OutputDrlResult(True, str(self.root), ("f01.drl",), "【核验通过】")

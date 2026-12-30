@@ -9,20 +9,20 @@ from datetime import datetime
 from pathlib import Path
 from unittest.mock import patch
 from xytd_cam.core.logging_utils import setup_logging
-from xytd_cam.ui.add_mark_smt_window import AddMarkSmtWindow
-from xytd_cam.ui.align_frame_window import AlignFrameWindow, format_spec_preview
-from xytd_cam.ui.base_dialog import BaseToolDialog, build_error_dialog, resolve_log_dir
+from xytd_cam.ui.tools.add_mark_smt_window import AddMarkSmtWindow
+from xytd_cam.ui.tools.align_frame_window import AlignFrameWindow, format_spec_preview
+from xytd_cam.ui.widgets.base_dialog import BaseToolDialog, build_error_dialog, resolve_log_dir
 from xytd_cam.contracts import (
     GoldAreaContext, GoldAreaRequest, GoldAreaResult, LayerMeta,
 )
 from PyQt5.QtWidgets import QLabel
-from xytd_cam.ui.gold_area_window import GoldAreaWindow
-from xytd_cam.ui.preview import (
+from xytd_cam.ui.tools.gold_area_window import GoldAreaWindow
+from xytd_cam.ui.previews.preview import (
     _PreviewAddMarkSmtService, _PreviewAlignFrameService, _PreviewGoldAreaService,
     _PreviewStretchEdgeService,
 )
-from xytd_cam.ui.stretch_edge_window import StretchEdgeWindow
-from xytd_cam.ui.tokens import module_version
+from xytd_cam.ui.tools.stretch_edge_window import StretchEdgeWindow
+from xytd_cam.ui.theme.tokens import module_version
 from tests.temp_paths import temp_dir
 
 
@@ -231,7 +231,7 @@ class _SmokeCamTools:
         message = "未收到回执，进度 50%\n请核对输出文件。"
         with temp_dir() as tmp, patch.dict(os.environ, {"XYTD_LOG_DIR": tmp}), \
                 patch.object(logger, "handlers", []), patch.object(logger, "level", logging.NOTSET), \
-                patch("xytd_cam.ui.base_dialog.open_in_explorer") as open_dir:
+                patch("xytd_cam.ui.widgets.base_dialog.open_in_explorer") as open_dir:
             setup_logging()
             path = Path(tmp) / datetime.now().strftime("xytd_cam_%Y%m%d.log")
 
@@ -242,7 +242,7 @@ class _SmokeCamTools:
                 box.accept()
                 return box.result()
 
-            with patch("xytd_cam.ui.base_dialog._ErrorDialog.exec_", check_dialog):
+            with patch("xytd_cam.ui.widgets.base_dialog._ErrorDialog.exec_", check_dialog):
                 self.assertEqual(tool.show_error("导出失败", message), 1)
             text = path.read_text(encoding="utf-8")
             self.assertIn("ERROR", text)

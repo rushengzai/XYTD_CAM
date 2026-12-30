@@ -101,7 +101,7 @@ class GeometryChecks(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.root = cls.enterClassContext(layout.isolated_prefs())
-        from xytd_cam.ui.window_utils import ensure_qt_app
+        from xytd_cam.ui.widgets.window_utils import ensure_qt_app
 
         cls.app = ensure_qt_app()
 
@@ -192,7 +192,7 @@ class GeometryChecks(unittest.TestCase):
             self.assertFalse(QImage(filename).isNull())
 
     def test_contrast_is_classified_before_rounding_on_each_background(self):
-        from xytd_cam.ui.tokens import COLORS
+        from xytd_cam.ui.theme.tokens import COLORS
 
         def ratio(foreground, background):
             if foreground == COLORS.text_muted and background == COLORS.bg_subtle:
@@ -219,7 +219,7 @@ class GeometryChecks(unittest.TestCase):
         self.assertEqual(len(set(report["screenshots"])), 4)
 
     def test_all_tools_cover_every_preview_window(self):
-        from xytd_cam.ui.dock_window import _WINDOW_FACTORY_SPECS
+        from xytd_cam.ui.dock.dock_window import _WINDOW_FACTORY_SPECS
 
         with patch.object(layout, "_preview_window", wraps=layout._preview_window) as preview:
             code, report = invoke("--tools", "all", "--themes", "light", "--viewports", "1600x900")

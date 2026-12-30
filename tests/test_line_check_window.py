@@ -10,9 +10,9 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from xytd_cam.contracts import (
     LineCheckContext, LineCheckLocateResult, LineCheckPlace, LineCheckResult, LineFinding,
 )
-from xytd_cam.ui.line_check_window import LineCheckWindow
-from xytd_cam.ui.tokens import COLORS
-from xytd_cam.ui.window_utils import ensure_qt_app
+from xytd_cam.ui.tools.line_check_window import LineCheckWindow
+from xytd_cam.ui.theme.tokens import COLORS
+from xytd_cam.ui.widgets.window_utils import ensure_qt_app
 
 
 class LineCheckOwnershipTests(unittest.TestCase):
@@ -25,7 +25,7 @@ class LineCheckOwnershipTests(unittest.TestCase):
         self.ctx = LineCheckContext("job", "edit", ("edit", "orig"), ("gtl",))
         self.service.locate.return_value = LineCheckLocateResult(True, "已选中")
         # 在测试线程中同步执行关窗任务，使断言不依赖后台线程调度。
-        thread_patch = patch("xytd_cam.ui.line_check_window.LineCleanupThread")
+        thread_patch = patch("xytd_cam.ui.tools.line_check_window.LineCleanupThread")
         worker = thread_patch.start()
         self.addCleanup(thread_patch.stop)
         worker.side_effect = lambda **opts: Mock(start=opts["target"])

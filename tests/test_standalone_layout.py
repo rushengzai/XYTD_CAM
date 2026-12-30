@@ -14,11 +14,11 @@ from PyQt5.QtCore import QObject, QPoint, QRect, Qt, pyqtSignal
 from PyQt5.QtTest import QTest
 from PyQt5.QtWidgets import QApplication, QScrollArea, QWidget
 
-from xytd_cam.ui.installer_window import InstallerWindow, _InstallWorker
-from xytd_cam.ui.preview import _PreviewInstallerService, _PreviewRecorderService
-from xytd_cam.ui.recorder_window import RecorderWindow
-from xytd_cam.ui.tokens import MOTION
-from xytd_cam.ui.window_utils import ensure_qt_app
+from xytd_cam.ui.apps.installer_window import InstallerWindow, _InstallWorker
+from xytd_cam.ui.previews.preview import _PreviewInstallerService, _PreviewRecorderService
+from xytd_cam.ui.apps.recorder_window import RecorderWindow
+from xytd_cam.ui.theme.tokens import MOTION
+from xytd_cam.ui.widgets.window_utils import ensure_qt_app
 
 
 class _Screen(QObject):
@@ -60,10 +60,10 @@ class StandaloneLayoutTests(unittest.TestCase):
         with (patch.object(QWidget, "screen", return_value=target),
               patch.object(QApplication, "primaryScreen", return_value=primary),
               patch.object(QApplication, "screenAt", side_effect=lambda p: target if area.contains(p) else primary),
-              patch("xytd_cam.ui.base_dialog.bring_to_front"),
-              patch("xytd_cam.ui.base_dialog.apply_win10_window_chrome"),
-              patch("xytd_cam.ui.installer_window.is_verified_upgrade", return_value=False),
-              patch("xytd_cam.ui.recorder_window.show_confirm_dialog", return_value=True)):
+              patch("xytd_cam.ui.widgets.base_dialog.bring_to_front"),
+              patch("xytd_cam.ui.widgets.base_dialog.apply_win10_window_chrome"),
+              patch("xytd_cam.ui.apps.installer_window.is_verified_upgrade", return_value=False),
+              patch("xytd_cam.ui.apps.recorder_window.show_confirm_dialog", return_value=True)):
             cls = InstallerWindow if isinstance(service, _PreviewInstallerService) else RecorderWindow
             window = cls(service)
             try:

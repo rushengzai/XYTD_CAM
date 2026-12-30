@@ -21,19 +21,19 @@ from xytd_cam.contracts import (
     OutputGerberContext,
     SlotTool,
 )
-from xytd_cam.ui.drill_resize_rows import _ResizePreviewRow, _ToolCheckBox
-from xytd_cam.ui.layer_controls import (
+from xytd_cam.ui.tools.drill_resize_rows import _ResizePreviewRow, _ToolCheckBox
+from xytd_cam.ui.widgets.layer_controls import (
     LayerSelectCard,
     LayerSelectRow,
     _VirtualLayerListView,
     _VirtualRowProxy,
 )
-from xytd_cam.ui.liquid_theme import get_theme_manager
-from xytd_cam.ui.output_drl_window import OutputDrlWindow
-from xytd_cam.ui.output_gerber_window import OutputGerberWindow
-from xytd_cam.ui.theme_palette import PRESET_TITANIUM, THEME_DARK, THEME_LIGHT, ThemeSpec
-from xytd_cam.ui.tokens import get_active_theme_spec
-from xytd_cam.ui.window_utils import ensure_qt_app
+from xytd_cam.ui.theme.liquid_theme import get_theme_manager
+from xytd_cam.ui.tools.output_drl_window import OutputDrlWindow
+from xytd_cam.ui.tools.output_gerber_window import OutputGerberWindow
+from xytd_cam.ui.theme.theme_palette import PRESET_TITANIUM, THEME_DARK, THEME_LIGHT, ThemeSpec
+from xytd_cam.ui.theme.tokens import get_active_theme_spec
+from xytd_cam.ui.widgets.window_utils import ensure_qt_app
 from tests.temp_paths import temp_dir
 
 
@@ -239,7 +239,7 @@ class Phase4VirtualListTests(unittest.TestCase):
         layers = _make_layers(40, layer_type="signal", prefix="sig")
         ctx = OutputGerberContext("JOBG", "edit", ("edit",), layers, "", "JOBG-")
         win = self._track(OutputGerberWindow(Mock(), ctx))
-        with patch("xytd_cam.ui.output_gerber_layout.repolish") as repolish_mock:
+        with patch("xytd_cam.ui.tools.output_gerber_layout.repolish") as repolish_mock:
             win._select_board_layers()
             win._clear_selection()
             self.assertEqual(repolish_mock.call_count, 0)

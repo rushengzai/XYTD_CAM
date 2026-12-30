@@ -14,10 +14,10 @@ from PyQt5.QtTest import QTest
 
 from xytd_cam.core.job_scope import JobChoiceRequired
 from xytd_cam.core.rpc_bridge import RpcServiceProxy
-from xytd_cam.ui.dock_job_picker import JobPickerDialog
-from xytd_cam.ui.dock_window import DockWindow
-from xytd_cam.ui.preview import _PreviewDockService
-from xytd_cam.ui.window_utils import ensure_qt_app
+from xytd_cam.ui.dock.dock_job_picker import JobPickerDialog
+from xytd_cam.ui.dock.dock_window import DockWindow
+from xytd_cam.ui.previews.preview import _PreviewDockService
+from xytd_cam.ui.widgets.window_utils import ensure_qt_app
 
 
 class _Proxy(RpcServiceProxy):
@@ -60,7 +60,7 @@ class JobPickerTests(unittest.TestCase):
         dock_service = _PreviewDockService()
         self.factory = dock_service.create_tool_service = Mock(return_value=self.service)
         self.dock = DockWindow(dock_service, preview_mode=True)
-        self.report = self.enterContext(patch("xytd_cam.ui.dock_status.record"))
+        self.report = self.enterContext(patch("xytd_cam.ui.dock.dock_status.record"))
 
     def tearDown(self):
         self.dock.close()

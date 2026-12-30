@@ -14,20 +14,20 @@ from PyQt5.QtCore import QRect, Qt
 from PyQt5.QtTest import QTest
 from PyQt5.QtWidgets import QApplication, QPlainTextEdit
 
-from xytd_cam.ui import liquid_theme
-from xytd_cam.ui.base_dialog import _ErrorDialog
+from xytd_cam.ui.theme import liquid_theme
+from xytd_cam.ui.widgets.base_dialog import _ErrorDialog
 from xytd_cam.contracts import LayerMeta, OutputDrlContext, OutputDrlResult
-from xytd_cam.ui.diagnostic_center import DiagnosticCenter
-from xytd_cam.ui.drl_review_dialog import DrlReviewDialog
-from xytd_cam.ui.output_drl_window import OutputDrlWindow
-from xytd_cam.ui.tokens import COLORS, THEME_DARK, THEME_LIGHT
-from xytd_cam.ui.window_utils import ensure_qt_app
+from xytd_cam.ui.widgets.diagnostic_center import DiagnosticCenter
+from xytd_cam.ui.widgets.drl_review_dialog import DrlReviewDialog
+from xytd_cam.ui.tools.output_drl_window import OutputDrlWindow
+from xytd_cam.ui.theme.tokens import COLORS, THEME_DARK, THEME_LIGHT
+from xytd_cam.ui.widgets.window_utils import ensure_qt_app
 from tests.temp_paths import temp_dir
 
 _OLD = "20261227-234500-abcdef012347"
 _NEW = "20261228-012300-1234567890ab"
 _MESSAGE = "【确认异常】图层 f01，T02 槽孔缺失\n复核编号 " + _OLD
-_DIALOG = "xytd_cam.ui.drl_review_dialog."
+_DIALOG = "xytd_cam.ui.widgets.drl_review_dialog."
 
 
 class DrlReviewDialogTests(unittest.TestCase):
@@ -45,8 +45,8 @@ class DrlReviewDialogTests(unittest.TestCase):
                                      XYTD_EXPORT_STATE_PATH=str(self.root / "export.json"),
                                      XYTD_LOG_DIR=str(self.root)))
         self.explorer = self.enterContext(patch(_DIALOG + "open_in_explorer"))
-        self.enterContext(patch("xytd_cam.ui.base_dialog.bring_to_front"))
-        self.enterContext(patch("xytd_cam.ui.base_dialog.apply_win10_window_chrome"))
+        self.enterContext(patch("xytd_cam.ui.widgets.base_dialog.bring_to_front"))
+        self.enterContext(patch("xytd_cam.ui.widgets.base_dialog.apply_win10_window_chrome"))
         self.local = SimpleNamespace(**{
             method: self.enterContext(patch("xytd_cam.modules.drl.review." + method, autospec=True))
             for method in ("list_reviews", "load_review", "review_directory")
@@ -200,7 +200,7 @@ class DrlReviewDialogTests(unittest.TestCase):
         self.assertEqual(box.banner.level, "warn")
 
     def test_diagnostic_center_also_offers_reviews_without_a_genesis_context(self):
-        self.enterContext(patch("xytd_cam.ui.diagnostic_center.history", return_value=[]))
+        self.enterContext(patch("xytd_cam.ui.widgets.diagnostic_center.history", return_value=[]))
         center = self.track(DiagnosticCenter())
         center.resize(center.minimumSize())
         self.app.processEvents()
@@ -261,7 +261,7 @@ class DrlReviewDialogTests(unittest.TestCase):
         window._toggle_select("f01")  # 本例需要明确手选，便于刷新后复测回执。
         window.dir_card.path_input.setText(str(self.root))
         report = {"saved": True, "id": "DRL-001"}
-        diagnostic = self.enterContext(patch("xytd_cam.ui.diagnostic_center.dialog_report", return_value=report))
+        diagnostic = self.enterContext(patch("xytd_cam.ui.widgets.diagnostic_center.dialog_report", return_value=report))
         execute = Mock(return_value=1)
         self.enterContext(patch.object(_ErrorDialog, "exec_", lambda dialog: execute(dialog)))
         show = self.enterContext(patch(_DIALOG + "show_drl_review"))
@@ -302,7 +302,7 @@ class DrlReviewDialogTests(unittest.TestCase):
                 show.assert_called_once_with(dialog, text)
                 dialog.btn_copy.click()
                 copy.assert_called_once_with("导出失败\n" + text)
-            with patch("xytd_cam.ui.diagnostic_center.export_feedback", return_value=("", None)) as export:
+            with patch("xytd_cam.ui.widgets.diagnostic_center.export_feedback", return_value=("", None)) as export:
                 dialog.btn_export.click()
                 export.assert_called_once_with(dialog, report)
             self.assertTrue(dialog.isVisible())

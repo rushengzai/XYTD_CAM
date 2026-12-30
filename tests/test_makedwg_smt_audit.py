@@ -13,9 +13,9 @@ from xytd_cam.modules.makedwg.rules import smt_process_key
 from xytd_cam.modules.makedwg import MakeDwgService
 from xytd_cam.modules.makedwg.publish import canvas_digest, drawing_digest
 from xytd_cam.contracts import LayerMeta, MakeDwgContext, MakeDwgExportRequest
-from xytd_cam.ui.makedwg_smt_window import MakeDwgSmtWindow
-from xytd_cam.ui.makedwg_window import MakeDwgWindow
-from xytd_cam.ui.window_utils import ensure_qt_app
+from xytd_cam.ui.tools.makedwg_smt_window import MakeDwgSmtWindow
+from xytd_cam.ui.tools.makedwg_window import MakeDwgWindow
+from xytd_cam.ui.widgets.window_utils import ensure_qt_app
 from tests.temp_paths import temp_dir
 
 
@@ -201,7 +201,7 @@ class MakeDwgSmtAuditRegressionTests(unittest.TestCase):
                     pass
 
             try:
-                with patch("xytd_cam.ui.makedwg_panels.LayerRulesDialog", _FakeRulesDialog):
+                with patch("xytd_cam.ui.tools.makedwg_panels.LayerRulesDialog", _FakeRulesDialog):
                     dwg_win._open_rules()
                 self.assertNotIn("edit-smt-silk", seen)
                 self.assertNotIn("edit-smt-paste", seen)

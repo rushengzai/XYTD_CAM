@@ -76,15 +76,15 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         directory = _prepare_gui_runtime()
         if directory is not None:
             scope.enter_context(directory)
-        from xytd_cam.ui.installer_window import InstallerWindow
+        from xytd_cam.ui.apps.installer_window import InstallerWindow
 
         if args.preview:
             try:
-                from xytd_cam.ui.preview import _PreviewInstallerService
+                from xytd_cam.ui.previews.preview import _PreviewInstallerService
             except ModuleNotFoundError as exc:
-                if not (exc.name or "").startswith("xytd_cam.ui.preview"):
+                if not (exc.name or "").startswith("xytd_cam.ui.previews"):
                     raise
-                from xytd_cam.ui.window_utils import show_error_dialog
+                from xytd_cam.ui.widgets.window_utils import show_error_dialog
 
                 show_error_dialog("离线预览不可用", "当前生产版本不包含离线预览模块，请在源码环境运行预览。")
                 return 1

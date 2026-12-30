@@ -5,9 +5,9 @@ from __future__ import annotations
 from dataclasses import replace
 from unittest import mock
 from unittest.mock import patch
-from xytd_cam.ui.line_check_window import LineCheckWindow
-from xytd_cam.ui.preview import _PreviewLineCheckService
-from xytd_cam.ui.tokens import module_version
+from xytd_cam.ui.tools.line_check_window import LineCheckWindow
+from xytd_cam.ui.previews.preview import _PreviewLineCheckService
+from xytd_cam.ui.theme.tokens import module_version
 
 
 class _SmokeLineCheck:
@@ -41,8 +41,8 @@ class _SmokeLineCheck:
 
     def test_line_check_finding_popup_uses_theme_surface(self):
         from PyQt5.QtGui import QColor
-        from xytd_cam.ui.liquid_theme import get_theme_manager
-        from xytd_cam.ui.tokens import COLORS, THEME_DARK, THEME_LIGHT
+        from xytd_cam.ui.theme.liquid_theme import get_theme_manager
+        from xytd_cam.ui.theme.tokens import COLORS, THEME_DARK, THEME_LIGHT
 
         dlg = self._track(LineCheckWindow(_PreviewLineCheckService())).dialog
         dlg.show()
@@ -120,7 +120,7 @@ class _SmokeLineCheck:
     def test_line_check_timing_for_both_tools_and_failures(self):
         from xytd_cam.contracts import LineCheckResult
 
-        module = "xytd_cam.ui.line_check_window"
+        module = "xytd_cam.ui.tools.line_check_window"
         for origin, status in ((False, "ok"), (True, "ok"), (False, "failed"), (True, "error")):
             with self.subTest(origin=origin, status=status):
                 service = _PreviewLineCheckService()

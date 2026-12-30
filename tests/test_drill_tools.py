@@ -38,7 +38,7 @@ else:
 def setUpModule():
     # 汇总运行时保留应用引用，避免各窗口用例之间销毁主题管理器。
     global _app
-    from xytd_cam.ui.window_utils import ensure_qt_app
+    from xytd_cam.ui.widgets.window_utils import ensure_qt_app
     _app = ensure_qt_app()
 
 

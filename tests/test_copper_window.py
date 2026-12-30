@@ -14,12 +14,12 @@ from PyQt5.QtCore import Qt
 from PyQt5.QtWidgets import QCheckBox, QDoubleSpinBox, QFrame, QLineEdit, QMessageBox, QPushButton
 
 from xytd_cam.modules.copper.common import TOOL_DEFS
-from xytd_cam.ui.base_dialog import LayerSelectCard, SegmentedControl, ToggleOptionRow
+from xytd_cam.ui.widgets.base_dialog import LayerSelectCard, SegmentedControl, ToggleOptionRow
 from xytd_cam.contracts import COPPER_TOOLS, CopperContext, CopperRequest, CopperResult, LayerMeta
-from xytd_cam.ui.copper_script_window import COPPER_WINDOW_DEFS, CopperScriptWindow
-from xytd_cam.ui.liquid_theme import get_theme_manager
-from xytd_cam.ui.tokens import THEME_DARK, THEME_LIGHT, get_active_theme
-from xytd_cam.ui.window_utils import ensure_qt_app
+from xytd_cam.ui.tools.copper_script_window import COPPER_WINDOW_DEFS, CopperScriptWindow
+from xytd_cam.ui.theme.liquid_theme import get_theme_manager
+from xytd_cam.ui.theme.tokens import THEME_DARK, THEME_LIGHT, get_active_theme
+from xytd_cam.ui.widgets.window_utils import ensure_qt_app
 
 
 def _make_context(

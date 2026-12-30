@@ -93,7 +93,7 @@ class DrillTableRegressionTests(CheckedCase):
 class DrillResizeTests(CheckedCase):
     def test_resize_window_and_service_share_compensation_and_readback(self):
         import xytd_cam.modules.drill.table as drill_table
-        from xytd_cam.ui import drill_resize_cards, drill_resize_rows, drill_resize_window
+        from xytd_cam.ui.tools import drill_resize_cards, drill_resize_rows, drill_resize_window
 
         self.assertIs(drill_resize_window.plan_compensation, plan_compensation)
         self.assertIs(drill_resize_window.select_safe, select_safe)

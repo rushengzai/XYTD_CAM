@@ -1,6 +1,6 @@
 # 行为规格卡：计算金面积（Gold Area）
 
-2026-12-27 核对开发树[面积服务](../src/xytd_cam/modules/gold_area.py)、[空备份保护](../src/xytd_cam/modules/gold_area.py)和[窗口](../src/xytd_cam/ui/gold_area_window.py)。当前版本见[工具清单](../README.md#工具清单)。第 8 节分别列出冻结 V3.46 与隔离源码补丁的验证范围。
+2026-12-27 核对开发树[面积服务](../src/xytd_cam/modules/gold_area.py)、[空备份保护](../src/xytd_cam/modules/gold_area.py)和[窗口](../src/xytd_cam/ui/tools/gold_area_window.py)。当前版本见[工具清单](../README.md#工具清单)。第 8 节分别列出冻结 V3.46 与隔离源码补丁的验证范围。
 
 - **需求来源**：
   - 原始：`C:\Users\Administrator\Desktop\算金面积`（2026-12-13 09:58，JOB=`2s41170a0-s`、`STEP=pnl`）。

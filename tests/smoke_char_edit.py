@@ -2,17 +2,17 @@
 
 from __future__ import annotations
 
-from xytd_cam.ui.base_dialog import SegmentedControl
-from xytd_cam.ui.char_edit_window import CharEditWindow
+from xytd_cam.ui.widgets.base_dialog import SegmentedControl
+from xytd_cam.ui.tools.char_edit_window import CharEditWindow
 from xytd_cam.contracts import CharEditContext, CharEditRequest, CharEditResult, LayerMeta
-from xytd_cam.ui.tokens import module_version
+from xytd_cam.ui.theme.tokens import module_version
 
 
 class _SmokeCharEdit:
     def test_char_edit_compact_layout_and_refresh(self):
         from PyQt5.QtWidgets import QApplication, QLabel, QPushButton
-        from xytd_cam.ui.liquid_theme import get_theme_manager
-        from xytd_cam.ui.tokens import THEME_DARK, THEME_LIGHT
+        from xytd_cam.ui.theme.liquid_theme import get_theme_manager
+        from xytd_cam.ui.theme.tokens import THEME_DARK, THEME_LIGHT
 
         class _ContextService:
             def load_context(self, step=None):
@@ -121,9 +121,9 @@ class _SmokeCharEdit:
 
     def test_char_edit_window_selection_bar_and_dual_theme(self):
         from PyQt5.QtWidgets import QApplication, QRadioButton, QSizePolicy
-        from xytd_cam.ui.char_edit_window import _SelectionBar
-        from xytd_cam.ui.liquid_theme import get_theme_manager
-        from xytd_cam.ui.tokens import THEME_DARK, THEME_LIGHT
+        from xytd_cam.ui.tools.char_edit_window import _SelectionBar
+        from xytd_cam.ui.theme.liquid_theme import get_theme_manager
+        from xytd_cam.ui.theme.tokens import THEME_DARK, THEME_LIGHT
 
         captured = []
         responses = [

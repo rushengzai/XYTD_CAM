@@ -17,11 +17,11 @@ from PyQt5.QtTest import QSignalSpy
 
 from xytd_cam.core.step_naming import SerialPrefsWriter, load_dock_prefs
 from xytd_cam.contracts import LineCheckContext
-from xytd_cam.ui.dock_window import DockWindow
-from xytd_cam.ui.liquid_theme import get_theme_manager, save_dock_prefs
-from xytd_cam.ui.preview import _PreviewDockService
-from xytd_cam.ui.tokens import THEME_LIGHT
-from xytd_cam.ui.window_utils import ensure_qt_app
+from xytd_cam.ui.dock.dock_window import DockWindow
+from xytd_cam.ui.theme.liquid_theme import get_theme_manager, save_dock_prefs
+from xytd_cam.ui.previews.preview import _PreviewDockService
+from xytd_cam.ui.theme.tokens import THEME_LIGHT
+from xytd_cam.ui.widgets.window_utils import ensure_qt_app
 from tests.temp_paths import temp_dir
 
 
@@ -148,7 +148,7 @@ class DockPrefsDebounceAndLineCheckRpcTests(unittest.TestCase):
             save_dock_prefs(payload)
             done.set()
 
-        with mock.patch("xytd_cam.ui.dock_window._save_dock_prefs", side_effect=spy_save):
+        with mock.patch("xytd_cam.ui.dock.dock_window._save_dock_prefs", side_effect=spy_save):
             dock = self._track(DockWindow(_PreviewDockService(), preview_mode=False))
             dock._poll_timer.stop()
             self.assertTrue(dock._prefs_timer.isSingleShot())
@@ -192,7 +192,7 @@ class DockPrefsDebounceAndLineCheckRpcTests(unittest.TestCase):
             writer_threads.append(threading.get_ident())
             save_dock_prefs(payload)
 
-        with mock.patch("xytd_cam.ui.dock_window._save_dock_prefs", side_effect=spy_save):
+        with mock.patch("xytd_cam.ui.dock.dock_window._save_dock_prefs", side_effect=spy_save):
             dock = self._track(DockWindow(_PreviewDockService(), preview_mode=False))
             dock._poll_timer.stop()
 
@@ -240,7 +240,7 @@ class DockPrefsDebounceAndLineCheckRpcTests(unittest.TestCase):
                 with lock:
                     active -= 1
 
-        with mock.patch("xytd_cam.ui.dock_window._save_dock_prefs", side_effect=controlled_save):
+        with mock.patch("xytd_cam.ui.dock.dock_window._save_dock_prefs", side_effect=controlled_save):
             dock = self._track(DockWindow(_PreviewDockService(), preview_mode=False))
             dock._poll_timer.stop()
 

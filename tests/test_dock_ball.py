@@ -8,12 +8,12 @@ from PyQt5.QtGui import QMouseEvent
 from PyQt5.QtWidgets import QApplication, QDialog
 
 from xytd_cam.contracts import GenesisConnectionStatus
-from xytd_cam.ui.dock_ball import BALL_DIAMETER, HOVER_OPACITY, IDLE_OPACITY
-from xytd_cam.ui.dock_window import DockWindow
-from xytd_cam.ui.liquid_theme import get_theme_manager
-from xytd_cam.ui.preview import _PreviewDockService
-from xytd_cam.ui.tokens import THEME_DARK, THEME_LIGHT
-from xytd_cam.ui.window_utils import ensure_qt_app
+from xytd_cam.ui.dock.dock_ball import BALL_DIAMETER, HOVER_OPACITY, IDLE_OPACITY
+from xytd_cam.ui.dock.dock_window import DockWindow
+from xytd_cam.ui.theme.liquid_theme import get_theme_manager
+from xytd_cam.ui.previews.preview import _PreviewDockService
+from xytd_cam.ui.theme.tokens import THEME_DARK, THEME_LIGHT
+from xytd_cam.ui.widgets.window_utils import ensure_qt_app
 
 
 class _FakeScreen:
@@ -74,9 +74,9 @@ class DockFloatingBallTests(unittest.TestCase):
             mock.patch.object(QApplication, "screens", return_value=screens),
             mock.patch.object(QApplication, "primaryScreen", return_value=primary),
             mock.patch.object(QApplication, "screenAt", side_effect=screen_at),
-            mock.patch("xytd_cam.ui.dock_window.bring_to_front"),
-            mock.patch("xytd_cam.ui.dock_status.bring_to_front"),
-            mock.patch("xytd_cam.ui.dock_status.set_window_topmost"),
+            mock.patch("xytd_cam.ui.dock.dock_window.bring_to_front"),
+            mock.patch("xytd_cam.ui.dock.dock_status.bring_to_front"),
+            mock.patch("xytd_cam.ui.dock.dock_status.set_window_topmost"),
         ):
             # 第二次在副屏下部松手，此时旧窗口中心已落到屏外。
             for y in (40, 400):
@@ -144,7 +144,7 @@ class DockFloatingBallTests(unittest.TestCase):
             self.assertFalse(self._app.quitOnLastWindowClosed())
 
             # 悬停变实心，移出恢复 75% 半透明（减动效直达方便断言）
-            with mock.patch("xytd_cam.ui.window_effects.is_reduced_motion_enabled", return_value=True):
+            with mock.patch("xytd_cam.ui.theme.window_effects.is_reduced_motion_enabled", return_value=True):
                 QApplication.sendEvent(ball, QEvent(QEvent.Enter))
                 self.assertAlmostEqual(ball.windowOpacity(), HOVER_OPACITY, places=2)
                 QApplication.sendEvent(ball, QEvent(QEvent.Leave))

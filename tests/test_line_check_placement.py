@@ -11,12 +11,12 @@ from PyQt5.QtCore import QPoint, QRect, QSize
 from PyQt5.QtTest import QTest
 from PyQt5.QtWidgets import QDialog
 
-from xytd_cam.ui.dock_window import DockWindow
-from xytd_cam.ui.line_check_placement import _beside, place_line_dialog
-from xytd_cam.ui.preview import _PreviewDockService
-from xytd_cam.ui.tokens import SPACING
-from xytd_cam.ui.tool_skeleton_dialog import _ToolLoadingSkeletonDialog, align_dialog_to_skeleton
-from xytd_cam.ui.window_utils import ensure_qt_app
+from xytd_cam.ui.dock.dock_window import DockWindow
+from xytd_cam.ui.dock.line_check_placement import _beside, place_line_dialog
+from xytd_cam.ui.previews.preview import _PreviewDockService
+from xytd_cam.ui.theme.tokens import SPACING
+from xytd_cam.ui.dock.tool_skeleton_dialog import _ToolLoadingSkeletonDialog, align_dialog_to_skeleton
+from xytd_cam.ui.widgets.window_utils import ensure_qt_app
 
 
 class LinePlacementTests(unittest.TestCase):
@@ -41,7 +41,7 @@ class LinePlacementTests(unittest.TestCase):
                     center = skeleton.frameGeometry().center()
                     delta = center - main.center()
                     self.assertLessEqual(max(abs(delta.x()), abs(delta.y())), 1)
-                    with patch("xytd_cam.ui.tool_skeleton_dialog.QApplication.screenAt", return_value=screen):
+                    with patch("xytd_cam.ui.dock.tool_skeleton_dialog.QApplication.screenAt", return_value=screen):
                         align_dialog_to_skeleton(dialog, skeleton, dock)
                     frame = dialog.frameGeometry()
                     self.assertEqual(dialog.size(), size)
@@ -120,7 +120,7 @@ class LinePlacementTests(unittest.TestCase):
                     app.processEvents()
                     self.assertTrue(sk.frameGeometry().intersects(dock.frameGeometry()))
                     error = "未收到线检上下文回执（状态码 10004）"
-                    with patch("xytd_cam.ui.dock_status.record", return_value=None) as record:
+                    with patch("xytd_cam.ui.dock.dock_status.record", return_value=None) as record:
                         dock._handle_launch_failure(key, error)
                     self.assertEqual(record.call_args.args[2], error)
                     self.assertIn("悬浮球", dock.feedback_label.text())

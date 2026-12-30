@@ -16,16 +16,16 @@ from PyQt5.QtCore import QEvent, QRect
 from PyQt5.QtGui import QColor
 from PyQt5.QtWidgets import QApplication, QLabel, QVBoxLayout, QWidget
 
-from xytd_cam.ui import window_effects
+from xytd_cam.ui.theme import window_effects
 from xytd_cam.contracts import DockLaunchResult, DockToolItem, GenesisConnectionStatus
-from xytd_cam.ui.dialog_layout import _ContentHeight, _HeaderCard
-from xytd_cam.ui.dock_controls import _ToolCardButton
-from xytd_cam.ui.dock_window import DockWindow
-from xytd_cam.ui.liquid_theme import get_theme_manager
-from xytd_cam.ui.preview import _PreviewDockService
-from xytd_cam.ui.tokens import DARK_COLORS, LIGHT_COLORS, THEME_DARK, THEME_LIGHT
-from xytd_cam.ui.window_effects import CollapsibleReveal
-from xytd_cam.ui.window_utils import ensure_qt_app
+from xytd_cam.ui.widgets.dialog_layout import _ContentHeight, _HeaderCard
+from xytd_cam.ui.dock.dock_controls import _ToolCardButton
+from xytd_cam.ui.dock.dock_window import DockWindow
+from xytd_cam.ui.theme.liquid_theme import get_theme_manager
+from xytd_cam.ui.previews.preview import _PreviewDockService
+from xytd_cam.ui.theme.tokens import DARK_COLORS, LIGHT_COLORS, THEME_DARK, THEME_LIGHT
+from xytd_cam.ui.theme.window_effects import CollapsibleReveal
+from xytd_cam.ui.widgets.window_utils import ensure_qt_app
 
 
 class _FakeScreen:
@@ -134,7 +134,7 @@ class Phase1UiPerfTests(unittest.TestCase):
             dot = dock.status_dot.grab().toImage()
             self.assertEqual(dot.pixelColor(dot.rect().center()), QColor(colors.brand_accent))
 
-        with mock.patch("xytd_cam.ui.dock_status.repolish", wraps=window_effects.repolish) as card_css, \
+        with mock.patch("xytd_cam.ui.dock.dock_status.repolish", wraps=window_effects.repolish) as card_css, \
              mock.patch.object(dock.floating_ball, "set_status", wraps=dock.floating_ball.set_status) as ball_status:
             dock._apply_connection_status(status)
             card_css.assert_called_once_with(dock.status_card, connected=True)
@@ -261,7 +261,7 @@ class Phase1UiPerfTests(unittest.TestCase):
 
         with mock.patch.object(btn, "setStyleSheet", wraps=btn.setStyleSheet) as btn_css, \
              mock.patch.object(btn._name_lbl, "setStyleSheet", wraps=btn._name_lbl.setStyleSheet) as lbl_css, \
-             mock.patch("xytd_cam.ui.window_effects.is_reduced_motion_enabled", return_value=True):
+             mock.patch("xytd_cam.ui.theme.window_effects.is_reduced_motion_enabled", return_value=True):
             QApplication.sendEvent(btn, QEvent(QEvent.Enter))
             self.assertEqual(btn._accent_bar.height(), 20)
             self.assertEqual(btn.property("hovered"), "true")
@@ -290,7 +290,7 @@ class Phase1UiPerfTests(unittest.TestCase):
         win.show()
         self._app.processEvents()
 
-        with mock.patch("xytd_cam.ui.window_effects.is_reduced_motion_enabled", return_value=False):
+        with mock.patch("xytd_cam.ui.theme.window_effects.is_reduced_motion_enabled", return_value=False):
             reveal.set_revealed(True, animate=True)
             self.assertTrue(reveal.is_animating)
             with mock.patch.object(helper, "sync", wraps=helper.sync) as sync_mock:

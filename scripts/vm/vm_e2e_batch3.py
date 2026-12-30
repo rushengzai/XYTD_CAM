@@ -566,15 +566,15 @@ def internal_layers():
         if PyQt5.__file__ is None:
             PyQt5.__file__ = str(qt.parent / "__init__.py")
         from PyQt5 import QtCore
-        from xytd_cam.ui.window_utils import ensure_qt_app
-        from xytd_cam.ui.layer_controls import LayerSelectCard
+        from xytd_cam.ui.widgets.window_utils import ensure_qt_app
+        from xytd_cam.ui.widgets.layer_controls import LayerSelectCard
 
         h.require(Path(QtCore.__file__).resolve().is_relative_to(runtime.resolve()), "非安装版 Qt")
         app = ensure_qt_app()
         names = json.load(sys.stdin)
         if names is None:
             # 极速预览可能早于 180 ms 定时器返回，独立实测同版骨架窗。
-            from xytd_cam.ui.tool_skeleton_dialog import _ToolLoadingSkeletonDialog
+            from xytd_cam.ui.dock.tool_skeleton_dialog import _ToolLoadingSkeletonDialog
 
             skeleton = _ToolLoadingSkeletonDialog("output_gerber", "导出 GBR")
             skeleton.open_modeless()

@@ -210,7 +210,7 @@ class StepSwitchContextTests(unittest.TestCase):
             self.assertEqual(_mode(tool, "load_context"), "strict_existing", tool)
 
     def test_locked_drawing_rejects_local_step_change_before_restoring_progress(self):
-        from xytd_cam.ui.makedwg_progress import _MakedwgProgress
+        from xytd_cam.ui.tools.makedwg_progress import _MakedwgProgress
 
         drawing = create_rpc_service("makedwg_smt", self.bridge, interactive=True)
         drawing._lock_target("alpha", "edit")

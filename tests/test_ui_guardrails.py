@@ -5,6 +5,7 @@ import unittest
 from unittest.mock import patch
 
 from scripts import release_ui_guardrails as guards
+from scripts.check_release import check_ui_structure
 from tests.temp_paths import temp_dir
 
 
@@ -109,7 +110,11 @@ d = "#abc # token-exempt: fake"
         self.write("tools/view.py", "from ..widgets import button")
         self.write("previews/run.py", "import xytd_cam.ui.tools")
         self.assertEqual([], self.strict())
+        self.assertTrue(check_ui_structure(self.root).ok)
         self.write("legacy.py")
+        result = check_ui_structure(self.root)
+        self.assertFalse(result.ok)
+        self.assertIn("legacy.py", result.detail)
         self.assertEqual([], guards.ui_structure_failures(self.root))
         self.write("other.txt")
         errors = "\n".join(self.strict())

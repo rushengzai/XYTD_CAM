@@ -10,7 +10,7 @@ from xytd_cam.core.gateway_client import GatewayClient
 from xytd_cam.core.rpc_bridge import GenesisRpcBridge, RpcError, RpcServiceProxy
 from xytd_cam.modules.dock import DockService
 from xytd_cam.contracts import DockToolItem, GenesisConnectionStatus
-from xytd_cam.ui.tokens import module_version
+from xytd_cam.ui.theme.tokens import module_version
 from tests.temp_paths import temp_dir
 
 
@@ -21,7 +21,7 @@ class DockTests(unittest.TestCase):
         with (
             patch.object(sys, "frozen", True, create=True),
             patch.object(sys, "argv", ["XYTD_Dock", "--preview"]),
-            patch.dict(sys.modules, {"xytd_cam.ui.preview": None}),
+            patch.dict(sys.modules, {"xytd_cam.ui.previews.preview": None}),
             patch.object(app_dock, "show_error_dialog") as report,
         ):
             self.assertEqual(app_dock.main(), 1)
@@ -30,7 +30,7 @@ class DockTests(unittest.TestCase):
     def test_preview_does_not_mask_unrelated_missing_dependency(self):
         from xytd_cam import app_dock
 
-        error = ModuleNotFoundError(name="xytd_cam.ui.tokens")
+        error = ModuleNotFoundError(name="xytd_cam.ui.theme.tokens")
         with (
             patch.object(sys, "argv", ["XYTD_Dock", "--preview"]),
             patch("builtins.__import__", side_effect=error),

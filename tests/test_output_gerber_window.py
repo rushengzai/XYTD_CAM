@@ -8,8 +8,8 @@ from unittest.mock import Mock, patch
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from xytd_cam.contracts import GerberLayerOption, LayerMeta, OutputGerberContext
-from xytd_cam.ui.output_gerber_window import OutputGerberWindow
-from xytd_cam.ui.window_utils import ensure_qt_app
+from xytd_cam.ui.tools.output_gerber_window import OutputGerberWindow
+from xytd_cam.ui.widgets.window_utils import ensure_qt_app
 
 
 class GerberWindowTests(unittest.TestCase):
@@ -20,7 +20,7 @@ class GerberWindowTests(unittest.TestCase):
     def setUp(self):
         self.service = Mock()
         self.ctx = OutputGerberContext("a", "pnl", ("pnl", "orig", "edit"), (LayerMeta("gtl"),), "D:/A/", "A-")
-        remembered = patch("xytd_cam.ui.export_widgets.load_remembered_job_dir", return_value="")
+        remembered = patch("xytd_cam.ui.widgets.export_widgets.load_remembered_job_dir", return_value="")
         remembered.start()
         self.addCleanup(remembered.stop)
         self.win = OutputGerberWindow(self.service, self.ctx)

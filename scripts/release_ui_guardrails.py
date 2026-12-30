@@ -163,7 +163,7 @@ def _cache_failures(root: Path, directory: Path) -> list[str]:
 
 
 def ui_structure_failures(root: Path, *, enforce_subpackages: bool = False) -> list[str]:
-    """阶段 A 允许根目录保留原文件，已建立的子包立即执行依赖约束。"""
+    """检查子包依赖方向，严格模式还要求六个子包齐全且根目录仅保留包入口。"""
     directory = root / _UI
     failures = []
     found = set()

@@ -12,22 +12,22 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PyQt5.QtWidgets import QLabel
 
-from xytd_cam.ui.base_dialog import _ErrorDialog
-from xytd_cam.ui.char_controls import _SAVED_BAR_POS, _SelectionBar
-from xytd_cam.ui.char_edit_window import CharEditWindow
-from xytd_cam.ui.choice_controls import AnimatedSwitch
-from xytd_cam.ui.copper_script_window import CopperScriptWindow
-from xytd_cam.ui.dialog_prompts import ConfirmDialog
-from xytd_cam.ui.dock_window import DockWindow
-from xytd_cam.ui.layer_controls import LayerSelectRow
-from xytd_cam.ui.liquid_theme import (
+from xytd_cam.ui.widgets.base_dialog import _ErrorDialog
+from xytd_cam.ui.tools.char_controls import _SAVED_BAR_POS, _SelectionBar
+from xytd_cam.ui.tools.char_edit_window import CharEditWindow
+from xytd_cam.ui.widgets.choice_controls import AnimatedSwitch
+from xytd_cam.ui.tools.copper_script_window import CopperScriptWindow
+from xytd_cam.ui.widgets.dialog_prompts import ConfirmDialog
+from xytd_cam.ui.dock.dock_window import DockWindow
+from xytd_cam.ui.widgets.layer_controls import LayerSelectRow
+from xytd_cam.ui.theme.liquid_theme import (
     get_theme_manager,
     load_persisted_theme_spec,
     save_persisted_theme_spec,
 )
-from xytd_cam.ui.preview import _PreviewCharEditService, _PreviewCopperScriptService, _PreviewDockService
-from xytd_cam.ui.theme_dialog import ThemeSettingsDialog
-from xytd_cam.ui.theme_palette import (
+from xytd_cam.ui.previews.preview import _PreviewCharEditService, _PreviewCopperScriptService, _PreviewDockService
+from xytd_cam.ui.widgets.theme_dialog import ThemeSettingsDialog
+from xytd_cam.ui.theme.theme_palette import (
     DEFAULT_ACCENT,
     PRESET_CUSTOM,
     PRESET_PINE,
@@ -44,8 +44,8 @@ from xytd_cam.ui.theme_palette import (
     contrast_ratio,
     normalize_theme_spec,
 )
-from xytd_cam.ui.tokens import RADII, Colors, build_app_stylesheet, build_colors_for_spec
-from xytd_cam.ui.window_utils import ensure_qt_app
+from xytd_cam.ui.theme.tokens import RADII, Colors, build_app_stylesheet, build_colors_for_spec
+from xytd_cam.ui.widgets.window_utils import ensure_qt_app
 from tests.temp_paths import temp_dir
 
 

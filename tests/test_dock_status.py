@@ -32,7 +32,7 @@ class DockStatusTests(unittest.TestCase):
 
 
 def _check_target_strip(check, dock, painted):
-    from xytd_cam.ui.tokens import COLORS, FONTS
+    from xytd_cam.ui.theme.tokens import COLORS, FONTS
 
     def strip_color(x):
         image = dock.context_strip.grab().toImage()
@@ -73,12 +73,12 @@ def _check_status():
     from PyQt5.QtWidgets import QApplication, QLabel
 
     from xytd_cam.contracts import GenesisConnectionStatus
-    from xytd_cam.ui.dock_status import _EXPANDED_WIDTH
-    from xytd_cam.ui.dock_window import DockWindow
-    from xytd_cam.ui.liquid_theme import get_theme_manager
-    from xytd_cam.ui.preview import _PreviewDockService
-    from xytd_cam.ui.tokens import APP_VERSION, THEME_DARK, THEME_LIGHT
-    from xytd_cam.ui.window_utils import ensure_qt_app
+    from xytd_cam.ui.dock.dock_status import _EXPANDED_WIDTH
+    from xytd_cam.ui.dock.dock_window import DockWindow
+    from xytd_cam.ui.theme.liquid_theme import get_theme_manager
+    from xytd_cam.ui.previews.preview import _PreviewDockService
+    from xytd_cam.ui.theme.tokens import APP_VERSION, THEME_DARK, THEME_LIGHT
+    from xytd_cam.ui.widgets.window_utils import ensure_qt_app
 
     check = unittest.TestCase()
     # 统一以 1920×1040 可用区换算逻辑尺寸，同时覆盖字号选择与初次布局。
@@ -91,7 +91,7 @@ def _check_status():
         mock.patch.object(QApplication, "primaryScreen", return_value=screen),
         mock.patch.object(DockWindow, "_target_screen", return_value=screen),
         mock.patch.object(DockWindow, "_refresh_connection_async"),
-        mock.patch("xytd_cam.ui.dock_window.bring_to_front"),
+        mock.patch("xytd_cam.ui.dock.dock_window.bring_to_front"),
     ):
         app = ensure_qt_app()
         dock = DockWindow(_PreviewDockService(), preview_mode=True)
@@ -101,7 +101,7 @@ def _check_status():
 
         def painted(label=label):
             app.processEvents()
-            with mock.patch("xytd_cam.ui.dialog_layout.QPainter") as painter:
+            with mock.patch("xytd_cam.ui.widgets.dialog_layout.QPainter") as painter:
                 label.paintEvent(None)
                 return painter.return_value.drawText.call_args.args[-1]
 

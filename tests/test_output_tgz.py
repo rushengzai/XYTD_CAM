@@ -277,7 +277,7 @@ class OutputTgzTests(unittest.TestCase):
                 self.assertEqual(list(self.target.iterdir()), [Path(result.output_file)])
 
     def test_window_defaults_to_save_without_overwrite_switch(self):
-        from xytd_cam.ui.output_tgz_window import OutputTgzWindow
+        from xytd_cam.ui.tools.output_tgz_window import OutputTgzWindow
 
         context = OutputTgzContext("JobX", "Edit", self.posix_dir, "JobX.tgz")
         with patch.dict(os.environ, {"QT_QPA_PLATFORM": "offscreen"}):
@@ -291,7 +291,7 @@ class OutputTgzTests(unittest.TestCase):
             self.assertTrue(dialog.opt_save_first.isEnabled())
 
     def test_success_banner_uses_submitted_save_choice(self):
-        from xytd_cam.ui.output_tgz_window import OutputTgzWindow
+        from xytd_cam.ui.tools.output_tgz_window import OutputTgzWindow
 
         for save in (False, True):
             with self.subTest(save=save):

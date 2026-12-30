@@ -12,13 +12,13 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PyQt5.QtCore import QEvent, QPointF, QRectF, Qt
 from PyQt5.QtWidgets import QApplication, QLabel, QVBoxLayout, QWidget
 
-from xytd_cam.ui.align_frame_window import AlignFrameWindow
-from xytd_cam.ui.delete_dup_hole_window import DeleteDupHoleWindow
-from xytd_cam.ui.dock_window import DockWindow
-from xytd_cam.ui.endhole_window import EndholeWindow
-from xytd_cam.ui.gold_area_window import GoldAreaWindow
-from xytd_cam.ui.line_check_window import LineCheckWindow
-from xytd_cam.ui.liquid_theme import (
+from xytd_cam.ui.tools.align_frame_window import AlignFrameWindow
+from xytd_cam.ui.tools.delete_dup_hole_window import DeleteDupHoleWindow
+from xytd_cam.ui.dock.dock_window import DockWindow
+from xytd_cam.ui.tools.endhole_window import EndholeWindow
+from xytd_cam.ui.tools.gold_area_window import GoldAreaWindow
+from xytd_cam.ui.tools.line_check_window import LineCheckWindow
+from xytd_cam.ui.theme.liquid_theme import (
     LiquidGeometryEngine,
     LiquidRevealConfig,
     LiquidThemeController,
@@ -26,11 +26,11 @@ from xytd_cam.ui.liquid_theme import (
     load_persisted_theme_spec,
     save_persisted_theme_spec,
 )
-from xytd_cam.ui.makedwg_window import MakeDwgWindow
-from xytd_cam.ui.output_drl_window import OutputDrlWindow
-from xytd_cam.ui.output_dxf_window import OutputDxfWindow
-from xytd_cam.ui.output_gerber_window import OutputGerberWindow
-from xytd_cam.ui.preview import (
+from xytd_cam.ui.tools.makedwg_window import MakeDwgWindow
+from xytd_cam.ui.tools.output_drl_window import OutputDrlWindow
+from xytd_cam.ui.tools.output_dxf_window import OutputDxfWindow
+from xytd_cam.ui.tools.output_gerber_window import OutputGerberWindow
+from xytd_cam.ui.previews.preview import (
     _PreviewAlignFrameService,
     _PreviewDeleteDupHoleService,
     _PreviewDockService,
@@ -44,9 +44,9 @@ from xytd_cam.ui.preview import (
     _PreviewSlotAddOneService,
     _PreviewStretchEdgeService,
 )
-from xytd_cam.ui.slot_add_one_window import SlotAddOneWindow
-from xytd_cam.ui.stretch_edge_window import StretchEdgeWindow
-from xytd_cam.ui.tokens import (
+from xytd_cam.ui.tools.slot_add_one_window import SlotAddOneWindow
+from xytd_cam.ui.tools.stretch_edge_window import StretchEdgeWindow
+from xytd_cam.ui.theme.tokens import (
     COLORS,
     DARK_COLORS,
     LIGHT_COLORS,
@@ -56,7 +56,7 @@ from xytd_cam.ui.tokens import (
     build_app_stylesheet,
     get_active_theme,
 )
-from xytd_cam.ui.window_utils import ensure_qss_arrow_icons, ensure_qt_app, render_vector_pixmap
+from xytd_cam.ui.widgets.window_utils import ensure_qss_arrow_icons, ensure_qt_app, render_vector_pixmap
 from tests.temp_paths import temp_dir
 
 

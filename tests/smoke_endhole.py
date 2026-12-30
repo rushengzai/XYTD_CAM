@@ -6,10 +6,10 @@ from dataclasses import replace
 from unittest import mock
 from unittest.mock import patch
 from xytd_cam.contracts import EndholeContext, EndholeResult, LayerMeta
-from xytd_cam.ui.endhole_window import EndholeWindow
+from xytd_cam.ui.tools.endhole_window import EndholeWindow
 from PyQt5.QtWidgets import QLabel
-from xytd_cam.ui.preview import _PreviewEndholeService
-from xytd_cam.ui.tokens import get_active_theme
+from xytd_cam.ui.previews.preview import _PreviewEndholeService
+from xytd_cam.ui.theme.tokens import get_active_theme
 
 
 class _SmokeEndhole:
@@ -178,8 +178,8 @@ class _SmokeEndhole:
             self.assertIn(expected, [label.text() for label in row.findChildren(QLabel)])
 
     def test_endhole_preview_keeps_submicron_coordinates_at_large_offsets(self):
-        from xytd_cam.ui.liquid_theme import get_theme_manager
-        from xytd_cam.ui.tokens import THEME_DARK, THEME_LIGHT
+        from xytd_cam.ui.theme.liquid_theme import get_theme_manager
+        from xytd_cam.ui.theme.tokens import THEME_DARK, THEME_LIGHT
 
         ctx = replace(_PreviewEndholeService().load_context(), tools_by_layer=(("f01", (200.0, 201.0, 300.0)),))
         dlg = self._track(EndholeWindow(_PreviewEndholeService(), ctx))

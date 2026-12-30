@@ -7,11 +7,13 @@ from pathlib import Path
 
 
 DEV_ONLY_PREVIEW_UI = frozenset({
-    "preview", "preview_artwork", "preview_checks", "preview_tools", "preview_exports",
+    "previews.preview", "previews.preview_artwork", "previews.preview_checks",
+    "previews.preview_tools", "previews.preview_exports",
 })
 RUNNER_UI = frozenset({
-    "tokens", "theme_palette", "stylesheet_inputs", "stylesheet_actions",
+    "theme.tokens", "theme.theme_palette", "theme.stylesheet_inputs", "theme.stylesheet_actions",
 })
+_RUNNER_UI_PACKAGES = frozenset({"xytd_cam.ui", "xytd_cam.ui.theme"})
 _ENTRIES = ("xytd_cam.app_runner", "xytd_cam.core.rpc_codec", "xytd_cam.core.rpc_bridge")
 _QT_BINDINGS = frozenset({"PyQt5", "PyQt6", "PySide2", "PySide6"})
 
@@ -19,6 +21,7 @@ _QT_BINDINGS = frozenset({"PyQt5", "PyQt6", "PySide2", "PySide6"})
 def preview_exclusion_failures(tree, assignments):
     """核对套件与独立构建的静态排除清单，不执行构建脚本。"""
     required = {f"xytd_cam.ui.{name}" for name in DEV_ONLY_PREVIEW_UI}
+    required.add("xytd_cam.ui.previews")
     lists = {"_SUITE_SPEC": assignments.get("excludes")}
     for node in tree.body:
         if isinstance(node, ast.FunctionDef) and node.name == "_standalone":
@@ -171,8 +174,8 @@ def _targets(node, package, files):
         yield from names
         return
     parent = next(names)
-    if parent in ("xytd_cam", "xytd_cam.ui"):
-        # 保留对 from xytd_cam import ui 及未落盘窗体的直接检查。
+    if parent in ("xytd_cam", "xytd_cam.ui") or (parent.startswith("xytd_cam.ui.") and parent.count(".") == 2):
+        # 包入口不转出符号，按子模块检查，即使源码尚未落盘。
         yield from names
     else:
         yield parent
@@ -226,7 +229,8 @@ def runner_import_failures(root: Path):
                     continue
                 edge = f"{source.relative_to(root).as_posix()}:{node.lineno} 导入 {target}"
                 chain = (*path, edge)
-                ui = target == "xytd_cam.ui" or target.startswith("xytd_cam.ui.")
+                # 中间包仍由 enqueue 追踪，检查其 __init__.py 的实际依赖。
+                ui = target.startswith("xytd_cam.ui.") and target not in _RUNNER_UI_PACKAGES
                 if (package_root in _QT_BINDINGS
                         or (ui and target.removeprefix("xytd_cam.ui.") not in allowed)):
                     failures.append(" -> ".join(chain))

@@ -13,13 +13,13 @@ from PyQt5.QtGui import QColor, QPainter, QPixmap
 from PyQt5.QtTest import QTest
 from PyQt5.QtWidgets import QApplication, QWidget
 
-from xytd_cam.ui.choice_controls import AnimatedSwitch, SegmentedControl, ToggleOptionRow
+from xytd_cam.ui.widgets.choice_controls import AnimatedSwitch, SegmentedControl, ToggleOptionRow
 from xytd_cam.contracts import SlotLayerInfo
-from xytd_cam.ui.drill_widgets import DrillLayerCheckBox, DrillLayerRow
-from xytd_cam.ui.drill_resize_rows import _ToolCheckBox
-from xytd_cam.ui.fengbian_controls import FengbianLayerCheckBox
-from xytd_cam.ui.layer_controls import LayerSelectRow, _HelpBadge, paint_animated_checkbox
-from xytd_cam.ui.tokens import (
+from xytd_cam.ui.widgets.drill_widgets import DrillLayerCheckBox, DrillLayerRow
+from xytd_cam.ui.tools.drill_resize_rows import _ToolCheckBox
+from xytd_cam.ui.tools.fengbian_controls import FengbianLayerCheckBox
+from xytd_cam.ui.widgets.layer_controls import LayerSelectRow, _HelpBadge, paint_animated_checkbox
+from xytd_cam.ui.theme.tokens import (
     LIGHT_COLORS,
     MOTION,
     THEME_DARK,
@@ -27,7 +27,7 @@ from xytd_cam.ui.tokens import (
     get_active_theme,
     set_active_theme,
 )
-from xytd_cam.ui.window_utils import ensure_qt_app
+from xytd_cam.ui.widgets.window_utils import ensure_qt_app
 
 
 class MotionControlsTests(unittest.TestCase):
@@ -39,7 +39,7 @@ class MotionControlsTests(unittest.TestCase):
         set_active_theme(THEME_LIGHT)
 
     def test_animated_switch_interrupt_shortens_duration_and_press_stretch_animates(self) -> None:
-        with patch("xytd_cam.ui.window_effects.is_reduced_motion_enabled", return_value=False):
+        with patch("xytd_cam.ui.theme.window_effects.is_reduced_motion_enabled", return_value=False):
             sw = AnimatedSwitch(checked=False)
             self.addCleanup(sw.close)
             sw.show()
@@ -76,7 +76,7 @@ class MotionControlsTests(unittest.TestCase):
             self.assertEqual(sw._press_anim.state(), QVariantAnimation.Running)
 
     def test_animated_switch_reduced_motion_snaps_immediately(self) -> None:
-        with patch("xytd_cam.ui.window_effects.is_reduced_motion_enabled", return_value=True):
+        with patch("xytd_cam.ui.theme.window_effects.is_reduced_motion_enabled", return_value=True):
             sw = AnimatedSwitch(checked=False)
             self.addCleanup(sw.close)
             sw.show()
@@ -92,7 +92,7 @@ class MotionControlsTests(unittest.TestCase):
             self.assertFalse(sw.grab().isNull())
 
     def test_segmented_control_adaptive_duration_color_sync_and_clean_finish(self) -> None:
-        with patch("xytd_cam.ui.window_effects.is_reduced_motion_enabled", return_value=False):
+        with patch("xytd_cam.ui.theme.window_effects.is_reduced_motion_enabled", return_value=False):
             seg = SegmentedControl((("项1", 1), ("项2", 2), ("项3", 3), ("项4", 4)))
             self.addCleanup(seg.close)
             seg.resize(360, 36)
@@ -137,7 +137,7 @@ class MotionControlsTests(unittest.TestCase):
             self.assertTrue(all(btn.styleSheet() == "" for btn in seg._buttons))
 
     def test_segmented_control_reduced_motion_snaps_without_inline_residue(self) -> None:
-        with patch("xytd_cam.ui.window_effects.is_reduced_motion_enabled", return_value=True):
+        with patch("xytd_cam.ui.theme.window_effects.is_reduced_motion_enabled", return_value=True):
             seg = SegmentedControl((("A", "a"), ("B", "b"), ("C", "c")))
             self.addCleanup(seg.close)
             seg.resize(270, 36)
@@ -151,7 +151,7 @@ class MotionControlsTests(unittest.TestCase):
             self.assertFalse(seg.grab().isNull())
 
     def test_toggle_option_row_background_animation_and_reduced_motion(self) -> None:
-        with patch("xytd_cam.ui.window_effects.is_reduced_motion_enabled", return_value=False):
+        with patch("xytd_cam.ui.theme.window_effects.is_reduced_motion_enabled", return_value=False):
             row = ToggleOptionRow("启用平滑", subtitle="背景插值", checked=False)
             self.addCleanup(row.close)
             row.resize(260, 48)
@@ -165,7 +165,7 @@ class MotionControlsTests(unittest.TestCase):
             row._bg_anim.setCurrentTime(row._bg_anim.duration() // 2)
             self.assertFalse(row.grab().isNull())
 
-        with patch("xytd_cam.ui.window_effects.is_reduced_motion_enabled", return_value=True):
+        with patch("xytd_cam.ui.theme.window_effects.is_reduced_motion_enabled", return_value=True):
             row_rm = ToggleOptionRow("减动效行", checked=False)
             self.addCleanup(row_rm.close)
             row_rm.resize(260, 44)
@@ -178,7 +178,7 @@ class MotionControlsTests(unittest.TestCase):
             self.assertFalse(row_rm.grab().isNull())
 
     def test_help_badge_and_layer_select_row_motion_and_reduced_motion(self) -> None:
-        with patch("xytd_cam.ui.window_effects.is_reduced_motion_enabled", return_value=False):
+        with patch("xytd_cam.ui.theme.window_effects.is_reduced_motion_enabled", return_value=False):
             badge = _HelpBadge("测试提示")
             self.addCleanup(badge.close)
             badge.show()
@@ -206,7 +206,7 @@ class MotionControlsTests(unittest.TestCase):
             self.assertGreaterEqual(short_dur, 70)
             self.assertFalse(row.grab().isNull())
 
-        with patch("xytd_cam.ui.window_effects.is_reduced_motion_enabled", return_value=True):
+        with patch("xytd_cam.ui.theme.window_effects.is_reduced_motion_enabled", return_value=True):
             badge_rm = _HelpBadge("减动效提示")
             self.addCleanup(badge_rm.close)
             badge_rm.show()
@@ -232,7 +232,7 @@ class MotionControlsTests(unittest.TestCase):
         previewed = []
         info = SlotLayerInfo(name="drl", slot_count=2, tool_count=5)
 
-        with patch("xytd_cam.ui.window_effects.is_reduced_motion_enabled", return_value=False):
+        with patch("xytd_cam.ui.theme.window_effects.is_reduced_motion_enabled", return_value=False):
             chk = _CustomCheck("drl", False, toggled.append)
             self.addCleanup(chk.close)
             chk.show()
@@ -274,7 +274,7 @@ class MotionControlsTests(unittest.TestCase):
             QTest.mouseClick(row.check_box, Qt.LeftButton, Qt.NoModifier, QPoint(17, 17))
             self.assertEqual(toggled, ["drl"])
 
-        with patch("xytd_cam.ui.window_effects.is_reduced_motion_enabled", return_value=True):
+        with patch("xytd_cam.ui.theme.window_effects.is_reduced_motion_enabled", return_value=True):
             row_rm = DrillLayerRow(info, False, False, toggled.append, previewed.append)
             self.addCleanup(row_rm.close)
             row_rm.resize(260, 36)
@@ -305,7 +305,7 @@ class MotionControlsTests(unittest.TestCase):
         parent.show()
         first.setFocus()
         QApplication.processEvents()
-        with patch("xytd_cam.ui.window_effects.is_reduced_motion_enabled", return_value=False):
+        with patch("xytd_cam.ui.theme.window_effects.is_reduced_motion_enabled", return_value=False):
             QTest.keyClick(first, Qt.Key_Tab)
             self.assertIs(parent.focusWidget(), second)
             QTest.keyClick(second, Qt.Key_Space)

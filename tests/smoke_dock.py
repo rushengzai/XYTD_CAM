@@ -8,10 +8,10 @@ from xytd_cam.core.rpc_bridge import create_rpc_service
 from xytd_cam.modules.dock import TOOLS
 from xytd_cam.modules.fengbian import FengbianService
 from xytd_cam.contracts import FengbianContext, FengbianLayerStatus, FengbianResult, LayerMeta
-from xytd_cam.ui.dock_window import DockWindow, _load_dock_prefs, _save_dock_prefs
-from xytd_cam.ui.fengbian_window import FengbianWindow
+from xytd_cam.ui.dock.dock_window import DockWindow, _load_dock_prefs, _save_dock_prefs
+from xytd_cam.ui.tools.fengbian_window import FengbianWindow
 from PyQt5.QtWidgets import QLabel
-from xytd_cam.ui.preview import _PreviewDockService, _PreviewFengbianService
+from xytd_cam.ui.previews.preview import _PreviewDockService, _PreviewFengbianService
 
 from pathlib import Path
 from tests.fakes import local_rpc_bridge
@@ -22,8 +22,8 @@ ROOT = Path(__file__).resolve().parents[1]
 
 class _SmokeDock:
     def test_preview_main_dispatches_shared_windows_and_scenarios(self):
-        from xytd_cam.ui.base_dialog import BaseToolDialog
-        from xytd_cam.ui.preview import main
+        from xytd_cam.ui.widgets.base_dialog import BaseToolDialog
+        from xytd_cam.ui.previews.preview import main
 
         with patch.object(BaseToolDialog, "show_modal", lambda window: self._track(window)):
             self.assertEqual(main("prepare_origin").action, "prepare_origin")
@@ -52,7 +52,7 @@ class _SmokeDock:
 
         # 全仓 UI 窗体不允许残留裸 QMessageBox.critical（必须走 BaseToolDialog.show_error）
         ui_dir = ROOT / "src" / "xytd_cam" / "ui"
-        for path in ui_dir.glob("*_window.py"):
+        for path in ui_dir.rglob("*_window.py"):
             self.assertNotIn("QMessageBox.critical", path.read_text(encoding="utf-8"), path.name)
 
     def test_origin_tools_launch_through_dock(self):
@@ -225,7 +225,7 @@ class _SmokeDock:
         self.assertEqual(fresh.spacing_value.text(), "—")
 
     def test_modeless_multi_window_theme_sync_and_async_lifecycle(self):
-        from xytd_cam.ui.liquid_theme import get_theme_manager
+        from xytd_cam.ui.theme.liquid_theme import get_theme_manager
 
         dock = self._track(DockWindow(_PreviewDockService(), preview_mode=True))
         w = dock.widget

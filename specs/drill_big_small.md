@@ -21,7 +21,7 @@
 
 ## 3. 界面
 
-- 在工作台搜索「最大孔」「最小孔」「孔径」均进入[钻孔取整窗口](../src/xytd_cam/ui/drill_resize_window.py)（孔径统计卡见 [drill_resize_cards.py](../src/xytd_cam/ui/drill_resize_cards.py)）。上行固定显示全层，下行随预览层切换，也可单独下拉查看辅助层；在单层下拉框选择板内钻孔层时会联动切换右侧预览层（选择辅助钻孔层仅切换单层孔径显示）。查看孔径不更改补整勾选。
+- 在工作台搜索「最大孔」「最小孔」「孔径」均进入[钻孔取整窗口](../src/xytd_cam/ui/tools/drill_resize_window.py)（孔径统计卡见 [drill_resize_cards.py](../src/xytd_cam/ui/tools/drill_resize_cards.py)）。上行固定显示全层，下行随预览层切换，也可单独下拉查看辅助层；在单层下拉框选择板内钻孔层时会联动切换右侧预览层（选择辅助钻孔层仅切换单层孔径显示）。查看孔径不更改补整勾选。
 - 刷新、切换 Step 和写入期间清空旧读数。成功按复核后的刀表重新展示，写入状态不明时保持未确认，核对现场后刷新。
 
 ## 4. 测试要点

@@ -11,12 +11,12 @@ from PyQt5.QtCore import QPoint, QRect, Qt, QTimer
 from PyQt5.QtTest import QTest
 from PyQt5.QtWidgets import QApplication, QDialog
 
-from xytd_cam.ui.dock_window import DockWindow, _default_window_factory
-from xytd_cam.ui.line_check_placement import place_tool_dialog
-from xytd_cam.ui.preview import _PreviewDockService
-from xytd_cam.ui.tokens import MOTION
-from xytd_cam.ui.tool_skeleton_dialog import align_dialog_to_skeleton
-from xytd_cam.ui.window_utils import ensure_qt_app
+from xytd_cam.ui.dock.dock_window import DockWindow, _default_window_factory
+from xytd_cam.ui.dock.line_check_placement import place_tool_dialog
+from xytd_cam.ui.previews.preview import _PreviewDockService
+from xytd_cam.ui.theme.tokens import MOTION
+from xytd_cam.ui.dock.tool_skeleton_dialog import align_dialog_to_skeleton
+from xytd_cam.ui.widgets.window_utils import ensure_qt_app
 
 if __package__:
     from .test_dock_display import _Screen, _Window
@@ -35,8 +35,8 @@ class ToolDisplayTests(unittest.TestCase):
         self.handle.current = self.screen
         self.enterContext(patch.object(QApplication, "primaryScreen", return_value=self.screen))
         self.enterContext(patch.object(QApplication, "screenAt", return_value=self.screen))
-        self.enterContext(patch("xytd_cam.ui.base_dialog.bring_to_front"))
-        self.enterContext(patch("xytd_cam.ui.dock_window.bring_to_front"))
+        self.enterContext(patch("xytd_cam.ui.widgets.base_dialog.bring_to_front"))
+        self.enterContext(patch("xytd_cam.ui.dock.dock_window.bring_to_front"))
         self.enterContext(patch.object(DockWindow, "_refresh_connection_async"))
         self.enterContext(patch.object(DockWindow, "_target_screen", return_value=self.screen))
         self.dock = DockWindow(_PreviewDockService(), preview_mode=True)
@@ -239,7 +239,7 @@ class ToolDisplayTests(unittest.TestCase):
             self.assertEqual(events.count("spin"), 1)
 
     def test_collapsed_dock_and_minimized_tool_wait_for_restore(self):
-        with self.opened("align_frame") as dialog, patch("xytd_cam.ui.dock_status.set_window_topmost"):
+        with self.opened("align_frame") as dialog, patch("xytd_cam.ui.dock.dock_status.set_window_topmost"):
             ball = self.dock.floating_ball
             ball.setAttribute(Qt.WA_DontShowOnScreen)
             with patch.object(ball, "windowHandle", return_value=self.handle):

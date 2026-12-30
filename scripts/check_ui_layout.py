@@ -53,7 +53,7 @@ def _label(control) -> str:
 
 def geometry_errors(window, area) -> list[str]:
     from PyQt5.QtWidgets import QComboBox, QLineEdit, QPushButton
-    from xytd_cam.ui.choice_controls import SegmentedControl
+    from xytd_cam.ui.widgets.choice_controls import SegmentedControl
 
     errors = []
     frame = window.frameGeometry()
@@ -169,12 +169,12 @@ def _inspect(report, window, tool, area, theme, output):
 
 def _preview_window(services, tool):
     from xytd_cam.contracts import COPPER_TOOLS, GEOMETRY_TOOLS, OPERATION_TOOLS
-    from xytd_cam.ui.dock_window import _default_window_factory
+    from xytd_cam.ui.dock.dock_window import _default_window_factory
 
     service = services.create_tool_service(tool)
     factory = _default_window_factory(tool)
     if tool.startswith("fengbian_"):
-        from xytd_cam.ui.preview import _PreviewFengbianService
+        from xytd_cam.ui.previews.preview import _PreviewFengbianService
 
         # 工作台预览初始缺 l2，刷新模拟补齐，截图留存可操作态。
         context = service.load_context()
@@ -191,9 +191,9 @@ def _preview_window(services, tool):
 
 def _check_viewport(report, app, area, theme, output, tools=TOOLS):
     from PyQt5.QtCore import QEvent, Qt
-    from xytd_cam.ui.dock_window import LINE_TOOLS, DockWindow
-    from xytd_cam.ui.line_check_placement import place_line_dialog, place_tool_dialog
-    from xytd_cam.ui.preview import _PreviewDockService
+    from xytd_cam.ui.dock.dock_window import LINE_TOOLS, DockWindow
+    from xytd_cam.ui.dock.line_check_placement import place_line_dialog, place_tool_dialog
+    from xytd_cam.ui.previews.preview import _PreviewDockService
 
     services = _PreviewDockService()
     dock = DockWindow(services, preview_mode=True)
@@ -228,10 +228,10 @@ def _check_viewport(report, app, area, theme, output, tools=TOOLS):
 def check_layout(report, themes, viewports, output, tools=TOOLS):
     from PyQt5.QtCore import QRect
     from PyQt5.QtGui import QScreen
-    from xytd_cam.ui.dock_window import DockWindow
-    from xytd_cam.ui.liquid_theme import get_theme_manager
-    from xytd_cam.ui.tokens import COLORS
-    from xytd_cam.ui.window_utils import ensure_qt_app
+    from xytd_cam.ui.dock.dock_window import DockWindow
+    from xytd_cam.ui.theme.liquid_theme import get_theme_manager
+    from xytd_cam.ui.theme.tokens import COLORS
+    from xytd_cam.ui.widgets.window_utils import ensure_qt_app
 
     if output is not None:
         output.mkdir(parents=True, exist_ok=True)
@@ -240,9 +240,9 @@ def check_layout(report, themes, viewports, output, tools=TOOLS):
     original = manager.current_spec
     try:
         with (patch.object(DockWindow, "_refresh_connection_async"),
-              patch("xytd_cam.ui.dock_window.bring_to_front"),
-              patch("xytd_cam.ui.base_dialog.bring_to_front"),
-              patch("xytd_cam.ui.window_effects._PERFORMANCE_MODE", True)):
+              patch("xytd_cam.ui.dock.dock_window.bring_to_front"),
+              patch("xytd_cam.ui.widgets.base_dialog.bring_to_front"),
+              patch("xytd_cam.ui.theme.window_effects._PERFORMANCE_MODE", True)):
             for theme in themes:
                 manager.apply_theme(theme, persist=False)
                 if manager.current_theme != theme:
@@ -276,8 +276,8 @@ def _options(args):
 def _selected_tools(value):
     if value is None:
         return TOOLS
-    from xytd_cam.ui.dock_window import _WINDOW_FACTORY_SPECS
-    from xytd_cam.ui.preview import _PreviewDockService
+    from xytd_cam.ui.dock.dock_window import _WINDOW_FACTORY_SPECS
+    from xytd_cam.ui.previews.preview import _PreviewDockService
 
     # 仅直接执行、没有业务窗体的工具（如 select_pad）无需预览。
     available = tuple(item.tool_id for item in _PreviewDockService().list_tools()

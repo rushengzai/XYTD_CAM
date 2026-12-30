@@ -46,7 +46,7 @@ class RunnerGeometryTests(unittest.TestCase):
                 "missing = registered.difference(sys.modules)\n"
                 "if missing: raise RuntimeError(f'unloaded services: {missing}')\n"
                 "ui = {name.removeprefix('xytd_cam.ui.') for name in sys.modules if name.startswith('xytd_cam.ui.')}\n"
-                f"extra = ui.difference({RUNNER_UI!r})\n"
+                f"extra = ui.difference({RUNNER_UI!r}, ['theme'])\n"
                 "if extra: raise RuntimeError(f'unexpected UI modules: {extra}')"
             ),
         )

@@ -1,8 +1,8 @@
 # 字符编辑（`char_edit`，旧称「转圆点字」）
 
-- **模块实现**：[char_edit.py](../src/xytd_cam/modules/char_edit.py)（图元解析与包围盒见 [char_geometry.py](../src/xytd_cam/modules/char_geometry.py)，分组、角度识别与逐组变换见 [char_layout.py](../src/xytd_cam/modules/char_layout.py)，前端窗体与自绘控件见 [char_edit_window.py](../src/xytd_cam/ui/char_edit_window.py) / [char_controls.py](../src/xytd_cam/ui/char_controls.py)）
+- **模块实现**：[char_edit.py](../src/xytd_cam/modules/char_edit.py)（图元解析与包围盒见 [char_geometry.py](../src/xytd_cam/modules/char_geometry.py)，分组、角度识别与逐组变换见 [char_layout.py](../src/xytd_cam/modules/char_layout.py)，前端窗体与自绘控件见 [char_edit_window.py](../src/xytd_cam/ui/tools/char_edit_window.py) / [char_controls.py](../src/xytd_cam/ui/tools/char_controls.py)）
 - **所属分组**：单片处理
-- **版本**：见 [tokens.py](../src/xytd_cam/ui/tokens.py) 的 `char_edit` 登记与[工具清单](../README.md#工具清单)
+- **版本**：见 [tokens.py](../src/xytd_cam/ui/theme/tokens.py) 的 `char_edit` 登记与[工具清单](../README.md#工具清单)
 
 ---
 

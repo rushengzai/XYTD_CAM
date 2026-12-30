@@ -17,7 +17,7 @@ $env:XYTD_THEME_PREFS_PATH = Join-Path $PWD "build/test-$([guid]::NewGuid())/doc
 .venv312\Scripts\python.exe scripts/check_release.py
 ```
 
-查看用例汇总及退出码。[发布检查](../../scripts/check_release.py)为各检查子进程分配独立临时偏好路径。默认执行 **15 项**检查，包括 13 项静态检查（禁用词、版本与工具登记、循环导入、Runner 的 Qt 依赖、打包隐式导入、项目文档链接与锚点、RPC 契约、宿主操作限制、[四项架构门禁](../../AGENTS.md#架构分层与门禁铁律)和 `static_analysis`）、分组单元测试（`unit_tests`）和离屏 UI 布局与 Token 巡检（`ui_layout`）。加 `--check-dist --build-record <文件> --strict-git` 时共 **17 项**。日常开发可先跑 `--fast`（13 项静态检查 + 核心与改动相关单测，目标 ≤ 30s，不可与 `--skip-tests` / `--check-dist` 同用）。纯后端验证可传 `--skip-ui` 仅跳过 `ui_layout`，`--skip-tests` 同时跳过 `unit_tests` 与 `ui_layout`。失败时按检查名定位[对应测试](../../tests/test_check_release.py)。
+查看用例汇总及退出码。[发布检查](../../scripts/check_release.py)为各检查子进程分配独立临时偏好路径。默认执行 **19 项**检查，包括 17 项静态检查（禁用词、版本与工具登记、循环导入、Runner 的 Qt 依赖、打包隐式导入、项目文档链接与锚点、RPC 契约、宿主操作限制、[五项架构门禁](../../AGENTS.md#架构分层与门禁铁律)、[UI 目录结构、内联样式与硬编码色值](../../scripts/release_ui_guardrails.py)和 `static_analysis`）、分组单元测试（`unit_tests`）和离屏 UI 布局与 Token 巡检（`ui_layout`）。加 `--check-dist --build-record <文件> --strict-git` 时共 **21 项**。日常开发可先跑 `--fast`（17 项静态检查 + 核心与改动相关单测，目标 ≤ 30s，不可与 `--skip-tests` / `--check-dist` 同用）。纯后端验证可传 `--skip-ui` 仅跳过 `ui_layout`，`--skip-tests` 同时跳过 `unit_tests` 与 `ui_layout`。失败时按检查名定位[对应测试](../../tests/test_check_release.py)。
 
 ### 静态分析
 
@@ -61,7 +61,7 @@ uv pip install --python .venv312\Scripts\python.exe ruff mypy
 4. 按源码、测试及确认的工艺定点修订说明。检查失败处理、受影响的实机清单和风险。迁移时对照原文核实表格、示例、链接目标和验收范围。仅重构、测试或注释变化可用 `--reason "仅调整测试夹具，入口和工艺不变"` 输出人工说明，交付时保留判断依据。该参数不写记录、不豁免错误。文档改过仍须人工核实语义。脚本不改历史测试数、验收勾选或发布结论。
 5. 运行 `git diff --check`、`git status --short`，另查新增文件与已暂存内容。最后执行上节全量测试和默认发布检查。
 
-**默认门禁**　`.venv312\Scripts\python.exe scripts/check_release.py`（以及 `--skip-tests` / `--skip-ui`）均只读执行 `version_sync` 和 `readme_links` 等 13 项静态检查，无需 Git 差异。前者按 ID 逐项核验登记及两种组件产物名。后者扫描 README、AGENTS、PROJECT_INDEX、design 及 `docs/context/`（含历史）、`specs/` 下的 Markdown，按引用文件所在位置查本地路径和 Markdown 标题锚点。使用常规行内链接和井号标题，重复标题依次加 `-1`、`-2`。不访问外部网址。影响分析和人工复核由开发助手另行执行。
+**默认门禁**　`.venv312\Scripts\python.exe scripts/check_release.py`（以及 `--skip-tests` / `--skip-ui`）均只读执行 `version_sync` 和 `readme_links` 等 17 项静态检查，无需 Git 差异。前者按 ID 逐项核验登记及两种组件产物名。后者扫描 README、AGENTS、PROJECT_INDEX、design 及 `docs/context/`（含历史）、`specs/` 下的 Markdown，按引用文件所在位置查本地路径和 Markdown 标题锚点。使用常规行内链接和井号标题，重复标题依次加 `-1`、`-2`。不访问外部网址。影响分析和人工复核由开发助手另行执行。
 
 **退出码**　0 表示静态检查通过或指定写入完成，人工待核实项不影响退出码。1 表示检查失败、预览发现待同步字段或写入失败，按文件、行号或 ID 处理。2 表示命令行参数错误。回归用例见[发布检查测试](../../tests/test_check_release.py)与[影响分析测试](../../tests/test_doc_impact.py)。
 
@@ -89,15 +89,15 @@ uv pip install --python .venv312\Scripts\python.exe ruff mypy
 
 ## 离线预览
 
-在已具备 PyQt5 的环境中选择对应窗口，关闭当前窗口后再运行下一条。预览使用 [模拟服务](../../src/xytd_cam/ui/preview.py)，可检查界面，不能证明 Genesis 操作成功。
+在已具备 PyQt5 的环境中选择对应窗口，关闭当前窗口后再运行下一条。预览使用 [模拟服务](../../src/xytd_cam/ui/previews/preview.py)，可检查界面，不能证明 Genesis 操作成功。
 
-2026-12-27 核对[工作台工具定位](../../src/xytd_cam/ui/line_check_placement.py)。工具初开优先沿用加载窗所在屏，按含标题栏的外框避开置顶工作台。两窗放不下时按提示收起工作台，若悬浮球遮住控件可拖开。非线检工具在短屏上可[滚动正文](../../src/xytd_cam/ui/compact_tool_body.py)，顶栏和底部操作区保留在外。图层列表和正文分别滚动。告警或结果撑高窗体超出底边时，窗口会向上移。验证方法见[短屏回归](../../tests/test_compact_tool_windows.py)与[实机清单](../../specs/release_checklist.md#a-安装与唤起每次重打包必测)。
+2026-12-27 核对[工作台工具定位](../../src/xytd_cam/ui/dock/line_check_placement.py)。工具初开优先沿用加载窗所在屏，按含标题栏的外框避开置顶工作台。两窗放不下时按提示收起工作台，若悬浮球遮住控件可拖开。非线检工具在短屏上可[滚动正文](../../src/xytd_cam/ui/widgets/compact_tool_body.py)，顶栏和底部操作区保留在外。图层列表和正文分别滚动。告警或结果撑高窗体超出底边时，窗口会向上移。验证方法见[短屏回归](../../tests/test_compact_tool_windows.py)与[实机清单](../../specs/release_checklist.md#a-安装与唤起每次重打包必测)。
 
 ```powershell
 $env:PYTHONPATH = "src"
-.venv312\Scripts\python.exe -m xytd_cam.ui.preview dock
-.venv312\Scripts\python.exe -m xytd_cam.ui.preview installer
-.venv312\Scripts\python.exe -m xytd_cam.ui.preview recorder
+.venv312\Scripts\python.exe -m xytd_cam.ui.previews.preview dock
+.venv312\Scripts\python.exe -m xytd_cam.ui.previews.preview installer
+.venv312\Scripts\python.exe -m xytd_cam.ui.previews.preview recorder
 ```
 
 ## 构建与发布检查
@@ -136,8 +136,8 @@ $env:PYTHONPATH = "src"
 
 ## 安装与排障
 
-- 打开[卸载确认](../../src/xytd_cam/ui/installer_window.py)后，安装按钮与安装快捷键暂停响应。只有“确认卸载并还原”能启动卸载，且只对提示出现时的安装目录和 Genesis 目录生效。更改任一目录后需重新发起。点取消或按 Esc 可返回安装界面。
-- 安装向导与独立采集器直接启动时会按窗口所在屏幕检查可用高度。短屏下可在[正文区滚动](../../src/xytd_cam/ui/compact_tool_body.py)，确认、结果与底部操作留在窗内。展开采集目录或提交备注后会滚到相应输入行。切换屏幕或缩放后等布局稳定，再核对提示和已提交操作的结果，避免重复提交。
+- 打开[卸载确认](../../src/xytd_cam/ui/apps/installer_window.py)后，安装按钮与安装快捷键暂停响应。只有“确认卸载并还原”能启动卸载，且只对提示出现时的安装目录和 Genesis 目录生效。更改任一目录后需重新发起。点取消或按 Esc 可返回安装界面。
+- 安装向导与独立采集器直接启动时会按窗口所在屏幕检查可用高度。短屏下可在[正文区滚动](../../src/xytd_cam/ui/widgets/compact_tool_body.py)，确认、结果与底部操作留在窗内。展开采集目录或提交备注后会滚到相应输入行。切换屏幕或缩放后等布局稳定，再核对提示和已提交操作的结果，避免重复提交。
 
 - 开发版与 V3.37 候选的[安装器](../../src/xytd_cam/modules/installer.py)默认选择可访问的 D 固定盘，否则改用系统盘。冻结 V3.36 仍会把挂载安装镜像的 D 光驱选为默认盘，提交安装前手动选择可写的本地固定盘。升级时核对原安装目录。
 - 图形安装、升级和卸载见 [安装与使用](../../README.md#安装与使用)。静默安装需管理员权限，确认安装目录与仓库、Genesis 目录分开。先把下例中的占位符和路径替换为实际值。
@@ -190,12 +190,12 @@ $env:PYTHONPATH = "src"
 
 ## 液体主题接入示例
 
-见 [liquid_theme.py](../../src/xytd_cam/ui/liquid_theme.py)。示例中的窗口、按钮、应用样式和保存主题函数由调用方提供。
+见 [liquid_theme.py](../../src/xytd_cam/ui/theme/liquid_theme.py)。示例中的窗口、按钮、应用样式和保存主题函数由调用方提供。
 
 任意 PyQt5 窗口都可独立复用液体揭示动画，无需接入 CAM 业务。
 
 ```python
-from xytd_cam.ui.liquid_theme import LiquidRevealConfig, LiquidThemeController
+from xytd_cam.ui.theme.liquid_theme import LiquidRevealConfig, LiquidThemeController
 
 controller = LiquidThemeController(
     host=my_window,

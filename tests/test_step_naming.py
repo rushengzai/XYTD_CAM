@@ -114,8 +114,8 @@ class StepNamingPreferenceTests(unittest.TestCase):
             self.assertEqual(load_step_naming_config(self.root).preset, PRESET_NET_PCS)
 
     def test_invalid_shared_preferences_are_not_replaced_by_any_writer(self):
-        from xytd_cam.ui.liquid_theme import save_dock_prefs, save_persisted_theme_spec
-        from xytd_cam.ui.tokens import ThemeSpec
+        from xytd_cam.ui.theme.liquid_theme import save_dock_prefs, save_persisted_theme_spec
+        from xytd_cam.ui.theme.tokens import ThemeSpec
         for raw in (b'{"theme": "dark",', b"[]", b"\xff", b'{"step_naming":{}, "step_naming":{}}',
                     b'{"unknown":1e500}', b'{"unknown":NaN}'):
             with self.subTest(raw=raw):
@@ -127,8 +127,8 @@ class StepNamingPreferenceTests(unittest.TestCase):
                 self.assertEqual(self.prefs.read_bytes(), raw)
 
     def test_bom_theme_and_dock_updates_preserve_step_mapping_and_unknown_keys(self):
-        from xytd_cam.ui.liquid_theme import save_dock_prefs, save_persisted_theme_spec
-        from xytd_cam.ui.tokens import ThemeSpec
+        from xytd_cam.ui.theme.liquid_theme import save_dock_prefs, save_persisted_theme_spec
+        from xytd_cam.ui.theme.tokens import ThemeSpec
         original = {"step_naming": {"edit": "board1"}, "future_field": 123}
         self.prefs.write_text(json.dumps(original), encoding="utf-8-sig")
         self.assertEqual(load_step_naming_config().edit, ("board1",))
@@ -215,8 +215,8 @@ class StepRoleTests(unittest.TestCase):
 
 class StepNamingDialogUiTests(unittest.TestCase):
     def test_header_status_and_custom_clear_selection(self):
-        from xytd_cam.ui.dialog_layout import _ElidedStatusLabel, _HeaderCard
-        from xytd_cam.ui.step_naming_dialog import StepNamingDialog
+        from xytd_cam.ui.widgets.dialog_layout import _ElidedStatusLabel, _HeaderCard
+        from xytd_cam.ui.widgets.step_naming_dialog import StepNamingDialog
 
         dlg = StepNamingDialog(config=StepNamingConfig.from_preset(PRESET_ORIG_EDIT))
         self.addCleanup(dlg.close)

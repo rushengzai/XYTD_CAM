@@ -13,11 +13,11 @@ from PyQt5.QtGui import QColor, QKeyEvent, QMouseEvent
 from PyQt5.QtWidgets import QApplication, QDialog
 
 from xytd_cam.contracts import DockLaunchResult, DockToolItem, GenesisConnectionStatus
-from xytd_cam.ui.dock_window import DockWindow, _ToolCardButton
-from xytd_cam.ui.liquid_theme import get_theme_manager
-from xytd_cam.ui.preview import _PreviewDockService
-from xytd_cam.ui.tokens import COLORS, DARK_COLORS, LIGHT_COLORS, THEME_DARK, THEME_LIGHT
-from xytd_cam.ui.window_utils import ensure_qt_app
+from xytd_cam.ui.dock.dock_window import DockWindow, _ToolCardButton
+from xytd_cam.ui.theme.liquid_theme import get_theme_manager
+from xytd_cam.ui.previews.preview import _PreviewDockService
+from xytd_cam.ui.theme.tokens import COLORS, DARK_COLORS, LIGHT_COLORS, THEME_DARK, THEME_LIGHT
+from xytd_cam.ui.widgets.window_utils import ensure_qt_app
 from tests.temp_paths import temp_dir
 
 
@@ -186,8 +186,8 @@ class DockUxTests(unittest.TestCase):
     def test_previous_group_names_keep_search_and_fold_state(self) -> None:
         groups = {"单只处理": "单片处理", "SET处理": "SET 处理", "PNL处理": "PNL 处理", "资料输出": "资料导出"}
         prefs = {"group_collapsed": {old: True for old in groups}}
-        with mock.patch("xytd_cam.ui.dock_window._load_dock_prefs", return_value=prefs), \
-             mock.patch("xytd_cam.ui.dock_window._save_dock_prefs") as save:
+        with mock.patch("xytd_cam.ui.dock.dock_window._load_dock_prefs", return_value=prefs), \
+             mock.patch("xytd_cam.ui.dock.dock_window._save_dock_prefs") as save:
             dock = self._track(DockWindow(_PreviewDockService()))
             for old, new in groups.items():
                 with self.subTest(group=new):
@@ -276,9 +276,9 @@ class DockUxTests(unittest.TestCase):
         dock = self._track(DockWindow(_PreviewDockService(), preview_mode=True))
         tool = dock._tools_by_id["drill_resize"]
         dock._loading_tools.add(tool.tool_id)
-        error = ImportError("cannot import name 'paint_animated_checkbox' from 'xytd_cam.ui.layer_controls'")
+        error = ImportError("cannot import name 'paint_animated_checkbox' from 'xytd_cam.ui.widgets.layer_controls'")
         with mock.patch.object(DockWindow, "_window_factory", side_effect=error), self.assertLogs(
-            "xytd_cam.ui.dock_window", level="ERROR"
+            "xytd_cam.ui.dock.dock_window", level="ERROR"
         ) as logs:
             dock._on_tool_ready((tool.tool_id, object(), object(), None))
 
@@ -365,10 +365,10 @@ class DockUxTests(unittest.TestCase):
         secondary = _FakeScreen("DISPLAY2", QRect(1920, 0, 1920, 1080))
 
         # 1. 初始化优先按持久化 dock_pos + dock_screen 恢复，不强制磁吸回边缘
-        with mock.patch("xytd_cam.ui.dock_window._load_dock_prefs", return_value={
+        with mock.patch("xytd_cam.ui.dock.dock_window._load_dock_prefs", return_value={
             "dock_pos": [2300, 140],
             "dock_screen": "DISPLAY2",
-        }), mock.patch("xytd_cam.ui.dock_window._save_dock_prefs") as save_mock, \
+        }), mock.patch("xytd_cam.ui.dock.dock_window._save_dock_prefs") as save_mock, \
              mock.patch.object(QApplication, "screens", return_value=[primary, secondary]), \
              mock.patch.object(QApplication, "primaryScreen", return_value=primary), \
              mock.patch.object(QApplication, "screenAt", return_value=primary):
@@ -413,7 +413,7 @@ class DockUxTests(unittest.TestCase):
         self.addCleanup(check_close_save)
 
         # 4. 找不到持久化屏幕时安全回退主屏，并兼容老配置 dock_side="left"
-        with mock.patch("xytd_cam.ui.dock_window._load_dock_prefs", return_value={
+        with mock.patch("xytd_cam.ui.dock.dock_window._load_dock_prefs", return_value={
             "dock_side": "left",
             "dock_screen": "MISSING_DISPLAY",
         }), mock.patch.object(QApplication, "screens", return_value=[primary]), \
@@ -424,7 +424,7 @@ class DockUxTests(unittest.TestCase):
             self.assertEqual(dock_fallback.x(), 10)
 
         # 5. preview_mode=True 拖放和收展悬浮球均不写盘
-        with mock.patch("xytd_cam.ui.dock_window._save_dock_prefs") as save_mock, \
+        with mock.patch("xytd_cam.ui.dock.dock_window._save_dock_prefs") as save_mock, \
              mock.patch.object(QApplication, "screens", return_value=[primary, secondary]), \
              mock.patch.object(QApplication, "primaryScreen", return_value=primary), \
              mock.patch.object(QApplication, "screenAt", return_value=secondary):

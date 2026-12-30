@@ -16,7 +16,7 @@ else:
 from xytd_cam import app_installer
 from xytd_cam.core.step_naming import PRESET_NET_PCS, PRESET_ORIG_EDIT, load_step_naming_config
 from xytd_cam.modules import installer
-from xytd_cam.ui import installer_window
+from xytd_cam.ui.apps import installer_window
 
 
 class UpgradeTests(fixtures.InstallerCase):
@@ -191,8 +191,8 @@ class UpgradeTests(fixtures.InstallerCase):
         self.assertEqual((self.install_dir / "XYTD_Runner.exe").read_bytes(), b"new files")
 
     def window(self, target):
-        self.enterContext(patch("xytd_cam.ui.base_dialog.apply_win10_window_chrome"))
-        self.enterContext(patch("xytd_cam.ui.base_dialog.bring_to_front"))
+        self.enterContext(patch("xytd_cam.ui.widgets.base_dialog.apply_win10_window_chrome"))
+        self.enterContext(patch("xytd_cam.ui.widgets.base_dialog.bring_to_front"))
         self.enterContext(patch.object(installer, "default_install_dir", return_value=target.as_posix()))
         self.worker = self.enterContext(patch.object(installer_window, "_InstallWorker"))
         win = installer_window.InstallerWindow(self.service)

@@ -29,8 +29,8 @@ from xytd_cam.contracts import (
     LineCheckPlace,
     LineCheckResult,
 )
-from xytd_cam.ui.line_check_window import LineCheckWindow
-from xytd_cam.ui.window_utils import ensure_qt_app
+from xytd_cam.ui.tools.line_check_window import LineCheckWindow
+from xytd_cam.ui.widgets.window_utils import ensure_qt_app
 from tests.temp_paths import temp_dir
 
 if __package__:

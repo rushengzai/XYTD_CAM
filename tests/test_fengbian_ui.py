@@ -19,9 +19,9 @@ from xytd_cam.contracts import (
     FengbianRequest,
     FengbianResult,
 )
-from xytd_cam.ui.fengbian_window import FengbianWindow
-from xytd_cam.ui.tokens import COLORS, get_active_theme, module_version, set_active_theme
-from xytd_cam.ui.window_utils import ensure_qt_app
+from xytd_cam.ui.tools.fengbian_window import FengbianWindow
+from xytd_cam.ui.theme.tokens import COLORS, get_active_theme, module_version, set_active_theme
+from xytd_cam.ui.widgets.window_utils import ensure_qt_app
 
 
 class _Service:
@@ -123,7 +123,7 @@ class FengbianUiTests(unittest.TestCase):
         for height in (900, 520):
             area = QRect(0, 0, 1600 if height == 900 else 960, height)
             with patch.object(QScreen, "availableGeometry", lambda screen: area), \
-                    patch("xytd_cam.ui.window_effects._PERFORMANCE_MODE", True):
+                    patch("xytd_cam.ui.theme.window_effects._PERFORMANCE_MODE", True):
                 for mode in ("mesh_pnl", "vent_pnl", "complex"):
                     with self.subTest(height=height, mode=mode):
                         win = self._open(mode)

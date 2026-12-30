@@ -14,15 +14,15 @@ from PyQt5.QtGui import QColor, QImage, QMouseEvent, QPainter, QPainterPath
 from PyQt5.QtTest import QSignalSpy
 from PyQt5.QtWidgets import QApplication, QLabel, QWidget
 
-from xytd_cam.ui import liquid_theme, window_effects
+from xytd_cam.ui.theme import liquid_theme, window_effects
 from xytd_cam.contracts import DockToolItem, GenesisConnectionStatus
-from xytd_cam.ui.dock_controls import _CollapsibleSection, _StatusDot, _ToolCardButton
-from xytd_cam.ui.dock_window import DockWindow
-from xytd_cam.ui.liquid_geometry import LiquidFrameState, LiquidGeometryEngine, LiquidRevealConfig
-from xytd_cam.ui.preview import _PreviewDockService
-from xytd_cam.ui.tokens import COLORS, MOTION, THEME_LIGHT
-from xytd_cam.ui.window_effects import CollapsibleReveal, _RefreshSpinController
-from xytd_cam.ui.window_utils import ensure_qt_app
+from xytd_cam.ui.dock.dock_controls import _CollapsibleSection, _StatusDot, _ToolCardButton
+from xytd_cam.ui.dock.dock_window import DockWindow
+from xytd_cam.ui.theme.liquid_geometry import LiquidFrameState, LiquidGeometryEngine, LiquidRevealConfig
+from xytd_cam.ui.previews.preview import _PreviewDockService
+from xytd_cam.ui.theme.tokens import COLORS, MOTION, THEME_LIGHT
+from xytd_cam.ui.theme.window_effects import CollapsibleReveal, _RefreshSpinController
+from xytd_cam.ui.widgets.window_utils import ensure_qt_app
 
 
 class _FakeScreen:
@@ -262,14 +262,14 @@ class DockAndLiquidMotionTests(unittest.TestCase):
 
         # 不可见时离线 -> 在线不启动脉冲
         dock._last_connected = False
-        with mock.patch("xytd_cam.ui.dock_controls.is_reduced_motion_enabled", return_value=False):
+        with mock.patch("xytd_cam.ui.dock.dock_controls.is_reduced_motion_enabled", return_value=False):
             dock._apply_connection_status(GenesisConnectionStatus(connected=True, message="在线"))
             self.assertFalse(dock.status_dot.is_pulsing)
 
         # 显示后测试状态转移矩阵
         dock.show()
         self._app.processEvents()
-        with mock.patch("xytd_cam.ui.dock_controls.is_reduced_motion_enabled", return_value=False):
+        with mock.patch("xytd_cam.ui.dock.dock_controls.is_reduced_motion_enabled", return_value=False):
             # 在线 -> 离线：不脉冲
             dock._apply_connection_status(GenesisConnectionStatus(connected=False, message="离线"))
             self.assertFalse(dock.status_dot.is_pulsing)
@@ -295,7 +295,7 @@ class DockAndLiquidMotionTests(unittest.TestCase):
             self.assertFalse(dock.status_dot.is_pulsing)
 
         # 减动效开启时：离线 -> 在线不触发脉冲
-        with mock.patch("xytd_cam.ui.dock_controls.is_reduced_motion_enabled", return_value=True):
+        with mock.patch("xytd_cam.ui.dock.dock_controls.is_reduced_motion_enabled", return_value=True):
             dock._apply_connection_status(GenesisConnectionStatus(connected=False, message="离线"))
             dock._apply_connection_status(GenesisConnectionStatus(connected=True, message="上线"))
             self.assertFalse(dock.status_dot.is_pulsing)
@@ -311,8 +311,8 @@ class DockAndLiquidMotionTests(unittest.TestCase):
         host.show()
         self._app.processEvents()
 
-        with mock.patch("xytd_cam.ui.dock_controls.is_reduced_motion_enabled", return_value=True), \
-             mock.patch("xytd_cam.ui.window_effects.is_reduced_motion_enabled", return_value=True):
+        with mock.patch("xytd_cam.ui.dock.dock_controls.is_reduced_motion_enabled", return_value=True), \
+             mock.patch("xytd_cam.ui.theme.window_effects.is_reduced_motion_enabled", return_value=True):
             section.set_expanded(False, animate=True)
             self.assertEqual(section._anim.state(), QVariantAnimation.Stopped)
             self.assertTrue(section.isHidden())
@@ -325,8 +325,8 @@ class DockAndLiquidMotionTests(unittest.TestCase):
             self.assertEqual(btn._bar_anim.state(), QVariantAnimation.Stopped)
             self.assertEqual(btn._accent_bar.height(), 20)
 
-        with mock.patch("xytd_cam.ui.dock_controls.is_reduced_motion_enabled", return_value=False), \
-             mock.patch("xytd_cam.ui.window_effects.is_reduced_motion_enabled", return_value=False):
+        with mock.patch("xytd_cam.ui.dock.dock_controls.is_reduced_motion_enabled", return_value=False), \
+             mock.patch("xytd_cam.ui.theme.window_effects.is_reduced_motion_enabled", return_value=False):
             section.set_expanded(False, animate=True)
             self.assertEqual(section._anim.state(), QVariantAnimation.Running)
             self.assertLessEqual(section._anim.duration(), MOTION.fast + 45)
@@ -356,7 +356,7 @@ class DockAndLiquidMotionTests(unittest.TestCase):
         return QMouseEvent(kind, local, global_pt, Qt.LeftButton, buttons, Qt.NoModifier)
 
     def test_drag_release_free_placement_and_ball_hover_opacity_motion(self) -> None:
-        from xytd_cam.ui.dock_ball import HOVER_OPACITY, IDLE_OPACITY
+        from xytd_cam.ui.dock.dock_ball import HOVER_OPACITY, IDLE_OPACITY
 
         screen = _FakeScreen("DISPLAY1", QRect(0, 0, 1920, 1080))
         with mock.patch.object(QApplication, "screens", return_value=[screen]), \
@@ -380,7 +380,7 @@ class DockAndLiquidMotionTests(unittest.TestCase):
             dock._set_collapsed(True)
             ball = dock.floating_ball
             self._app.processEvents()
-            with mock.patch("xytd_cam.ui.window_effects.is_reduced_motion_enabled", return_value=False):
+            with mock.patch("xytd_cam.ui.theme.window_effects.is_reduced_motion_enabled", return_value=False):
                 QApplication.sendEvent(ball, QEvent(QEvent.Enter))
                 self.assertIsNotNone(ball._opacity_anim)
                 self.assertEqual(ball._opacity_anim.duration(), MOTION.micro)
@@ -391,7 +391,7 @@ class DockAndLiquidMotionTests(unittest.TestCase):
                 self.assertTrue(QSignalSpy(ball._opacity_anim.finished).wait(2000))
                 self.assertAlmostEqual(ball.windowOpacity(), IDLE_OPACITY, places=2)
 
-            with mock.patch("xytd_cam.ui.window_effects.is_reduced_motion_enabled", return_value=True):
+            with mock.patch("xytd_cam.ui.theme.window_effects.is_reduced_motion_enabled", return_value=True):
                 QApplication.sendEvent(ball, QEvent(QEvent.Enter))
                 self.assertAlmostEqual(ball.windowOpacity(), HOVER_OPACITY, places=2)
                 QApplication.sendEvent(ball, QEvent(QEvent.Leave))

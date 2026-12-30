@@ -12,16 +12,16 @@ from PyQt5.QtCore import QPoint, Qt
 from PyQt5.QtTest import QTest
 from PyQt5.QtWidgets import QApplication
 
-from xytd_cam.ui.add_mark_smt_window import AddMarkSmtWindow
-from xytd_cam.ui.drill_resize_window import DrillResizeWindow, _ToolCheckBox
-from xytd_cam.ui.preview import (
+from xytd_cam.ui.tools.add_mark_smt_window import AddMarkSmtWindow
+from xytd_cam.ui.tools.drill_resize_window import DrillResizeWindow, _ToolCheckBox
+from xytd_cam.ui.previews.preview import (
     _PreviewAddMarkSmtService,
     _PreviewDrillResizeService,
     _PreviewStretchEdgeService,
 )
-from xytd_cam.ui.stretch_edge_window import StretchEdgeWindow
-from xytd_cam.ui.tokens import THEME_DARK, THEME_LIGHT, get_active_theme, set_active_theme
-from xytd_cam.ui.window_utils import ensure_qt_app
+from xytd_cam.ui.tools.stretch_edge_window import StretchEdgeWindow
+from xytd_cam.ui.theme.tokens import THEME_DARK, THEME_LIGHT, get_active_theme, set_active_theme
+from xytd_cam.ui.widgets.window_utils import ensure_qt_app
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -47,15 +47,15 @@ class UiUxBatch3ToolsTests(unittest.TestCase):
 
     def test_source_hygiene_no_qmessagebox_and_no_qcheckbox(self) -> None:
         targets = (
-            "src/xytd_cam/ui/drill_resize_window.py",
-            "src/xytd_cam/ui/drill_resize_cards.py",
-            "src/xytd_cam/ui/drill_resize_layout.py",
-            "src/xytd_cam/ui/drill_resize_rows.py",
-            "src/xytd_cam/ui/add_mark_smt_window.py",
-            "src/xytd_cam/ui/mark_smt_diagram.py",
-            "src/xytd_cam/ui/stretch_edge_window.py",
-            "src/xytd_cam/ui/stretch_edge_canvas.py",
-            "src/xytd_cam/ui/stretch_edge_paint.py",
+            "src/xytd_cam/ui/tools/drill_resize_window.py",
+            "src/xytd_cam/ui/tools/drill_resize_cards.py",
+            "src/xytd_cam/ui/tools/drill_resize_layout.py",
+            "src/xytd_cam/ui/tools/drill_resize_rows.py",
+            "src/xytd_cam/ui/tools/add_mark_smt_window.py",
+            "src/xytd_cam/ui/tools/mark_smt_diagram.py",
+            "src/xytd_cam/ui/tools/stretch_edge_window.py",
+            "src/xytd_cam/ui/tools/stretch_edge_canvas.py",
+            "src/xytd_cam/ui/tools/stretch_edge_paint.py",
         )
         for rel in targets:
             source = (_REPO_ROOT / rel).read_text(encoding="utf-8")
@@ -273,7 +273,7 @@ class UiUxBatch3ToolsTests(unittest.TestCase):
 
     def test_stretch_edge_stage23_refresh_presets_mutex_and_canvas_states(self) -> None:
         from xytd_cam.contracts import LayerMeta, StretchEdgeContext
-        from xytd_cam.ui.stretch_edge_paint import _canvas_font
+        from xytd_cam.ui.tools.stretch_edge_paint import _canvas_font
 
         layers = (LayerMeta("gtl", "board", "signal", "top"), LayerMeta("gko", "board", "rout", "none"))
         ctx_a = StretchEdgeContext(

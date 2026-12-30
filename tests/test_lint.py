@@ -56,8 +56,8 @@ class LintTests(unittest.TestCase):
                             self.assertIn(":1: W901 ", warnings[0])
 
     def test_function_exemptions_require_exact_path_and_name(self):
-        for path, name in ((r"src\xytd_cam\ui\stylesheet_actions.py", "action_styles"),
-                           ("src/xytd_cam/ui/stylesheet_inputs.py", "input_styles")):
+        for path, name in ((r"src\xytd_cam\ui\theme\stylesheet_actions.py", "action_styles"),
+                           ("src/xytd_cam/ui/theme/stylesheet_inputs.py", "input_styles")):
             with self.subTest(path=path, name=name):
                 data = f"def {name}():\n".encode() + b"    pass\n" * 180
                 warnings = []
@@ -70,10 +70,10 @@ class LintTests(unittest.TestCase):
         for path, name in (
             ("modules/drl/verify.py", "verify_drl"),
             (r"modules\char_edit.py", "run"),
-            ("ui/align_frame_diagram.py", "paintEvent"),
-            ("ui/align_frame_window.py", "_build_summary_card"),
-            ("ui/liquid_geometry.py", "compute_state"),
-            ("ui/preview_artwork.py", "load_context"),
+            ("ui/tools/align_frame_diagram.py", "paintEvent"),
+            ("ui/tools/align_frame_window.py", "_build_summary_card"),
+            ("ui/theme/liquid_geometry.py", "compute_state"),
+            ("ui/previews/preview_artwork.py", "load_context"),
         ):
             with self.subTest(path=path, name=name):
                 data = f"def {name}():\n".encode() + b"    pass\n" * 180

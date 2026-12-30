@@ -118,7 +118,8 @@ def inventory(root, exclude=None):
 
 def version(files):
     # 旧开发包仍在 UI 令牌文件中声明版本。
-    source = files.get(VERSION_FILE) or files.get("src/xytd_cam/ui/tokens.py")
+    source = (files.get(VERSION_FILE) or files.get("src/xytd_cam/ui/theme/tokens.py")
+              or files.get("src/xytd_cam/ui/tokens.py"))
     if source is not None:
         try:
             tree = ast.parse(source.read_bytes())

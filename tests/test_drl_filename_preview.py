@@ -7,9 +7,9 @@ from unittest.mock import patch
 
 from xytd_cam.modules.drl.basics import build_drill_filename, format_drill_scale
 from xytd_cam.contracts import OutputDrlRequest
-from xytd_cam.ui.output_drl_window import OutputDrlWindow, format_drill_filename
-from xytd_cam.ui.preview_exports import _PreviewOutputDrlService
-from xytd_cam.ui.window_utils import ensure_qt_app
+from xytd_cam.ui.tools.output_drl_window import OutputDrlWindow, format_drill_filename
+from xytd_cam.ui.previews.preview_exports import _PreviewOutputDrlService
+from xytd_cam.ui.widgets.window_utils import ensure_qt_app
 from tests.temp_paths import temp_dir
 
 

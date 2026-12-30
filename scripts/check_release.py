@@ -166,13 +166,14 @@ def discover_import_pairs(root: Path) -> Tuple[Tuple[str, str], ...]:
         "output_drl": "drl.service", "makedwg": "makedwg.service",
     }
     pairs = []
-    for path in (package / "ui").glob(f"*{suffix}.py"):
+    for path in (package / "ui").rglob(f"*{suffix}.py"):
         stem = path.stem[:-len(suffix)]
         stem = services.get(stem, stem)
         if not (package / "modules" / f"{stem.replace('.', '/')}.py").is_file():
             stem += "_service"
         if path.is_file() and (package / "modules" / f"{stem.replace('.', '/')}.py").is_file():
-            pairs.append((f"xytd_cam.ui.{path.stem}", f"xytd_cam.modules.{stem}"))
+            rel_mod = ".".join(path.relative_to(package / "ui").with_suffix("").parts)
+            pairs.append((f"xytd_cam.ui.{rel_mod}", f"xytd_cam.modules.{stem}"))
     return tuple(sorted(pairs))
 
 
@@ -264,7 +265,7 @@ def check_hiddenimports_sync(root: Path) -> CheckResult:
     package = root / "src" / "xytd_cam"
     exclusions = {
         "contracts": set(),
-        "ui": {*DEV_ONLY_PREVIEW_UI, "installer_window", "recorder_window"},
+        "ui": {*DEV_ONLY_PREVIEW_UI, "apps.installer_window", "apps.recorder_window"},
         # 安装器及其权限检查仅随 Setup 打包。
         "modules": {"installer", "recorder"},
         "core": {"genesis_client", "gateway_client", "logging_utils"},
@@ -370,7 +371,7 @@ def check_no_private_reexports(root: Path) -> CheckResult:
 
 
 def check_ui_structure(root: Path) -> CheckResult:
-    failures = release_ui_guardrails.ui_structure_failures(root, enforce_subpackages=False)
+    failures = release_ui_guardrails.ui_structure_failures(root, enforce_subpackages=True)
     return CheckResult("ui_structure", not failures, "\n".join(failures) or "UI 目录结构和子包依赖方向正确")
 
 
@@ -508,8 +509,8 @@ import sys, unittest
 sys.path.insert(0, "tests")
 suite = unittest.defaultTestLoader.loadTestsFromNames(sys.argv[1:])
 # 保持应用与主题管理器同寿命，避免单个用例的局部引用释放整个 Qt 应用。
-if "xytd_cam.ui.window_utils" in sys.modules:
-    app = sys.modules["xytd_cam.ui.window_utils"].ensure_qt_app()
+if "xytd_cam.ui.widgets.window_utils" in sys.modules:
+    app = sys.modules["xytd_cam.ui.widgets.window_utils"].ensure_qt_app()
 result = unittest.TextTestRunner().run(suite)
 sys.exit(not result.wasSuccessful() or not result.testsRun)
 """

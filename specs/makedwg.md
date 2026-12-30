@@ -1,15 +1,15 @@
 # 行为规格卡：生成单体图（MakeDwg）
 
-2026-12-28 核对[单体图服务](../src/xytd_cam/modules/makedwg/service.py)和[主窗口](../src/xytd_cam/ui/makedwg_window.py)。当前版本见[工具清单](../README.md#工具清单)。
+2026-12-28 核对[单体图服务](../src/xytd_cam/modules/makedwg/service.py)和[主窗口](../src/xytd_cam/ui/tools/makedwg_window.py)。当前版本见[工具清单](../README.md#工具清单)。
 
-维护入口见[绘图与外形](../src/xytd_cam/modules/makedwg/drawing.py)、[分组与受保护层](../src/xytd_cam/modules/makedwg/rules.py)、[分类和排版](../src/xytd_cam/modules/makedwg/layout.py)、[图层发布与回滚](../src/xytd_cam/modules/makedwg/publish.py)、[图框与 DXF 校验](../src/xytd_cam/modules/makedwg/layout.py)（实体解析与校验拆至 [frame_geometry.py](../src/xytd_cam/modules/makedwg/frame_geometry.py)、[frame_inspection.py](../src/xytd_cam/modules/makedwg/frame_inspection.py)），以及前端[预览窗口](../src/xytd_cam/ui/makedwg_preview.py)（含 [makedwg_panels.py](../src/xytd_cam/ui/makedwg_panels.py)、[makedwg_controls.py](../src/xytd_cam/ui/makedwg_controls.py)、[makedwg_preview_params.py](../src/xytd_cam/ui/makedwg_preview_params.py)、[单元编辑器](../src/xytd_cam/ui/makedwg_controls.py)）。预览和生成共享分组和排版，每次操作各自读取现场。旧排版函数保留兼容入口。
+维护入口见[绘图与外形](../src/xytd_cam/modules/makedwg/drawing.py)、[分组与受保护层](../src/xytd_cam/modules/makedwg/rules.py)、[分类和排版](../src/xytd_cam/modules/makedwg/layout.py)、[图层发布与回滚](../src/xytd_cam/modules/makedwg/publish.py)、[图框与 DXF 校验](../src/xytd_cam/modules/makedwg/layout.py)（实体解析与校验拆至 [frame_geometry.py](../src/xytd_cam/modules/makedwg/frame_geometry.py)、[frame_inspection.py](../src/xytd_cam/modules/makedwg/frame_inspection.py)），以及前端[预览窗口](../src/xytd_cam/ui/tools/makedwg_preview.py)（含 [makedwg_panels.py](../src/xytd_cam/ui/tools/makedwg_panels.py)、[makedwg_controls.py](../src/xytd_cam/ui/tools/makedwg_controls.py)、[makedwg_preview_params.py](../src/xytd_cam/ui/tools/makedwg_preview_params.py)、[单元编辑器](../src/xytd_cam/ui/tools/makedwg_controls.py)）。预览和生成共享分组和排版，每次操作各自读取现场。旧排版函数保留兼容入口。
 
 - **对标旧脚本**：`C:/Genesis/AutoCAM.LT/makedwg.LT.exe`（`autocam.db` `Id=218`, `ItemName=makedwg`）
 - **证据来源**：`C:\tmp\log-genflex186a1.15944.20261203.1955`（双面 `2s43446a0`）、`C:\tmp\log-genflex186a1.12644.20261201.1556`（单面 `1s43401a0`）、`C:\tmp\log-genflex186a1.15748.20261008.1856`（`solder_mask` 轮廓化分支）、`C:\tmp\log-genflex186a1.14112`（当前 `2s43462a0` 启动日志）
 - **历史区别**：`V1.4` 曾按组分行、每行最多四列。当前工作台按配置排序并按实际单元尺寸自适应排版。
 
 ## 1. 启动前置检查与画布分组排序规则
-1. 工作台首次打开和刷新时按[当前页绑定规则](../docs/context/MAP.md#调用链)核对会话、料号和 Step。顶栏可手选同一料号的其他 Step，[窗口](../src/xytd_cam/ui/makedwg_progress.py)在本地记录选择。预览、生成和导出均核对本窗所选 Step。刷新失败后须重新加载成功才能继续。
+1. 工作台首次打开和刷新时按[当前页绑定规则](../docs/context/MAP.md#调用链)核对会话、料号和 Step。顶栏可手选同一料号的其他 Step，[窗口](../src/xytd_cam/ui/tools/makedwg_progress.py)在本地记录选择。预览、生成和导出均核对本窗所选 Step。刷新失败后须重新加载成功才能继续。
 2. 常规加载时，单工单与[多工单](../docs/context/MAP.md#多工单核对)统一通过 `JobScope` 与 [job_scope.py](../src/xytd_cam/core/job_scope.py) 按显式目标切组并回读，Runner 解析的 `(JOB, STEP)` 和脚本内实时页须与工作台核对的目标一致，才执行 `COM delete_unused_sym,job=<JOB>`。恢复进度时忽略环境变量和历史日志，核对当前编辑页，跳过清理。2026-12-28 [离线回归](../tests/drawing_preview_cases.py)覆盖脚本两次读取均指向同一旧页、独立核对结果不符时不清理。
 3. 通过 `DO_INFO -t matrix -e <JOB>/matrix -d ROW` 获取有效层。预览与生成复核名称、上下文、类型和面的矩阵列长度及重名，选中层类型为空时停止。无方向层允许空的面属性。生成必须有 `gko`。同一料号、Step 的既有画布可在原始外形层缺失时继续导出。
 4. **前端选层列表**按 Genesis Matrix 原始行序展示，提供搜索框与「线路 / 板层 / 清空」快捷选层。新任务默认 0 选中。主窗口提供「外形来源」切换（`PROFILE` / `GKO`，默认 `PROFILE`，不跨任务持久化记忆，贴片图保持现状不变）。[恢复进度](../README.md#误关页面后继续)时仅勾选仍存在的图层，同时恢复外形来源、排版、底层镜像、图框配置、导出目录及自动分拣开关。只有本次工作台生成成功且目标层仍在时才进入导出阶段。选层、外形来源、几何排版、有效面别、成员或顺序改变后须重新生成，重新生成失败后须再次生成成功才能导出。
@@ -27,7 +27,7 @@
 
 ### 图层规则设置
 
-2026-12-21 核对[匹配规则](../src/xytd_cam/modules/makedwg/rules.py)与[模拟用例](../tests/test_makedwg_rules.py)。2026-12-22 核对[规则窗口](../src/xytd_cam/ui/makedwg_rules_dialog.py)与[界面用例](../tests/test_makedwg_rules_ui.py)。
+2026-12-21 核对[匹配规则](../src/xytd_cam/modules/makedwg/rules.py)与[模拟用例](../tests/test_makedwg_rules.py)。2026-12-22 核对[规则窗口](../src/xytd_cam/ui/tools/makedwg_rules_dialog.py)与[界面用例](../tests/test_makedwg_rules_ui.py)。
 
 - 「标准图层」和「辅料设置」的列标题仅作说明，按下时保持静止。单击名称只标记当前单元格和行号，双击或按 F2 编辑。上移、下移和删除仍作用于当前行。
 - 2026-12-22 核对[安装包预置规则](../assets/XYTD_DWG_Rules.json)。无个人配置时首用及点击「恢复默认」均读取这份文件，含 16 条标准图层和 7 条辅料规则。`f01` 归入「钻孔+外形」，内层线路、`mk` 和 `outline` 未预置。升级保留已保存的个人规则，如需切换到安装包预置规则，点击「恢复默认」后再点「保存」。
