@@ -8,7 +8,7 @@ XYTD_CAM 为 Genesis 2000 提供 38 个 CAM 工具，覆盖原稿、单片、钻
 
 | 组件 | 版本 | 构建产物 |
 | --- | --- | --- |
-| CAM 套件 | **V3.71** | `dist/XYTD_CAM_Setup_V3.71.exe` |
+| CAM 套件 | **V3.72** | `dist/XYTD_CAM_Setup_V3.72.exe` |
 | 需求采集器 | **V1.10** | `dist/XYTD_Recorder_V1.10.exe` |
 
 版本由 [contracts/tools.py](src/xytd_cam/contracts/tools.py) 定义，经 [ui/tokens.py](src/xytd_cam/ui/tokens.py) 导出。支持 Windows 10/11 x64，开发与构建使用 64 位 Python 3.12。表中列出预期文件名，同名旧包仍需按[构建记录](docs/context/RUNBOOK.md#构建与发布检查)核实来源。部署前核对[实机验证缺口](docs/context/RISKS.md)和[冒烟清单](specs/release_checklist.md)。
@@ -90,7 +90,7 @@ XYTD_CAM 为 Genesis 2000 提供 38 个 CAM 工具，覆盖原稿、单片、钻
 | PNL 处理 | **排气槽PNL封边** | `fengbian_vent_pnl` | **`V1.1`** | 仅在唯一拼板 Step 执行：始终弹窗手工选层与逐层设定 45°/135°，铺 8 mm 线宽 / 10 mm 线距表格式斜线（不铺四周实心铜），线/弧/文字不外扩，静态文字分批建局部铜底、`$$` 动态文字在试算层按 3 mm 负性开窗避让并正性叠回 | [fengbian.md](specs/fengbian.md) |
 | PNL 处理 | **复杂产品封边** | `fengbian_complex` | **`V1.1`** | 仅在唯一拼板 Step 执行：始终弹窗逐层组合「不填铜 / 实心铜 / 网格铜 / 排气槽（45°/135°）」样式，实心层走直通流程、其余各组复用对应单工具等价优化口径，未选层零改动 | [fengbian.md](specs/fengbian.md) |
 | PNL 处理 | **计算金面积** | `gold_area` | **`V1.16`** | 仅 PNL 结果可作生产依据，其他 Step 结果待确认。按线路与阻焊配对计算，`1S` 料号 `gtl/ct` 齐全时只算顶面。自动清理本次确认的拍平层、填铜备份层和距离图，参与面辅助层重名时保留原层并停止计算 | [gold_area.md](specs/gold_area.md) |
-| 资料导出 | **导出 TGZ** | `output_tgz` | **`V1.10`** | 全工单 ODB++ 归档，默认导出前保存，可关闭。先在独立目录校验归档完整性，通过后自动替换同名旧件。开启自动分拣时交付至版本目录下的 `CAM` | [output_tgz.md](specs/output_tgz.md) |
+| 资料导出 | **导出 TGZ** | `output_tgz` | **`V1.11`** | 全工单 ODB++ 归档，默认导出前保存，可关闭。先在独立目录校验归档完整性，通过后自动替换同名旧件。开启自动分拣时交付至版本目录下的 `CAM` | [output_tgz.md](specs/output_tgz.md) |
 | 资料导出 | **导出 DXF** | `output_dxf` | **`V1.18`** | 默认不选层，底层默认镜像。可在临时层执行严格去重，并仅对开窗/阻焊/电磁膜/线路等面层在单片中转轮廓熔合，外形/补强/Mark 等纯线层保持原线条拓扑；遇同名临时层停止。旋转或翻转从属 Step 在源 Step 预处理，仅支持 1:1 导出。涨缩需切到源 Step 或非从属拼板。自动分拣至版本目录下的 `JG` | [output_dxf.md](specs/output_dxf.md) |
 | 资料导出 | **导出 GBR** | `output_gerber` | **`V2.43`** | 默认不选层，默认开启导出前网络检测。开短路或报告无法确认时停止。支持逐层镜像、正负片和固定涨缩，换料号刷新后重置选择和参数。核对本批文件后分拣 | [output_gerber.md](specs/output_gerber.md) |
 | 资料导出 | **导出钻带** | `output_drl` | **`V1.37`** | 普通导出在临时层打散钻字，层名不附加下划线，非镀钻字圆孔统一为 `r400`。默认不选层。「选主钻」选板层 `f01`，「选本步板层」排除已核实的空副钻，资料层可手选。默认 `lt_excellon` 依赖 AutoCAM.LT。常规双面板在隔离验证时[可选独立机台](specs/output_drl.md#常规双面板独立机台)。追溯实际源 Step（支持 `dwg` 等非标准命名 Step 独立导出，仅清理自身及 S&R 关联子板），清孔前核对会话和注册风险，无待同步从属 Step 时预检全部勾选层。清重孔**不可撤销**。展平临时层 `L_` 上自动将 399~401 µm 非镀 `.canned_text` 圆孔规范为标准 `r400`（不改动正式层），确认异常和证据不足均停止交付，本机留存同批复核依据，诊断包只含限长摘录。同步后逐层核验圆孔、有向直槽和横竖长圆焊盘槽，支持 `Plate`/`Nplate`/`Via` 镀别，刀表异常指出字段，同因提示合并，整批通过后直接覆盖同名文件 | [output_drl.md](specs/output_drl.md) |

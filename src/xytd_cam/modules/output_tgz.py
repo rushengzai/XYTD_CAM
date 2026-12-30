@@ -77,16 +77,20 @@ class OutputTgzService(ExportService):
             with run_staged_export(target_dir, ".tgz", auto_sort=request.auto_sort, isolate=True) as (
                 export_dir, staged, verified_files,
             ):
-                if request.save_before_export:
-                    try:
-                        client.checked_com("save_job", job=job, override="no")
-                    except RuntimeError as exc:
-                        raise RuntimeError(f"保存工单失败：{exc}") from exc
-                client.checked_com(
-                    "export_job", submode="full", mode="tar_gzip",
-                    overwrite="yes",
-                    path=export_dir.as_posix().rstrip("/") + "/", job=job,
-                )
+                scope_notes: list[str] = []
+                with client.command_scope(scope_notes):
+                    if request.save_before_export:
+                        try:
+                            client.checked_com("save_job", job=job, override="no")
+                        except RuntimeError as exc:
+                            raise RuntimeError(f"保存工单失败：{exc}") from exc
+                    client.checked_com(
+                        "export_job", submode="full", mode="tar_gzip",
+                        overwrite="yes",
+                        path=export_dir.as_posix().rstrip("/") + "/", job=job,
+                    )
+                if scope_notes:
+                    raise RuntimeError("；".join(scope_notes))
                 name, = verified_files((expected,))
                 found = export_dir / name
                 size = _verified_archive_size(found)

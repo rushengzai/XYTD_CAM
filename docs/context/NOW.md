@@ -4,9 +4,10 @@
 
 ## 当前基线
 
-2026-12-29，工作分支 `refactor/arch-consolidation`，P5 起点 `1db7762`（V3.70）。本地开发版套件 **`V3.71`**、钻带 **`V1.37`**、金面积 **`V1.16`**、单体图 **`V1.37`**、贴片图 **`V1.63`**，采集器沿用 **`V1.10`**，共注册 **38 项**工具（详见[工具清单](../../README.md#工具清单)）。独立机台与批次盘库进展及隔离工作树候选 `V1.37 B` 复盘见[机台开发专属](../../机台开发专属.md)；独立机台仅在断网副本试装，未改宿主 Genesis、F10 或生产配置，未发布。Python 3.12 迁移第 05 阶段 S01 尚未放行，历史 S01 逐轮明细与更早版本已归档至[版本档案](history/releases.md#版本变更记录)与[S01 合成联测](history/s01_20261228.md)。
+2026-12-30，当前主干 `main` 开发版套件 **`V3.72`**（`output_tgz` 升至 **`V1.11`**，钻带 `V1.37`、金面积 `V1.16`、单体图 `V1.37`、贴片图 `V1.63` 等未改动模块与采集器 `V1.10` 保持原版本），共注册 **38 项**工具（详见[工具清单](../../README.md#工具清单)）。独立机台与批次盘库进展及隔离工作树候选 `V1.37 B` 复盘见[机台开发专属](../../机台开发专属.md)；独立机台仅在断网副本试装，未改宿主 Genesis、F10 或生产配置，未发布。Python 3.12 迁移第 05 阶段 S01 尚未放行，历史 S01 逐轮明细与更早版本已归档至[版本档案](history/releases.md#版本变更记录)与[S01 合成联测](history/s01_20261228.md)。
 
-- **近期开发进展**（V3.59–V3.71 逐版变更见[版本档案](history/releases.md#版本变更记录)）
+- **近期开发进展**（V3.59–V3.72 逐版变更见[版本档案](history/releases.md#版本变更记录)）
+  - V3.72（Batch 3 缺陷修复与洁净机全量验收）：修复 `src/xytd_cam/modules/output_tgz.py` 缺少 `client.command_scope` 导致未检出工单 `save_job` 返回 `112070` 时被 `VON` 中止并误报“忙或弹窗”的问题（`output_tgz` `V1.10` → `V1.11`），重新构建 `dist/XYTD_CAM_Setup_V3.72.exe` 并在断网洁净 VM 完成三批次写入与高 DPI 全闭环验收。
   - V3.71（P5）：在 P1–P4 的[分层结构](MAP.md#源码与入口)和[四项架构门禁](../../AGENTS.md#架构分层与门禁铁律)基础上，合拢 10 组 UI 文件，更新导入与打包清单。38 项工具和独立采集器沿用 V3.70 的版本，主题、动效和交互保持原设计。当前行限见[提交检查](RUNBOOK.md#提交检查)。
   - V3.69–V3.70：钻带改用临时层隔离钻字处理，线检更新网格过滤与并发扫描。
   - `8bf3af7`（V3.68 后续）：隔离矢量图标缓存目录（`XYTD_ICON_CACHE_DIR` / `LOCALAPPDATA`），新增 `scripts/triage_diag.py --extract-replay` 诊断回放提取，并完成断网 VM 真机 E105 六工具只读验证与抓包沉淀（`tests/fixtures/e105_logs/` 扩充至 **6 组**，含 `06_vm_real_e105_pnl_readonly_and_get_units.log`）。
@@ -16,7 +17,10 @@
   - `4d515fb`–`20d4cca`（V3.60–V3.63）：落地封边四模式（工具数增至 38）与实心封边直通提速、钻带选层与报错分列、金面积 COVERLAY 兼容与单体图/贴片图 DXF 导出参数同步。
   - V3.67 / V1.36 钻带独立机台在[断网副本回归](../../specs/output_drl.md#第七阶段隔离验证结果)通过 116 件、双轴涨缩 8 件及[冻结版新增三十件盲测](../../specs/output_drl.md#冻结版新增三十件盲测)首次交付 21 件（20 件与历史逐字节一致，P935 差用户另加 6 个尾孔，9 件拒交）；最新批次盘库入口（`scripts/drl_batch_entries.py`）与后续扩样记录统一维护在[机台开发专属](../../机台开发专属.md)。
 - **当前验证状态**：
-  - V3.71（`b2d18ab`）已完成断网 Win10（`XYTD-AUTO-W10`）P6 两轮只读验证、**Batch 1 写入级全流程实测**（`run_20261229_13/report.json`，195/195 全绿，12 张对比图，2 份 DXF，[原生日志回放库](../../tests/fixtures/e105_logs/README.md)扩至 **13 组**）与 **Batch 2 写入级全流程实测**（`batch2_runs/run_20261229_05/out/report.json`，131/131 全绿，12 张对比图，9 份导出件，覆盖 `copper_to_mesh`↔`mesh_to_copper` 大开窗与选区外保护、`surface_separate`/`smooth_copper`/`fill_gap`/`teardrop`/`chamfer`、`char_edit`、`stretch_edge`、`delete_dup_hole`/`slot_add_one`/`drill_resize` 孔距闭锁与写回/`endhole`、`output_tgz`/`output_dxf`/`output_gerber` 正常与短路拦截、`output_drl` LT 预检与洁净母盘 `10004` 阻断清理及 `gold_area`）。Batch 3（安装包全生命周期与高 DPI 多缩放体验）仍待授权 `-ResetToBaseline` 后实测，详见 [P6 实测范围](RISKS.md#p6-实测范围)。尚未正式发版。
+  - V3.71–V3.72 已完成断网 Win10（`XYTD-AUTO-W10`）P6 两轮只读验证与 **Batch 1 / Batch 2 / Batch 3 全三批实测闭环**：
+    - **Batch 1**（`run_20261229_13`，195/195 全绿，12 张对比图，2 份 DXF，原生日志回放库扩至 **13 组**）；
+    - **Batch 2**（`batch2_runs/run_20261229_05`，131/131 全绿，12 张对比图，9 份导出件）；
+    - **Batch 3**（`V3.72`，`batch3_runs/run_20261230_05` + `run_20261230_07_dpi`，16 张高清实拍图全核验）：授权 `-ResetToBaseline` 洁净盘验证 `XYTD_CAM_Setup_V3.72.exe` 空/错口令拦截 → 首次安装 → 免口令覆盖升级 → 卸载逐字节还原 `bindings.xytd.bak` → 重新安装；普通用户 `S01Lab` 零错误 5 核验 84/84 文件、正式 Runner 两项自检、`output_tgz` `112070` 精确报错不误报与检出导出、硬件 `F10` 唤起安装版 `XYTD_Dock.exe` 与防多开/收球唤醒、双工单顶栏锁定/解锁、65/500 层虚拟化选层搜索，以及 1920×1080 Windows 原生 **100%/125%/150%/200%**（`96/120/144/192 DPI`）× 5 预设×4 画布氛围×深浅双模式视觉验收全部通过，详见 [P6 实测范围](RISKS.md#p6-实测范围)。尚未正式发版。
   - V3.68 基线历史结果（不适用于 V3.71）：已完成全仓审查、未跟踪残留清理、非 `core/` 死代码/死导入/重复实现收敛及全仓文档对齐（保留 `src/xytd_cam/core/` 冻结区与钻带 1–4 阶段历史脚本）：完整 10 项 `scripts/check_release.py`（**3,477 项单元测试** + 28 窗口组合 UI 离屏巡检）**10/10 全绿**（63s），`scripts/lint.py --all` 599 个代码文件 0 阻断通过，`scripts/smoke_e2e_board.py` 5/5 阶段通过，`scripts/doc_links.py` 与 `scripts/sync_docs.py` 确定性检查 0 误差。
   - 分层解耦与钻带/当前页离线复核见[分层解耦核验](history/dependencies_20261228.md)与[S01 合成联测](history/s01_20261228.md)。本机真实 Genesis E105 实机复验（`set` 加 MARK 点、`pnl` 网络检测导出 GBR、顶栏锁定实操与 10 分钟真机连跑）、实体高分屏渲染及 `main` 冻结发版另行核对。
 

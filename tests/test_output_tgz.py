@@ -34,6 +34,9 @@ def _tgz():
 
 class OutputTgzTests(unittest.TestCase):
     def setUp(self):
+        # 发布检查会把 TEMP 指向仓库，归档用例单独使用系统用户临时目录。
+        base = Path(os.environ["LOCALAPPDATA"]) / "Temp" if os.name == "nt" else Path(tempfile.gettempdir())
+        self.enterContext(patch("tests.temp_paths._BASE", base.resolve()))
         scratch = temp_dir()
         self.addCleanup(scratch.cleanup)
         self.target = Path(scratch.name).resolve() / "nested" / "export"
@@ -44,6 +47,8 @@ class OutputTgzTests(unittest.TestCase):
         self.transport = Mock()
         self.client = GenesisClient()
         self.client.com = self.transport.com
+        self.client.vof = self.transport.vof
+        self.client.von = self.transport.von
         self.client.get_active_context = self.transport.get_active_context
         self.service = OutputTgzService(self.client)
 
@@ -54,6 +59,47 @@ class OutputTgzTests(unittest.TestCase):
         self.assertFalse(Path(path).exists())
         return call("export_job", submode="full", mode="tar_gzip", overwrite="yes",
                     path=path, job="JobX")
+
+    @staticmethod
+    def _successful_reply(command, **params):
+        if command == "export_job":
+            (Path(params["path"]) / "JobX.tgz").write_bytes(_tgz())
+        return "0", ""
+
+    def test_save_and_export_share_one_command_scope(self):
+        self.client.com.side_effect = self._successful_reply
+        result = self.service.run(OutputTgzRequest("JobX", str(self.target)))
+        self.assertTrue(result.ok, result.message)
+        export = self.export_call()
+        self.assertEqual(self.transport.mock_calls, [
+            call.vof(), call.com("save_job", job="JobX", override="no"),
+            call.com(*export.args, **export.kwargs), call.von(),
+        ])
+
+    def test_unchecked_job_preserves_e105_status_and_restores_von(self):
+        self.client.com.return_value = ("112070", "Job not checked out")
+        with self.assertLogs("xytd_cam.modules.output_tgz", "ERROR"):
+            result = self.service.run(OutputTgzRequest("JobX", str(self.target), save_before_export=True))
+        self.assertIs(result.ok, False)
+        self.assertRegex(result.message, "保存工单失败：.*112070：Job not checked out")
+        self.assertEqual(self.transport.mock_calls, [
+            call.vof(), call.com("save_job", job="JobX", override="no"), call.von(),
+        ])
+
+    def test_von_failure_blocks_delivery_and_preserves_previous_archive(self):
+        self.target.mkdir(parents=True)
+        old = self.target / "JobX.tgz"
+        old.write_bytes(b"previous archive")
+        self.client.com.side_effect = self._successful_reply
+        self.client.von.side_effect = OSError("connection lost")
+        with self.assertLogs("xytd_cam.modules.output_tgz", "ERROR"):
+            result = self.service.run(OutputTgzRequest("JobX", str(self.target)))
+        self.assertIs(result.ok, False)
+        self.assertIn("无法恢复 VON：connection lost", result.message)
+        self.assertEqual(result.output_file, "")
+        self.assertEqual(old.read_bytes(), b"previous archive")
+        self.client.von.assert_called_once_with()
+        self.assertEqual(self.client.com.call_args, self.export_call())
 
     def test_default_output_root_order(self):
         with patch.dict(os.environ, {}, clear=True):
