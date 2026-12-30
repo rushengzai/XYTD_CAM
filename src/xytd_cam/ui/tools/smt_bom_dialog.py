@@ -187,7 +187,7 @@ class SmtBomDialog(BaseToolDialog):
         self._set_notes_state(notes)
         try:
             result = select_bom(self.sheet, rect, self.notes.is_checked())
-            plan_table(result, CLEAR_BOX_BASE)
+            plan_table(result, CLEAR_BOX_BASE, placement="auto")
         except ValueError as exc:
             self.banner.set_banner("warn", str(exc))
             return

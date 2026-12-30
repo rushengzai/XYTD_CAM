@@ -423,6 +423,12 @@ class TablePlan:
     lines: Tuple[Tuple[float, float, float, float], ...] = ()
     text: Tuple[Tuple[float, float, float, float, str], ...] = ()
     height: float = 0
+    placement: str = "top"
+    left: float = 0.0
+
+
+class TableLayoutError(ValueError):
+    """选区内容有效，但在指定位置放不下。"""
 
 
 def _units(ch):
@@ -461,52 +467,79 @@ def _spans(bom, nr, nc):
                 yield span, value
 
 
-def plan_table(bom, box):
-    """按字宽分配栏宽，跨行单元格只补足所跨行的总高度。"""
+def _fit_table(cells, natural, nr, width, font, limit):
+    """按自然列宽分配剩余空间，合并单元格只补足所跨行的总高度。"""
+    nc = len(natural)
+    unit = .8 * font
+    minimum = 6 + 4 * unit
+    padding = 3 if font >= 7 else 2
+    heights = [1.45 * font + padding] * nr
+    if width < nc * minimum or sum(heights) > limit:
+        return None
+    extra = [n - 4 for n in natural]
+    factor = min(unit, (width - nc * minimum) / max(1, sum(extra)))
+    slack = (width - nc * minimum - factor * sum(extra)) / nc
+    offsets = [0.]
+    for n in extra:
+        offsets.append(offsets[-1] + minimum + n * factor + slack)
+    wrapped = {}
+    for span, value in cells:
+        a, b, c, d = span
+        lines = list(_wrap(value, int((offsets[d+1] - offsets[b] - 6) / unit + 1e-6)))
+        wrapped[span] = lines
+        heights[c] += max(0, len(lines) * 1.35 * font + padding - sum(heights[a:c+1]))
+        if sum(heights) > limit:
+            return None
+    return offsets, heights, wrapped
+
+
+def _candidates(placement, width):
+    if placement in ("top", "auto"):
+        for limit, start, end in ((145, 22, 19), (235, 19, 13), (300, 19, 13), (235, 13, 9), (340, 19, 9)):
+            for size in range(start, end, -1):
+                yield "top", width, size / 2, limit
+    if placement in ("right", "auto"):
+        # 同一可读档内优先窄栏，所有宽度都放不下再降档。
+        for sizes in (range(19, 13, -1), range(13, 9, -1)):
+            for side in (300., 360., 420., 480., 500.):
+                for size in sizes:
+                    yield "right", side, size / 2, 455
+
+
+def plan_table(bom, box, placement="top"):
+    """auto 仅用于导入时确认存在可行位置，实际图形择优需分别试排。"""
+    if placement not in ("top", "right", "auto"):
+        raise ValueError("不支持的 BOM 位置。")
     left, bottom, right, top = box
     if bom.reserve_pct:
         if bom.rows or bom.merges or not 30 <= bom.reserve_pct <= 70:
             raise ValueError("手动预留高度应为 30%～70%，不能同时导入表格。")
-        return TablePlan(top - (top - bottom) * bom.reserve_pct / 100)
+        return TablePlan(top - (top - bottom) * bom.reserve_pct / 100, left=left)
     nr = len(bom.rows)
     nc = len(bom.rows[0]) if nr else 0
     if not nc or not any(any(row) for row in bom.rows) or any(len(row) != nc for row in bom.rows):
         raise ValueError("BOM 不能为空或缺列。")
     if nr > 64 or nc > 32 or sum(len(v) for row in bom.rows for v in row) > 30000:
-        raise ValueError("BOM 超出单页容量，请缩小选区或分表。")
+        raise TableLayoutError("BOM 超出单页容量，请缩小选区或分表。")
     cells = list(_spans(bom, nr, nc))
     natural = [4] * nc
     for (_, b, _, d), value in cells:
         if b == d:
             natural[b] = max(natural[b], min(44, max(sum(map(_units, s)) for s in value.split("\n"))))
-    width = right - left
-    for font in range(14, 4, -1):
-        # 宋体拉丁字宽约为大写字高的 0.7，中文双宽，最终由 GDI 逐行核对。
-        unit = .8 * font
-        minimum = 6 + 4 * unit
-        if width < nc * minimum:
-            continue
-        extra = [n - 4 for n in natural]
-        factor = min(unit, (width - nc * minimum) / max(1, sum(extra)))
-        widths = [minimum + n * factor for n in extra]
-        # 短表至少占净空宽度的 85%，均分留白后再换行，长表仍可用满整行。
-        slack = max(0.0, width * .85 - sum(widths)) / nc
-        widths = [w + slack for w in widths]
-        x = [(left + right - sum(widths)) / 2]
-        for w in widths:
-            x.append(x[-1] + w)
-        padding = 4 if font >= 7 else 2
-        heights = [2 * font + padding] * nr
-        wrapped = {}
-        for span, value in sorted(cells, key=lambda item: item[0][2] - item[0][0]):
-            a, b, c, d = span
-            lines = list(_wrap(value, int((x[d+1] - x[b] - 6) / unit + 1e-6)))
-            wrapped[span] = lines
-            heights[c] += max(0, len(lines) * 2 * font + padding - sum(heights[a:c+1]))
-        if sum(heights) <= 400:
+    cells.sort(key=lambda item: item[0][2] - item[0][0])
+    for position, width, font, limit in _candidates(placement, right - left):
+        fit = _fit_table(cells, natural, nr, width, font, limit)
+        if fit:
             break
     else:
-        raise ValueError("BOM 排版过高，无法在一页内清晰显示，请缩小选区或分表。")
+        if placement == "auto":
+            raise TableLayoutError("BOM 排版过高，无法在一页内清晰显示，请缩小选区或分表。")
+        here, other = ("上方", "右侧") if placement == "top" else ("右侧", "上方")
+        raise TableLayoutError(f"BOM 在{here}无法清晰显示，请改选{other}、缩小选区或分表。")
+    offsets, heights, wrapped = fit
+    left = right - width
+    x = [left + offset for offset in offsets]
+    x[-1] = right
     y = [top]
     for h in heights:
         y.append(y[-1] - h)
@@ -515,9 +548,9 @@ def plan_table(bom, box):
     for (a, b, c, d), lines in wrapped.items():
         x0, x1, y0, y1 = x[b], x[d+1], y[c+1], y[a]
         grid.extend(((x0, y0, x1, y0), (x1, y0, x1, y1)))
-        centre = (y0 + y1) / 2
+        pitch = (y1 - y0) / len(lines)
         for i, line in enumerate(lines):
             if line.strip():
-                mid = centre + (len(lines) - 1 - i * 2) * font
-                texts.append((x0, mid - font - 2, x1, mid + font + 2, line))
-    return TablePlan(y[-1], tuple(grid), tuple(texts), font)
+                mid = y1 - (i + .5) * pitch
+                texts.append((x0, mid - pitch / 2, x1, mid + pitch / 2, line))
+    return TablePlan(y[-1], tuple(grid), tuple(texts), font, position, left)

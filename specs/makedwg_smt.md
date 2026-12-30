@@ -1,6 +1,6 @@
 # 行为规格卡：生成贴片图（MakeDwgSmt）
 
-2026-12-28 核对[单体图与贴片图服务](../src/xytd_cam/modules/makedwg/service.py)和[贴片图主窗口](../src/xytd_cam/ui/tools/makedwg_smt_window.py)。当前版本见[工具清单](../README.md#工具清单)。
+2026-12-30 核对[单体图与贴片图服务](../src/xytd_cam/modules/makedwg/service.py)和[贴片图主窗口](../src/xytd_cam/ui/tools/makedwg_smt_window.py)。当前版本见[工具清单](../README.md#工具清单)。
 
 本工具与[生成单体图](makedwg.md)共用 `MakeDwgService`、[绘图与外形](../src/xytd_cam/modules/makedwg/drawing.py)、[分组与受保护层](../src/xytd_cam/modules/makedwg/rules.py)、[排版模块](../src/xytd_cam/modules/makedwg/layout.py)、[预览窗口](../src/xytd_cam/ui/tools/makedwg_preview.py)、[图层发布与回滚](../src/xytd_cam/modules/makedwg/publish.py)及[图框与 DXF 校验](../src/xytd_cam/modules/makedwg/layout.py)（含 [frame_geometry.py](../src/xytd_cam/modules/makedwg/frame_geometry.py)、[frame_geometry.py](../src/xytd_cam/modules/makedwg/frame_geometry.py)、[frame_inspection.py](../src/xytd_cam/modules/makedwg/frame_inspection.py)），通过 `frame_variant="smt"` 隔离画布、排版合并规则、原生图框与分拣交付。
 
@@ -20,11 +20,11 @@
 1. 可直接生成无 BOM 贴片图，也可在「导入 Excel BOM」中选择工作簿。[读取器](../src/xytd_cam/modules/makedwg/smt_bom.py)支持常见 XLSX、XLSM 及 [Excel 97–2003 XLS](../src/xytd_cam/modules/makedwg/smt_bom.py)。只读本地值和合并区域，不运行宏、公式或外链。公式取保存的缓存，错误值或无缓存的公式会阻止导入选区。数值按原值显示，日期、补零等显示格式不复刻，料号请核对前导零。文件限 16 MB，解压限 32 MB，每张可见表预览上限为 5000 行、256 列和 15 万格。
 2. [导入窗口](../src/xytd_cam/ui/tools/smt_bom_dialog.py)优先选中能识别物料表头的工作表，跳过空表与隐藏表。按位号、名称、数量、封装、料号等字段定位，遇到空行、备注或发行记录等结束。可切换工作表，拖动框选含表头的矩形，或点「自动识别」恢复。核对隐藏行列、空位号、替代料和选区外的内容。选区不能切开合并区域。表尾识别出的工艺备注默认附在表下，可关闭。原有替代料行和数量原样保留，不相加。
 3. 确认后锁定本任务的标准图框。Excel 有变动时重新导入。已生成后换表或移除需重新生成。只在当前料号和 Step 的工作台会话内保留选区快照，成功交付、重新开始或退出后清除。前端提供三段模式切换「无 BOM / 导入 Excel / 上方留白」；要在 CAD 手工贴表，改选「上方留白」并在下拉框选择「预留 30%」至「预留 70%」（步长 10%，默认 40%）的净空高度。
-4. [表格排版](../src/xytd_cam/modules/makedwg/smt_bom.py)按列宽、合并区域和换行计算行高，单页硬上限为最多 `64` 行、`32` 列且总字符数 `<= 30000`。表格在上方居中，至少占净空宽度的 85%，不足部分均分到各列，宽表最多用满净空。超出上限或单页放不下时提示缩小选区或分表，不自动分页。
-5. 带框时先扣除上方 BOM 或手动预留区及右侧工艺区，按左侧剩余纸面宽高试排正反面，自动选择上下排或左右排。模型空间产品保持 1:1。自动列间距取单元平均宽度的 6%，行间距取平均高度的 16%，不再拉开两面填满图框。手动指定的间距和列数优先。无框沿用原排版。右侧工艺说明与产品区垂直居中，五行统一使用 25 mm 模板行高，空间不足时缩小行距，保留两组说明之间的间隔。
-6. 预览展示表格和文字，Genesis 参考框只含线条，导出时按微调后的产品边界重新套框，在 `XYTD_BOM_LINE` 与 `XYTD_BOM_TEXT` 层写入可编辑的表格线与文字。
+4. [表格排版](../src/xytd_cam/modules/makedwg/smt_bom.py)按列宽、合并区域和换行紧凑计算行高（单行约 `1.45×` 字高 + 内边距），单页硬上限为最多 `64` 行、`32` 列且总字符数 `<= 30000`。支持「上表下宽图（`top`）」与「左全高图 + 右表（`right`）」两种单页格局：上方格局优先压在净空高 `40%` 内（弹性上限 `340`），右侧格局按列宽自适应占右侧 `300～500` 模板宽（`27%～45%` 净空宽）并为下方工艺说明硬留高度带；字号均优先舒适可读档（`9.5 → 7.0`），放不下再降紧凑档（`6.5 → 5.0`）。导入框选时只要两种格局之一可清晰排下即放行，均超限时提示缩小选区或分表，不自动分页。
+5. 带框时采用图形优先单页重排：右侧 5 行工艺说明窄栏化至约 `27%` 净空宽（字高 `15` 模板单位），无 BOM、上方留白及 `top` 格局下产品区横向宽度由 `50%` 扩展至约 `72%`；`right` 格局下产品区享左侧 `100%` 净空全高，工艺说明在右侧 BOM 下方垂直居中。导入 Excel BOM 默认 `bom_placement="auto"`，分别试排 `top` 与 `right` 并以纸面图形更大（`frame_scale` 更小，差距 `<2%` 时选 BOM 字号更大）自动择优；预览窗口提供 `BOM 位置`（`自动 / 上方 / 右侧`）三段切换并持久化偏好，生成时锁定实际格局透传给导出，避免微调边界后导出格局突变。模型空间产品保持 1:1；自动列间距取单元平均宽度的 6%，行间距取平均高度的 16%，手动间距和列数优先。无框沿用原排版。
+6. 预览展示表格和文字，Genesis 参考框只含线条，导出时按微调后的产品边界和锁定格局重新套框，在 `XYTD_BOM_LINE` 与 `XYTD_BOM_TEXT` 层写入可编辑的表格线与文字。
 
-2026-12-21 已用两份 XLSX 和一份 XLS 检查识别、预览与模拟导出，覆盖长位号、发行记录、合并替代料与备注。[读取和排版测试](../tests/test_smt_bom.py)及[窗口与服务测试](../tests/test_makedwg_smt.py)使用合成数据。2026-12-27，冻结 V3.46 Runner 在本机 E105 通过后台 RPC 从合成工单导出无框、无框丝印加宽和带框含合成 BOM 的三份贴片图，均通过 AC1015 结构及丝印、锡膏双层实体检查。带框图的三行两列 BOM 文本与输入一致。工作台导入 Excel 后出图、客户工单及实际 CAD 显示与打印待验收。
+2026-12-30 在断网隔离虚拟机 `XYTD-AUTO-W10` 的真实 Genesis E105 中完成四组端到端实测（`2s43791a0.tgz` 无 BOM / 18 行 BOM 自动择优与强制上方对比、`4p43483a0-s.tgz` 32 行长位号大 BOM 自动择优）：双层 T 型板自动命中 `right` 格局（缩放 `0.0942` 与无 BOM 持平，较强制上方 `0.1419` 打印面积增大约 `2.27×`），四层扁长板自动命中 `top` 格局，四份原生 AC1015 DXF 均通过结构及 `smt-silk` / `smt-paste` / `XYTD_BOM_LINE` / `XYTD_BOM_TEXT` / `XYTD_FRAME_NOTE` 图层核验，导出后画布与临时层自动清零；离线单测与预览窗口离屏渲染覆盖全状态。实际客户工单与车间纸面打印效果待现场复核。
 
 ## 2. 独立画布与发布保护
 

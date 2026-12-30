@@ -8,7 +8,7 @@ import re
 from dataclasses import replace
 from typing import Dict, List, Mapping, Sequence, Tuple
 from xytd_cam.core.genesis_client import GenesisCommunicationError, Info
-from xytd_cam.modules.makedwg.layout import layout_aspect
+from xytd_cam.modules.makedwg.layout import layout_aspect, smt_plan
 from xytd_cam.modules.makedwg.layout import (
     _adaptive_plan, clip_smt_outside, drawing_plan, group_layers_for_makedwg, is_smt_group_mirrored,
     SMT_FIXED_LAYERS, SMT_PROCESS_KEYS, smt_cell_groups, smt_output_layers, smt_process_members,
@@ -369,7 +369,7 @@ class _MakedwgDrawing:
                 raise RuntimeError("外形层隔离收尾失败")
 
         a4 = frame_config is not None
-        target_aspect = layout_aspect(variant, request.bom, a4)
+        target_aspect = layout_aspect(variant, None, a4)
         if variant == "smt":
             units = [(layers[rep], tuple(layers[member] for member in members)) for rep, members in unit_defs]
             groups = (("smt", "贴片图", tuple(rep for rep, _ in units)),)
@@ -463,8 +463,11 @@ class _MakedwgDrawing:
             sizes[name] = (right - left, top - bottom)
             unit_temps[name] = tuple(temps)
         gaps = dict(col_gap_mm=col_gap, row_gap_mm=row_gap, max_cols=cols)
-        labels = ()
-        if drawing:
+        labels, resolved = (), ""
+        if variant == "smt" and a4 and request.bom:
+            plan, resolved = smt_plan(groups, sizes, request.bom, request.bom_placement,
+                                      frame_config.max_fill_ratio, gaps)
+        elif drawing:
             plan, labels = drawing_plan(drawing, layers, sizes, request, target_aspect,
                                         a4_ratio=frame_config.max_fill_ratio if a4 else None, **gaps)
         else:
@@ -490,4 +493,4 @@ class _MakedwgDrawing:
             processed = tuple(member for layer, _, _ in plan for member in member_map[layer.name])
         else:
             processed = tuple(layer.name for layer, _, _ in plan)
-        return angle == 90, processed, labels
+        return angle == 90, processed, labels, resolved

@@ -148,7 +148,7 @@ class MakeDwgSmtServiceTests(unittest.TestCase):
         self.assertEqual(cam.contents["edit-smt-silk"], previous_silk)
         self.assertEqual(cam.contents["edit-smt-paste"], previous_paste)
 
-    def test_preview_layout_merges_groups_and_uses_smt_left_half_frame(self):
+    def test_preview_layout_merges_groups_and_uses_smt_note_column(self):
         cam = _smt_cam(("gw-gtp", "gw-gto", "gw-gbp", "gw-gbo"))
         cam.outline = bounds(100, 40)
         cam.cells = [bounds(120, 50), bounds(100, 45), bounds(110, 40), bounds(105, 55)]
@@ -164,6 +164,8 @@ class MakeDwgSmtServiceTests(unittest.TestCase):
         self.assertEqual([c.mirrored for c in preview.cells], [False, True])
         self.assertEqual([c.group for c in preview.cells], ["顶层贴片", "底层贴片"])
         self.assertTrue(preview.frame_applied)
+        self.assertEqual(preview.resolved_bom_placement, "")
+        self.assertEqual(clear_box("smt"), (36, 170, 837, 752))
         expected_scale = round(
             compute_frame_placement((0.0, 0.0, preview.width, preview.height), variant="smt").scale, 6,
         )
@@ -236,6 +238,11 @@ class MakeDwgSmtServiceTests(unittest.TestCase):
         self.assertEqual(exp_direct.exported_file, (direct / "2S43600A0-贴片图.dxf").as_posix())
 
     def test_bom_preview_run_and_export_match_without_touching_dwg(self):
+        for setting, resolved in (("auto", "top"), ("top", "top"), ("right", "right")):
+            with self.subTest(setting=setting):
+                self._check_bom_geometry(setting, resolved)
+
+    def _check_bom_geometry(self, setting, resolved):
         cam = _smt_cam()
         cam.outline = bounds(180, 40)
         cam.cells = [bounds(180, 40)] * 4
@@ -243,17 +250,23 @@ class MakeDwgSmtServiceTests(unittest.TestCase):
         svc = MakeDwgService(cam, "2s43600a0", "edit", 42, frame_variant="smt")
         bom = SmtBom((("位号", "规格"), ("C1", "10V"), ("", "替代料"), ("备注 全检", "")),
                      ((1, 0, 2, 0), (3, 0, 3, 1)))
-        req = MakeDwgRequest("2s43600a0", "edit", ("gw-gtp", "gw-gbp"), frame_variant="smt", bom=bom)
+        req = MakeDwgRequest("2s43600a0", "edit", ("gw-gtp", "gw-gbp"), frame_variant="smt", bom=bom,
+                             bom_placement=setting)
         self.assertFalse(svc.preview_layout(replace(req, add_frame=False)).ok)
         self.assertFalse(svc.preview_layout(replace(req, frame_variant="dwg")).ok)
         preview = svc.preview_layout(req)
         self.assertTrue(preview.ok, preview.message)
         self.assertEqual((preview.columns, preview.rows), (1, 2))
         self.assertAlmostEqual(preview.frame_outer_width / preview.frame_outer_height, 286.5 / 199.5, places=6)
-        self.assertAlmostEqual(180 * 286.5 / preview.frame_outer_width, 133.23, delta=0.1)
-        self.assertTrue(all(y + h < 0 for _, y, _, h, _ in preview.bom_text))
+        self.assertEqual(preview.resolved_bom_placement, resolved)
+        if resolved == "top":
+            self.assertAlmostEqual(180 * 286.5 / preview.frame_outer_width, 801 * 286.5 * 0.99 / 1189, delta=0.01)
+            self.assertTrue(all(y + h < 0 for _, y, _, h, _ in preview.bom_text))
+        else:
+            self.assertTrue(all(x > preview.width for x, *_ in preview.bom_text))
         result = svc.run(req)
         self.assertTrue(result.ok, result.message)
+        self.assertEqual(result.resolved_bom_placement, resolved)
         self.assertEqual(preview.frame_scale, result.frame_scale)
         self.assertEqual(len(cam.moved_cells), 4)
         for silk_rect, paste_rect in zip(cam.moved_cells[::2], cam.moved_cells[1::2]):
@@ -268,8 +281,9 @@ class MakeDwgSmtServiceTests(unittest.TestCase):
         cam.export_names = ("edit-smt-silk.dxf",)
         cam.export_data = {"edit-smt-silk.dxf": genesis_dxf(layers=("edit-smt-silk", "edit-smt-paste"))}
         exp = svc.export_dwg(MakeDwgExportRequest(
-            req.job, req.step, result.output_layers[0], str(self.scratch / "out"), auto_sort=False,
+            req.job, req.step, result.output_layers[0], str(self.scratch / setting), auto_sort=False,
             add_frame=True, frame_variant="smt", bom=bom, output_layers=result.output_layers,
+            bom_placement=result.resolved_bom_placement,
         ))
         self.assertTrue(exp.ok, exp.message)
         raw = Path(exp.exported_file).read_bytes()
@@ -295,12 +309,51 @@ class MakeDwgSmtServiceTests(unittest.TestCase):
                            "元件客供 036客户 不接收锡珠/助焊剂/气泡小于25%", "焊盘上锡", "连接器、IC客供")}]
         self.assertEqual(len(right_notes), 3)
         self.assertEqual(len({rec[40] for rec in right_notes}), 1)
-        self.assertTrue(all(float(rec[41]) == 1.0 for rec in right_notes))
+        self.assertTrue(all(float(rec[11]) > left + preview.width for rec in right_notes))
+        factors = sorted(float(rec[41]) for rec in right_notes)
+        self.assertEqual(factors[1:], [1.0, 1.0])
+        self.assertTrue(0 < factors[0] < 1.0)
+        table_bottom = min(float(value) for row in records if dict(row).get(8) == "XYTD_BOM_LINE"
+                           for key, value in row if key == 20)
+        self.assertTrue(all(float(rec[21]) + float(rec[40]) < table_bottom for rec in right_notes))
         self.assertEqual(sum(rec.get(8) == "XYTD_BOM_LINE" for rec in entities), 14)
         layers = _table(pairs, "LAYER")
         layer_names = {dict(rec)[2] for rec in layers[1:]}
         self.assertTrue({"edit-smt-silk", "edit-smt-paste"} <= layer_names)
         self.assertEqual(int(dict(layers[0])[70]), len(layers) - 1)
+
+    def test_export_locks_auto_choice_when_adjusted_product_bounds_favor_right(self):
+        cam = _smt_cam()
+        cam.outline = bounds(180, 40)
+        cam.cells = [cam.outline] * 4
+        cam.output = None
+        service = MakeDwgService(cam, "2s43600a0", "edit", 42, frame_variant="smt")
+        bom = SmtBom((("位号", "规格"), ("C1", "10V")))
+        req = MakeDwgRequest("2s43600a0", "edit", ("gw-gtp", "gw-gbp"), frame_variant="smt", bom=bom)
+        result = service.run(req)
+        self.assertTrue(result.ok, result.message)
+        self.assertEqual(result.resolved_bom_placement, "top")
+        cam.output = bounds(180, 180)
+        adjusted = (-10, 5, 170, 185)
+        top, right = (compute_frame_placement(adjusted, variant="smt", bom=bom, bom_placement=side)
+                      for side in ("top", "right"))
+        self.assertLess(right.scale, top.scale * 0.98)
+        cam.export_names = ("edit-smt-silk.dxf",)
+        cam.export_data = {"edit-smt-silk.dxf": genesis_dxf(layers=result.output_layers)}
+        exp = service.export_dwg(MakeDwgExportRequest(
+            req.job, req.step, result.output_layers[0], str(self.scratch / "locked"), auto_sort=False,
+            add_frame=True, frame_variant="smt", bom=bom, output_layers=result.output_layers,
+            bom_placement=result.resolved_bom_placement,
+        ))
+        self.assertTrue(exp.ok, exp.message)
+        raw = Path(exp.exported_file).read_bytes()
+        self.assertTrue(inspect_makedwg_dxf(raw).eof)
+        records = _records(_section(_pairs(raw), "ENTITIES"))
+        grid = [row for row in records if dict(row).get(8) == "XYTD_BOM_LINE"]
+        self.assertEqual(len(grid), len(top.table.lines))
+        bottom = min(float(value) for row in grid for key, value in row if key == 20)
+        self.assertAlmostEqual(bottom, top.origin_y + top.scale_y * top.table.bottom, places=5)
+        self.assertGreater(bottom, adjusted[3])
 
     def test_load_context_resumes_smt_canvas_without_gko(self):
         cam = _smt_cam(("gw-gtp",))

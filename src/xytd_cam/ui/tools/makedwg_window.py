@@ -35,6 +35,7 @@ from xytd_cam.contracts import (
     MakeDwgResult,
     SmtBom,
 )
+from .makedwg_preview_params import _BOM_POSITIONS
 from .makedwg_preview import MakeDwgLayoutPreviewDialog, _LayoutOptions
 from ..theme.tokens import APP_TITLE_MAKEDWG, module_version
 from ..widgets.window_utils import ensure_qt_app, shake_widget
@@ -85,6 +86,7 @@ class MakeDwgWindow(_MakedwgPanels, _MakedwgProgress, BaseToolDialog):
         self._created_layers: Tuple[str, ...] = ()
         self._frame_config = DEFAULT_FRAME_CONFIG
         self._bom: Optional[SmtBom] = None
+        self._resolved_bom_placement = ""
         self._overrides = self._units = self._labels = ()
         self._rules = None
         self._rule_error = ""
@@ -286,6 +288,8 @@ class MakeDwgWindow(_MakedwgPanels, _MakedwgProgress, BaseToolDialog):
         mirror = "上下翻转" if opt.mirror_mode == "y_mirror" else "左右翻转"
         parts = [f"外形 {opt.outline_source.upper()}", cols, rotation] if self._frame_variant() == "dwg" else [cols, rotation]
         if self._frame_variant() == "smt":
+            if self._bom and not self._bom.reserve_pct:
+                parts.insert(0, f"BOM {_BOM_POSITIONS[opt.bom_placement]}")
             parts.append("裁剪板外" if opt.clip_outside else "保留板外")
         parts.append(f"底层{mirror}")
         text = " · ".join(parts)
@@ -389,6 +393,7 @@ class MakeDwgWindow(_MakedwgPanels, _MakedwgProgress, BaseToolDialog):
             self._units, self._labels = result.units, result.labels
             self._canvas_digest = result.canvas_digest
             self._frame_digest = result.frame_digest
+            self._resolved_bom_placement = result.resolved_bom_placement
             # 同一任务重新生成时，第一次新建的图层仍属于本任务。
             self._created_layers = tuple(dict.fromkeys(self._created_layers + result.created_layers))
             self._save_progress()
@@ -425,6 +430,7 @@ class MakeDwgWindow(_MakedwgPanels, _MakedwgProgress, BaseToolDialog):
             output_layer=self._generated_layers[0] if self._generated_layers else self._generated_layer,
             output_layers=self._generated_layers,
             output_dir=output_dir,
+            bom_placement=self._resolved_bom_placement or self._generated_options.bom_placement,
             auto_sort=self.dir_card.auto_sort_enabled(),
             add_frame=add_frame,
             frame_config=frame_cfg,
@@ -447,6 +453,9 @@ class MakeDwgWindow(_MakedwgPanels, _MakedwgProgress, BaseToolDialog):
                 self._created_layers = ()
                 self._overrides = self._units = self._labels = ()
                 self._bom = None
+                self._resolved_bom_placement = ""
+                if self._frame_variant() == "smt":
+                    self._update_layout_summary()
                 if result.deleted_layers:
                     self._selected.difference_update(result.deleted_layers)
                     self._layers = [item for item in self._layers if item.name not in result.deleted_layers]

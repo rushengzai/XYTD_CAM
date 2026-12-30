@@ -15,7 +15,7 @@ from xytd_cam.core.export_sorter import _genesis_safe_path, run_staged_export, s
 from xytd_cam.core.genesis_client import GenesisClient
 from xytd_cam.modules.makedwg.frame_inspection import validate_smt_dxf_layers
 from xytd_cam.modules.makedwg.layout import (
-    FILL_RATIO_MAX, FILL_RATIO_MIN, build_reference_frame_segments, clear_box_aspect,
+    FILL_RATIO_MAX, FILL_RATIO_MIN, build_reference_frame_segments, choose_smt_placement, clear_box_aspect,
     compute_dim_scale, compute_frame_placement, inject_native_dxf_frame, inspect_makedwg_dxf,
     load_makedwg_frame_config, validate_frame_variant, write_r12_dxf, label_bounds,
 )
@@ -78,7 +78,7 @@ def _frame_config(request):
         if request.frame_variant != "smt" or not request.add_frame:
             raise ValueError("BOM 仅支持启用标准图框的贴片图。")
         # 在打开编辑器或暂存 DXF 之前验证表格完整性和单页容量。
-        clear_box_aspect("smt", request.bom)
+        clear_box_aspect("smt", request.bom, request.bom_placement)
     if not request.add_frame:
         return None
     config = request.frame_config or load_makedwg_frame_config(request.frame_variant)
@@ -203,7 +203,7 @@ class MakeDwgService(_MakedwgDrawing):
                     left, top, right, bottom = bottom, left, top, right
                 offsets[rep] = (left, top)
                 sizes[rep] = (w + left + right, h + top + bottom)
-            preview_kwargs = {"variant": variant, "bom": request.bom} if variant != "dwg" else {}
+            preview_kwargs = dict(variant=variant, bom=request.bom, bom_placement=request.bom_placement) if variant != "dwg" else {}
             if drawing:
                 preview_kwargs.update(units=drawing, request=request)
                 names = tuple(u.members[0] for u in drawing)
@@ -234,7 +234,7 @@ class MakeDwgService(_MakedwgDrawing):
         if isinstance(outputs, str):
             outputs = (outputs,)
         xmin, xmax, ymin, ymax = self._layers_bounds(f"{request.job}/{request.step}", tuple(outputs))
-        extra = {"variant": variant, "bom": request.bom} if variant != "dwg" else {}
+        extra = dict(variant=variant, bom=request.bom, bom_placement=request.bom_placement) if variant != "dwg" else {}
         placement = compute_frame_placement(label_bounds((xmin, ymin, xmax, ymax), labels), max_fill_ratio=config.max_fill_ratio, **extra)
         segments = build_reference_frame_segments(placement)
         client = self._client
@@ -336,14 +336,15 @@ class MakeDwgService(_MakedwgDrawing):
                     scratch.append(name)
                 try:
                     with client.time_commands("layout"):
-                        rotated, processed_layers, labels = self._layout(
+                        rotated, processed_layers, labels, resolved = self._layout(
                             request, draft, cell_layers, outline, layers, cleanup_errors, created, has_profile, options,
                             variant=variant, neg_ref=neg_ref, unit_defs=unit_defs, drawing=drawing, frame_config=config,
                         )
                     if config is not None:
                         with client.time_commands("frame"):
                             frame_scale = self._apply_reference_frame(
-                                request, tuple(draft.values()), frame, frame_layer, frame_cleanup_layers,
+                                replace(request, bom_placement=resolved) if resolved else request,
+                                tuple(draft.values()), frame, frame_layer, frame_cleanup_layers,
                                 cleanup_errors, created, config, variant=variant, labels=labels,
                             )
                         frame_applied = True
@@ -383,7 +384,7 @@ class MakeDwgService(_MakedwgDrawing):
             return MakeDwgResult(False, output_layer=output, output_layers=result_output_layers,
                                  message="新图已生成，请检查临时层：" + "；".join(cleanup_errors))
         return MakeDwgResult(ok=True, output_layer=output, output_layers=result_output_layers,
-                             processed_layers=processed_layers,
+                             processed_layers=processed_layers, resolved_bom_placement=resolved,
                              message=f"{title}生成完成", rotated_90=rotated,
                              frame_applied=frame_applied, frame_scale=frame_scale, units=drawing, labels=labels,
                              created_layers=tuple(name for name in proposed if name not in existing),
@@ -473,7 +474,14 @@ class MakeDwgService(_MakedwgDrawing):
                 if config is not None or variant == "dwg":
                     xmin, xmax, ymin, ymax = self._layers_bounds(f"{job}/{step}", layers)
                     bounds = label_bounds((xmin, ymin, xmax, ymax), labels)
-                    if config is not None:
+                    if config is not None and request.bom:
+                        # UI 传入生成时锁定的位置。独立导出时按当前画布边界择优。
+                        placement = choose_smt_placement(
+                            request.bom, request.bom_placement,
+                            lambda side: compute_frame_placement(bounds, max_fill_ratio=config.max_fill_ratio,
+                                                                 bom=request.bom, bom_placement=side, **extra),
+                        )
+                    elif config is not None:
                         placement = compute_frame_placement(bounds, max_fill_ratio=config.max_fill_ratio,
                                                             bom=request.bom, **extra)
                     if variant == "dwg":

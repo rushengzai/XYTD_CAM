@@ -1,10 +1,12 @@
 """贴片 BOM 合成样本，不依赖客户资料、Excel 安装或外部文件。"""
 
+from itertools import count
 import struct
 import unittest
 from pathlib import Path
 from zipfile import ZipFile
 
+from xytd_cam.modules.makedwg import frame_geometry as geometry
 from xytd_cam.modules.makedwg.layout import CLEAR_BOX_BASE, _smt_right_notes, clear_box, compute_frame_placement
 from xytd_cam.modules.makedwg.layout import build_layout_preview
 from xytd_cam.core.rpc_codec import decode_value, encode_value
@@ -119,13 +121,13 @@ class BomTests(unittest.TestCase):
             self.assertEqual(compute_frame_placement((0, 0, w, h), bom=bom),
                              compute_frame_placement((0, 0, w, h)))
 
-    def test_short_bom_is_centered_and_long_bom_keeps_full_width(self):
+    def test_top_bom_always_uses_full_width(self):
         left, _, right, _ = CLEAR_BOX_BASE
-        for names, expected in ((("位号", "规格", "数量"), .85), (("W"*44,)*3, 1.0)):
+        for names in (("位号", "规格", "数量"), ("W"*44,)*3):
             plan = plan_table(SmtBom((names,)), CLEAR_BOX_BASE)
             x0, _, x1, _ = plan.lines[0]
             self.assertAlmostEqual(x0 + x1, left + right)
-            self.assertAlmostEqual(x1 - x0, expected * (right - left))
+            self.assertAlmostEqual(x1 - x0, right - left)
 
     def test_smt_automatic_gap_does_not_expand_to_fill_frame(self):
         layers = [LayerMeta("gw-gtp"), LayerMeta("gw-gbp")]
@@ -142,9 +144,12 @@ class BomTests(unittest.TestCase):
     def test_a4_reflows_around_reserved_area_and_keeps_unframed_spacing(self):
         layers = [LayerMeta("gw-gtp"), LayerMeta("gw-gbp")]
         sizes = {layer.name: (100, 80) for layer in layers}
+        wide = {layer.name: (140, 80) for layer in layers}
         for bom, expected in ((None, (1, 2)), (SmtBom(reserve_pct=70), (2, 1))):
+            reflow = build_layout_preview(layers, wide, add_frame=True, variant="smt", bom=bom)
+            self.assertEqual((reflow.columns, reflow.rows), expected)
             preview = build_layout_preview(layers, sizes, add_frame=True, variant="smt", bom=bom)
-            self.assertEqual((preview.columns, preview.rows), expected)
+            self.assertEqual((preview.columns, preview.rows), (2, 1))
             self.assertFalse(preview.bom_text)
             self.assertAlmostEqual(preview.frame_outer_width / preview.frame_outer_height, 286.5 / 199.5, places=6)
             self.assertEqual([(c.width, c.height) for c in preview.cells], [(100, 80)] * 2)
@@ -157,19 +162,66 @@ class BomTests(unittest.TestCase):
 
     def test_right_notes_share_row_height_and_clear_even_tall_bom(self):
         heights = set()
-        for bom in (None, SmtBom((("物料",),) * 4), SmtBom((("物料",),) * 9), SmtBom(reserve_pct=70)):
-            table = plan_table(bom, CLEAR_BOX_BASE) if bom else None
+        for table in (None, plan_table(SmtBom((("物料",),) * 9), CLEAR_BOX_BASE),
+                      plan_table(SmtBom(reserve_pct=70), CLEAR_BOX_BASE),
+                      plan_table(SmtBom((("物料",),) * 49), CLEAR_BOX_BASE, "right")):
             _, bottom, right, top = clear_box("smt", table)
-            boxes = [cell.box for cell in _smt_right_notes(table)]
+            if table and table.placement == "right":
+                self.assertEqual(top, 752)
+                self.assertEqual(right, table.left - 16)
+                top = table.bottom - 12
+                self.assertGreaterEqual(top - bottom, 115)
+            else:
+                self.assertEqual(right, 837)
+            notes = list(_smt_right_notes(table))
+            self.assertEqual({cell.height for cell in notes}, {15})
+            boxes = [cell.box for cell in notes]
             self.assertEqual(len(boxes), 5)
             self.assertAlmostEqual(boxes[0][3] + boxes[-1][1], top + bottom)
             for x0, y0, x1, y1 in boxes:
-                self.assertGreater(x0, right)
+                self.assertEqual(x0, right + 16)
+                self.assertGreaterEqual(x1 - x0, 295)
+                self.assertLessEqual(x1, 1153)
                 self.assertGreaterEqual(y0, bottom - 1e-6)
                 self.assertLessEqual(y1, top + 1e-6)
                 heights.add(round(y1-y0, 6))
             self.assertTrue(all(a[1] > b[3] for a, b in zip(boxes, boxes[1:])))
-        self.assertEqual(heights, {25.0})
+        self.assertEqual(heights, {22.5})
+
+    def test_compact_fonts_and_height_budgets(self):
+        for n, font, budget in ((4, 11, 145), (10, 9.5, 235), (18, 9, 300), (23, 5.5, 235), (36, 5, 340)):
+            plan = plan_table(SmtBom((("物料",),) * n), CLEAR_BOX_BASE)
+            self.assertEqual(plan.height, font)
+            self.assertAlmostEqual(752 - plan.bottom, n * (1.45 * font + (3 if font >= 7 else 2)))
+            self.assertLessEqual(752 - plan.bottom, budget)
+        tall = SmtBom((("物料",),) * 42)
+        self.assertEqual(plan_table(tall, CLEAR_BOX_BASE, "auto").placement, "right")
+        with self.assertRaisesRegex(ValueError, "右侧"):
+            plan_table(tall, CLEAR_BOX_BASE, "top")
+
+    def test_right_widens_before_shrinking_below_readable_font(self):
+        refs = ",".join(f"R{i}" for i in range(100, 108))
+        row = ("12", "RC0603FR-0710KL", "贴片电阻 10K 1% 1/10W", "0603", "8", refs)
+        plan = plan_table(SmtBom((row,) * 18), CLEAR_BOX_BASE, "right")
+        self.assertGreater(CLEAR_BOX_BASE[2] - plan.left, 300)
+        self.assertGreaterEqual(plan.height, 7)
+
+    def test_gdi_bom_text_fits_each_line_and_retains_nominal_height(self):
+        bom = SmtBom((("规格", "位号"), ("物料名称", "R1,R2,R3," * 24)))
+        for side in ("top", "right"):
+            p = compute_frame_placement((0, 0, 160, 80), variant="smt", bom=bom, bom_placement=side)
+            entities = geometry._native_entities("job", geometry.DEFAULT_FRAME_CONFIG, p, "2026",
+                                                 map(str, count()), "0", variant="smt")
+            labels = [dict(tags) for tags in entities if dict(tags)[8] == "XYTD_BOM_TEXT"]
+            self.assertEqual(len(labels), len(p.table.text))
+            with geometry._simsun_measurement() as measure:
+                for label, (x0, y0, x1, y1, value) in zip(labels, p.table.text):
+                    w, h = measure(value)
+                    self.assertGreaterEqual(label[40], .89 * p.table.height * p.detail_scale)
+                    self.assertLess(label[40] * w * label[41], (x1 - x0) * p.scale_x)
+                    self.assertLess(label[40] * h, (y1 - y0) * p.scale_y)
+                    self.assertAlmostEqual(label[10], p.origin_x + (x0 + x1) * p.scale_x / 2)
+                    self.assertAlmostEqual(label[20], p.origin_y + (y0 + y1) * p.scale_y / 2)
 
     def test_oversize_rejected_before_export_and_manual_space_has_no_entities(self):
         thirty = SmtBom((("Designator", "Value"),) + tuple((f"C{i}", "1uF") for i in range(1, 31)))

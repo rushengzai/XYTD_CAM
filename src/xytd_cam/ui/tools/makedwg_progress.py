@@ -31,6 +31,7 @@ class _DwgProgress:
     units: Tuple[Unit, ...] = ()
     labels: Tuple[MakeDwgLabel, ...] = ()
     output_layers: Tuple[str, ...] = ()
+    resolved_bom_placement: str = ""
 
 
 class _MakedwgProgress:
@@ -142,7 +143,7 @@ class _MakedwgProgress:
             self.dir_card.output_dir(), self.dir_card.auto_sort_enabled(), self._frame_config,
             self._options, self._generated_options, self._canvas_digest, self._frame_digest,
             self._created_layers, self._bom, self._overrides, self._units, self._labels,
-            layers,
+            layers, self._resolved_bom_placement,
         )
 
     def _restore_progress(self) -> str:
@@ -166,6 +167,7 @@ class _MakedwgProgress:
         self._generated_options = saved.generated_options if saved else _LayoutOptions()
         self._canvas_digest = saved.canvas_digest if saved else ""
         self._frame_digest = saved.frame_digest if saved else ""
+        self._resolved_bom_placement = saved.resolved_bom_placement if saved else ""
         self._created_layers = saved.created_layers if saved else ()
         self._overrides = saved.overrides if saved else ()
         self._units = saved.units if saved else ()
