@@ -137,9 +137,9 @@ class _SmokePreferences:
             step_naming_preset=PRESET_NET_PCS,
         )
         inst = self._track(InstallerWindow(_PreviewInstallerService(), context=ctx))
-        self.assertTrue(inst.radio_preset_net.isChecked())
+        self.assertEqual(inst.preset_segment.currentData(), PRESET_NET_PCS)
         self.assertEqual(inst._selected_step_naming_preset(), PRESET_NET_PCS)
-        inst.radio_preset_orig.setChecked(True)
+        inst.preset_segment.setCurrentData(PRESET_ORIG_EDIT, animate=False)
         self.assertEqual(inst._selected_step_naming_preset(), PRESET_ORIG_EDIT)
 
         # 首次安装口令为空时使用内联错误横幅拦截（无 QMessageBox），安装告警通过 warning_banner 展示

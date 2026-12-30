@@ -371,7 +371,7 @@ def check_no_private_reexports(root: Path) -> CheckResult:
 
 
 def check_ui_structure(root: Path) -> CheckResult:
-    failures = release_ui_guardrails.ui_structure_failures(root, enforce_subpackages=True)
+    failures = release_ui_guardrails.ui_structure_failures(root)
     return CheckResult("ui_structure", not failures, "\n".join(failures) or "UI 目录结构和子包依赖方向正确")
 
 

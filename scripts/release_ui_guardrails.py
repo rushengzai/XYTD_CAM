@@ -162,8 +162,8 @@ def _cache_failures(root: Path, directory: Path) -> list[str]:
             if _linked(item) or not item.is_file() or item.suffix != ".pyc"]
 
 
-def ui_structure_failures(root: Path, *, enforce_subpackages: bool = False) -> list[str]:
-    """检查子包依赖方向，严格模式还要求六个子包齐全且根目录仅保留包入口。"""
+def ui_structure_failures(root: Path) -> list[str]:
+    """检查 UI 根目录、六个子包及其依赖方向。"""
     directory = root / _UI
     failures = []
     found = set()
@@ -175,7 +175,7 @@ def ui_structure_failures(root: Path, *, enforce_subpackages: bool = False) -> l
             if _linked(path):
                 failures.append(f"{relative} 禁止使用 symlink 或 junction")
             elif not path.is_dir():
-                if enforce_subpackages and not (path.name == "__init__.py" and path.is_file()):
+                if path.name != "__init__.py" or not path.is_file():
                     failures.append(f"{relative} UI 根目录禁止散落文件，请归入对应子包")
             elif path.name == "__pycache__":
                 failures.extend(_cache_failures(root, path))
@@ -186,7 +186,7 @@ def ui_structure_failures(root: Path, *, enforce_subpackages: bool = False) -> l
                 failures.extend(_subpackage_failures(root, path))
     except OSError as exc:
         failures.append(f"无法核对 src/xytd_cam/ui/：{exc}")
-    if enforce_subpackages and (missing := UI_SUBPACKAGES - found):
+    if missing := UI_SUBPACKAGES - found:
         failures.append(f"src/xytd_cam/ui/ 缺少子包：{', '.join(sorted(missing))}")
     return failures
 

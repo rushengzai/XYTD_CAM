@@ -26,9 +26,6 @@ class UiGuardrailsTests(unittest.TestCase):
             if name != omit:
                 self.write(f"{name}/__init__.py", "from __future__ import annotations\n")
 
-    def strict(self):
-        return guards.ui_structure_failures(self.root, enforce_subpackages=True)
-
     def test_reset_and_definition_do_not_consume_budget(self):
         self.write("widgets/button.py", """
 def setStyleSheet(style): pass
@@ -105,34 +102,34 @@ d = "#abc # token-exempt: fake"
         self.write("view.py", 'a = "#123456"  # token-exempt: 外部格式')
         self.assertEqual([], guards.ui_hardcoded_colors_failures(self.root))
 
-    def test_flat_stage_and_strict_root(self):
+    def test_registered_packages_and_root_files(self):
         self.packages()
         self.write("tools/view.py", "from ..widgets import button")
         self.write("previews/run.py", "import xytd_cam.ui.tools")
-        self.assertEqual([], self.strict())
+        self.assertEqual([], guards.ui_structure_failures(self.root))
         self.assertTrue(check_ui_structure(self.root).ok)
         self.write("legacy.py")
         result = check_ui_structure(self.root)
         self.assertFalse(result.ok)
         self.assertIn("legacy.py", result.detail)
-        self.assertEqual([], guards.ui_structure_failures(self.root))
         self.write("other.txt")
-        errors = "\n".join(self.strict())
+        errors = "\n".join(guards.ui_structure_failures(self.root))
         for name in ("legacy.py", "other.txt"):
             self.assertIn(name, errors)
 
     def test_missing_package_and_missing_init(self):
         self.packages(omit="dock")
-        self.assertEqual([], guards.ui_structure_failures(self.root))
-        self.assertIn("dock", "\n".join(self.strict()))
+        self.assertIn("dock", "\n".join(guards.ui_structure_failures(self.root)))
         self.write("dock/view.py")
         self.assertIn("__init__.py", "\n".join(guards.ui_structure_failures(self.root)))
 
     def test_unregistered_directory(self):
+        self.packages()
         self.write("random/__init__.py")
         self.assertIn("random", "\n".join(guards.ui_structure_failures(self.root)))
 
     def test_cache_only_allows_regular_bytecode(self):
+        self.packages()
         self.write("__pycache__/module.pyc")
         self.assertEqual([], guards.ui_structure_failures(self.root))
         self.write("__pycache__/hidden.py")
@@ -142,20 +139,22 @@ d = "#abc # token-exempt: fake"
         self.assertIn("nested.pyc", errors)
 
     def test_links_and_junctions_without_windows_link_privileges(self):
-        for method, name in (("is_symlink", "flat.py"), ("is_symlink", "__pycache__/module.pyc"),
+        self.packages()
+        self.write("__pycache__/module.pyc")
+        self.assertEqual([], guards.ui_structure_failures(self.root))
+        for method, name in (("is_symlink", "__init__.py"), ("is_symlink", "__pycache__/module.pyc"),
                              ("is_junction", "tools")):
             with self.subTest(method=method, name=name):
-                self.write("tools/__init__.py")
-                target = self.ui / name if name == "tools" else self.write(name)
+                target = self.ui / name
                 with patch.object(Path, method, lambda path: path == target):
-                    self.assertTrue(guards.ui_structure_failures(self.root))
+                    self.assertIn(f"ui/{name} ", "\n".join(guards.ui_structure_failures(self.root)))
 
     def test_init_rejects_nested_and_regular_imports(self):
         self.packages()
         for statement in ("import os", "from . import api", "def load():\n    import PyQt5"):
             with self.subTest(statement=statement):
                 self.write("apps/__init__.py", statement)
-                self.assertIn("apps/__init__.py", "\n".join(self.strict()))
+                self.assertIn("apps/__init__.py", "\n".join(guards.ui_structure_failures(self.root)))
 
     def test_theme_and_widgets_check_all_import_paths(self):
         self.packages()
@@ -177,7 +176,7 @@ d = "#abc # token-exempt: fake"
             with self.subTest(layer=layer):
                 name = f"{layer}/view.py"
                 self.write(name, "def load():\n    from ..previews import window")
-                self.assertIn(name, "\n".join(self.strict()))
+                self.assertIn(name, "\n".join(guards.ui_structure_failures(self.root)))
                 self.write(name, """
 import typing as t
 if t.TYPE_CHECKING:
@@ -185,4 +184,4 @@ if t.TYPE_CHECKING:
 if __name__ == "__main__":
     import xytd_cam.ui.previews
 """)
-                self.assertEqual([], self.strict())
+                self.assertEqual([], guards.ui_structure_failures(self.root))
