@@ -304,8 +304,6 @@ class _ToolButton(_DockPressButton):
         if self.kind == "pin":
             left += 16
             right += SPACING.xs
-        elif self._loading:
-            left, right = 2, 16
         return self.rect().adjusted(left, 0, -right, 0)
 
     def set_running(self, running):
@@ -328,7 +326,10 @@ class _ToolButton(_DockPressButton):
 
     def _tick_spinner(self):
         self._sync_timer()
-        self.update(self._indicator_rect())
+        if self._press_t > 1e-3:
+            self.update()
+        else:
+            self.update(self._indicator_rect())
 
     def showEvent(self, event):
         super().showEvent(event)
@@ -371,8 +372,25 @@ class _ToolButton(_DockPressButton):
             self._bar_height = float(target_h)
             self.update()
 
+    def _right_indicator_x(self) -> int:
+        return max(0, self.width() - 16 - SPACING.xs)
+
+    def _uses_centered_spinner(self) -> bool:
+        if self.kind == "pin":
+            return False
+        rect = self._text_rect
+        advance = self._title_metrics().horizontalAdvance(self.text())
+        text_right = rect.x() + (rect.width() + advance) / 2.0
+        spinner_left = self._right_indicator_x() + 2  # paint_spinner 的圆环内缩
+        return text_right + SPACING.xs > spinner_left
+
     def _indicator_rect(self):
-        x = SPACING.xs if self.kind == "pin" else self.width() - 16
+        if self.kind == "pin":
+            x = SPACING.xs
+        elif self._loading and self._uses_centered_spinner():
+            x = (self.width() - 16) // 2
+        else:
+            x = self._right_indicator_x()
         return QRect(x, self.height() // 2 - 8, 16, 16)
 
     def _paint_face(self, painter, press_t):
@@ -420,7 +438,8 @@ class _ToolButton(_DockPressButton):
         if self.kind == "primary" or self._hovered:
             fg = COLORS.brand_fg
         painter.setPen(QColor(fg if self.isEnabled() else COLORS.text_muted))
-        painter.drawText(self._text_rect, Qt.AlignCenter, self.text())
+        if not (self._loading and self._uses_centered_spinner()):
+            painter.drawText(self._text_rect, Qt.AlignCenter, self.text())
         self._paint_indicator(painter)
         painter.end()
 
