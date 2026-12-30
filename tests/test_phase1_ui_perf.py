@@ -19,7 +19,7 @@ from PyQt5.QtWidgets import QApplication, QLabel, QVBoxLayout, QWidget
 from xytd_cam.ui.theme import window_effects
 from xytd_cam.contracts import DockLaunchResult, DockToolItem, GenesisConnectionStatus
 from xytd_cam.ui.widgets.dialog_layout import _ContentHeight, _HeaderCard
-from xytd_cam.ui.dock.dock_controls import _ToolCardButton
+from xytd_cam.ui.dock.dock_controls import _ToolButton
 from xytd_cam.ui.dock.dock_window import DockWindow
 from xytd_cam.ui.theme.liquid_theme import get_theme_manager
 from xytd_cam.ui.previews.preview import _PreviewDockService
@@ -255,7 +255,7 @@ class Phase1UiPerfTests(unittest.TestCase):
 
     def test_tool_card_hover_avoids_inline_stylesheet_and_header_uses_partial_update(self) -> None:
         tool = DockToolItem("demo", "测试工具", "单片处理", enabled=True, badge="V1.0")
-        btn = self._track(_ToolCardButton(tool))
+        btn = self._track(_ToolButton(tool))
         btn.show()
         self._app.processEvents()
 

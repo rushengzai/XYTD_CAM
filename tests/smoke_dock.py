@@ -10,6 +10,7 @@ from xytd_cam.modules.fengbian import FengbianService
 from xytd_cam.contracts import FengbianContext, FengbianLayerStatus, FengbianResult, LayerMeta
 from xytd_cam.ui.dock.dock_window import DockWindow, _load_dock_prefs, _save_dock_prefs
 from xytd_cam.ui.tools.fengbian_window import FengbianWindow
+from PyQt5.QtCore import Qt
 from PyQt5.QtWidgets import QLabel
 from xytd_cam.ui.previews.preview import _PreviewDockService, _PreviewFengbianService
 
@@ -77,62 +78,53 @@ class _SmokeDock:
     def test_dock_group_counts_and_order(self):
         dock = self._track(DockWindow(_PreviewDockService(), preview_mode=True))
         widget = dock.widget
-        self.assertEqual(list(widget._group_sections),
+        self.assertEqual(list(widget._stage_buttons),
                          ["原稿处理", "单片处理", "钻孔处理", "SET 处理", "PNL 处理", "资料导出"])
-
-        origin = widget._group_sections["原稿处理"]
-        self.assertEqual(origin["count_lbl"].text(), "9")
-        self.assertEqual(origin["buttons"][0][0].name, "一键整理")
-        self.assertEqual(origin["buttons"][-1][0].name, "创建单片")
-        self.assertFalse(origin["card"].isHidden())
+        widget.show()
+        widget._select_stage("原稿处理")
+        self._app.processEvents()
+        origin = [btn.tool.name for btn in widget._tool_buttons.values() if btn.isVisible()]
+        self.assertEqual(widget.stage_count.text(), "9")
+        self.assertEqual(origin[0], "一键整理")
+        self.assertEqual(origin[-1], "创建单片")
 
         # 孔径、孔距标尺定位和取整共用一个入口。
-        drill = widget._group_sections["钻孔处理"]
-        self.assertEqual(
-            [button[0].name for button in drill["buttons"]],
-            ["槽刀 +2μm", "删除重孔", "钻孔取整"],
-        )
-        self.assertEqual(drill["count_lbl"].text(), "3")
+        widget._select_stage("钻孔处理")
+        self._app.processEvents()
+        self.assertEqual([btn.tool.name for btn in widget._tool_buttons.values() if btn.isVisible()],
+                         ["槽刀 +2μm", "删除重孔", "钻孔取整"])
+        self.assertEqual(widget.stage_count.text(), "3")
+        widget._show_search()
+        results = widget._overlay.results
         for term in ("最大孔", "孔径", "检测最大孔和最小孔", "最小孔",
                      "钻孔距离", "最小钻孔距离", "最小孔距", "钻孔距离分析检查"):
-            widget.search_input.setText(term)
-            widget._filter_groups()
-            self.assertEqual([tool.tool_id for tool, button in drill["buttons"] if not button.isHidden()],
-                             ["drill_resize"])
+            widget._overlay.search_edit.setText(term)
+            self.assertEqual([results.item(i).data(Qt.UserRole) for i in range(results.count())], ["drill_resize"])
+        widget._overlay.search_edit.setText("tgz")
+        self.assertEqual(results.count(), 1)
+        self.assertEqual(results.currentItem().data(Qt.UserRole), "output_tgz")
+        widget._overlay.search_edit.clear()
+        self.assertEqual(results.count(), len(TOOLS))
+        self.assertEqual(widget._active_stage, "钻孔处理")
 
-        # 搜索命中期只显示有命中的分组，空分组自动让位；清空搜索后恢复常驻
-        widget.search_input.setText("tgz")
-        widget._filter_groups()
-        hidden = {name: sec["card"].isHidden() for name, sec in widget._group_sections.items()}
-        self.assertTrue(hidden["原稿处理"] and hidden["单片处理"]
-                        and hidden["钻孔处理"] and hidden["SET 处理"])
-        self.assertFalse(hidden["资料导出"])
-        widget.search_input.setText("")
-        widget._filter_groups()
-        self.assertFalse(any(sec["card"].isHidden() for sec in widget._group_sections.values()))
-
-    def test_dock_collapse_keeps_header_and_tool_text_in_place(self):
+    def test_dock_switch_keeps_header_and_tool_positions_stable(self):
         from PyQt5.QtCore import QPoint
 
         dock = self._track(DockWindow(_PreviewDockService(), preview_mode=True))
         dock.show()
+        dock._select_stage("原稿处理")
         self._app.processEvents()
-        section = dock._group_sections["原稿处理"]
-        card = section["card"]
-        host = section["items_host"]
-        labels = (section["name_lbl"], section["buttons"][0][1]._name_lbl)
-        initial = [label.mapTo(card, QPoint()) for label in labels]
-        full_height = host.height()
-
-        section["header_btn"].click()
-        host._anim.pause()
-        host._anim.setCurrentTime(host._anim.duration() // 4)
-        # 模拟抽屉已缩短、外层菜单尚未调整卡片高度的中间帧。
-        card.layout().activate()
-        self.assertGreater(host.height(), 0)
-        self.assertLess(host.height(), full_height)
-        self.assertEqual([label.mapTo(card, QPoint()) for label in labels], initial)
-        self.assertAlmostEqual(section["chevron"]._progress, host._progress)
+        controls = [dock.context_strip, dock.stage_rail, dock._tool_buttons["prepare_origin"]]
+        initial = [control.mapTo(dock, QPoint()) for control in controls]
+        for group, button in dock._stage_buttons.items():
+            button.click()
+            self._app.processEvents()
+            self.assertEqual(dock._active_stage, group)
+            self.assertEqual([c.mapTo(dock, QPoint()) for c in controls[:2]], initial[:2])
+            self.assertEqual(controls[2].isVisible(), group == "原稿处理")
+        dock._stage_buttons["原稿处理"].click()
+        self._app.processEvents()
+        self.assertEqual([control.mapTo(dock, QPoint()) for control in controls], initial)
 
     def test_dock_reopens_paused_origin_with_a_new_service_and_live_geometry(self):
         from tests.origin_geometry_fake import Fake, rectangle

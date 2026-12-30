@@ -10,10 +10,11 @@ from unittest import mock
 from PyQt5 import sip
 from PyQt5.QtCore import QEvent, QPoint, QPointF, QRect, Qt, pyqtSignal
 from PyQt5.QtGui import QColor, QKeyEvent, QMouseEvent
-from PyQt5.QtWidgets import QApplication, QDialog
+from PyQt5.QtTest import QTest
+from PyQt5.QtWidgets import QApplication, QDialog, QMenu, QPushButton, QScrollArea
 
 from xytd_cam.contracts import DockLaunchResult, DockToolItem, GenesisConnectionStatus
-from xytd_cam.ui.dock.dock_window import DockWindow, _ToolCardButton
+from xytd_cam.ui.dock.dock_window import DockWindow
 from xytd_cam.ui.theme.liquid_theme import get_theme_manager
 from xytd_cam.ui.previews.preview import _PreviewDockService
 from xytd_cam.ui.theme.tokens import COLORS, DARK_COLORS, LIGHT_COLORS, THEME_DARK, THEME_LIGHT
@@ -131,7 +132,7 @@ class DockUxTests(unittest.TestCase):
 
     def _send_search_key(self, dock: DockWindow, key: int) -> None:
         ev = QKeyEvent(QEvent.KeyPress, key, Qt.NoModifier)
-        QApplication.sendEvent(dock.search_input, ev)
+        QApplication.sendEvent(dock._overlay.search_edit, ev)
         self._app.processEvents()
 
     def _make_sample_tools(self):
@@ -144,6 +145,9 @@ class DockUxTests(unittest.TestCase):
 
     def test_previous_tool_names_find_the_same_tools(self) -> None:
         dock = self._track(DockWindow(_PreviewDockService(), preview_mode=True))
+        dock.show()
+        dock._show_search()
+        results = dock._overlay.results
         previous_names = {
             "prepare_origin": "一键整理原稿", "zero_point": "图形归零点",
             "construct_pads": "线路焊盘转 PAD", "select_pad": "选择 PAD",
@@ -161,14 +165,14 @@ class DockUxTests(unittest.TestCase):
             self.assertIn(previous, tool.keywords)
             for term in (previous, tool.name):
                 with self.subTest(term=term):
-                    dock.search_input.setText(term)
-                    self.assertEqual([key for key, btn in dock._tool_buttons.items() if not btn.isHidden()],
+                    dock._overlay.search_edit.setText(term)
+                    self.assertEqual([results.item(i).data(Qt.UserRole) for i in range(results.count())],
                                      [tool_id])
 
-    def test_long_tool_name_fits_narrow_dock_with_status_indicator(self) -> None:
+    def test_long_tool_name_fits_dual_column_dock_with_status_indicator(self) -> None:
         dock = self._track(DockWindow(_PreviewDockService(), preview_mode=True))
         dock.show()
-        dock.setFixedWidth(215)
+        dock._select_stage(dock._tools_by_id["add_mark_smt"].group)
         button = dock._tool_buttons["add_mark_smt"]
         label = button._name_lbl
         for theme in (THEME_LIGHT, THEME_DARK):
@@ -183,94 +187,223 @@ class DockUxTests(unittest.TestCase):
                     self.assertLessEqual(bounds.width(), label.width())
                     self.assertLessEqual(bounds.height(), label.height())
 
-    def test_previous_group_names_keep_search_and_fold_state(self) -> None:
+    def test_previous_group_names_find_tools_and_legacy_preferences_are_ignored(self) -> None:
         groups = {"单只处理": "单片处理", "SET处理": "SET 处理", "PNL处理": "PNL 处理", "资料输出": "资料导出"}
-        prefs = {"group_collapsed": {old: True for old in groups}}
-        with mock.patch("xytd_cam.ui.dock.dock_window._load_dock_prefs", return_value=prefs), \
-             mock.patch("xytd_cam.ui.dock.dock_window._save_dock_prefs") as save:
+        prefs = {"group_collapsed": {old: True for old in groups}, "recent_tools": ["makedwg"]}
+        with mock.patch("xytd_cam.ui.dock.dock_window._load_dock_prefs", return_value=prefs):
             dock = self._track(DockWindow(_PreviewDockService()))
-            for old, new in groups.items():
-                with self.subTest(group=new):
-                    host = dock._group_sections[new]["items_host"]
-                    self.assertTrue(host.isHidden())
-                    dock.search_input.setText(old)
-                    self.assertEqual([key for key, sec in dock._group_sections.items()
-                                      if not sec["card"].isHidden()], [new])
-                    self.assertFalse(host.isHidden())
-                    dock.search_input.clear()
-                    self.assertTrue(host.isHidden())
-            dock._toggle_group("单片处理")
-            dock.flush_prefs()
-            folded = save.call_args.args[0]["group_collapsed"]
-            self.assertFalse(folded["单片处理"])
-            self.assertTrue(folded["资料导出"])
-            self.assertNotIn("单只处理", folded)
+        dock.show()
+        dock._show_search()
+        self.assertEqual(dock._pinned_tools, [])
+        results = dock._overlay.results
+        for old, new in groups.items():
+            with self.subTest(group=new):
+                dock._overlay.search_edit.setText(old)
+                self.assertEqual([results.item(i).data(Qt.UserRole) for i in range(results.count())],
+                                 [tool.tool_id for tool in dock._tools if tool.group == new])
 
     def test_search_keyboard_navigation_enter_escape_and_theme(self) -> None:
         dock = self._track(DockWindow(_ControlledDockService(self._make_sample_tools()), preview_mode=True))
         dock.show()
         self._app.processEvents()
-
-        # 初始无搜索词：无键盘高亮；直接按 Enter 触发首个可见且可用项
-        self.assertIsNone(dock._keyboard_active_btn)
+        dock.search_button.click()
         with mock.patch.object(dock, "_on_click_tool") as click_mock:
             self._send_search_key(dock, Qt.Key_Return)
             click_mock.assert_called_once()
             self.assertEqual(click_mock.call_args.args[0].tool_id, "t_a")
+            self.assertFalse(dock._overlay.isVisible())
 
-        # 输入搜索词：自动高亮首个可见且可用命中项，跳过禁用项
-        dock.search_input.setText("check")
-        self._app.processEvents()
-        btn_a = dock._tool_buttons["t_a"]
-        btn_disabled = dock._tool_buttons["t_disabled"]
-        btn_b = dock._tool_buttons["t_b"]
-        self.assertIs(dock._keyboard_active_btn, btn_a)
-        self.assertTrue(btn_a._keyboard_active)
-        self.assertIn(LIGHT_COLORS.bg_selected, btn_a.styleSheet())
-        self.assertFalse(btn_disabled._keyboard_active)
-
-        # 浅/深双主题切换时高亮底色同步刷新
-        self._theme_mgr.apply_theme(THEME_DARK, persist=False)
-        self._app.processEvents()
-        self.assertIn(DARK_COLORS.bg_selected, btn_a.styleSheet())
-        self._theme_mgr.apply_theme(THEME_LIGHT, persist=False)
-        self._app.processEvents()
-        self.assertIn(LIGHT_COLORS.bg_selected, btn_a.styleSheet())
-
-        # ↓ / ↑ 在可见可用项间循环移动（跳过 t_disabled），并绕回首尾
-        self._send_search_key(dock, Qt.Key_Down)
-        self.assertIs(dock._keyboard_active_btn, btn_b)
-        self.assertFalse(btn_a._keyboard_active)
-        self.assertTrue(btn_b._keyboard_active)
-
-        self._send_search_key(dock, Qt.Key_Down)
-        self.assertIs(dock._keyboard_active_btn, btn_a)
-
-        self._send_search_key(dock, Qt.Key_Up)
-        self.assertIs(dock._keyboard_active_btn, btn_b)
-
-        # Enter / Return 触发当前高亮项
+        dock._show_search()
+        dock._overlay.search_edit.setText("check")
+        results = dock._overlay.results
+        for theme in (THEME_LIGHT, THEME_DARK, THEME_LIGHT):
+            self._theme_mgr.apply_theme(theme, persist=False)
+            self._app.processEvents()
+            self.assertEqual(results.currentItem().data(Qt.UserRole), "t_a")
+            self.assertTrue(results.currentItem().isSelected())
+        for key, expected in ((Qt.Key_Down, "t_b"), (Qt.Key_Down, "t_a"), (Qt.Key_Up, "t_b")):
+            self._send_search_key(dock, key)
+            self.assertEqual(results.currentItem().data(Qt.UserRole), expected)
         with mock.patch.object(dock, "_on_click_tool") as click_mock:
             self._send_search_key(dock, Qt.Key_Enter)
             click_mock.assert_called_once()
             self.assertEqual(click_mock.call_args.args[0].tool_id, "t_b")
-
-        # Esc 在搜索词非空时清空搜索词、清除高亮且不退出工作台
+            self.assertFalse(dock._overlay.isVisible())
+        dock._show_search()
+        dock._overlay.search_edit.setText("check")
         self._send_search_key(dock, Qt.Key_Escape)
-        self.assertEqual(dock.search_input.text(), "")
-        self.assertIsNone(dock._keyboard_active_btn)
-        self.assertFalse(btn_b._keyboard_active)
+        self.assertEqual(dock._overlay.search_edit.text(), "")
+        self.assertTrue(dock._overlay.isVisible())
+        self._send_search_key(dock, Qt.Key_Escape)
+        self.assertFalse(dock._overlay.isVisible())
         self.assertFalse(dock._closed)
         self.assertTrue(dock.isVisible())
 
-        # 左侧竖条在未显示状态下直接同步为 20 / 14
-        hidden_btn = _ToolCardButton(self._make_sample_tools()[0])
-        self._track(hidden_btn)
-        self.assertEqual(hidden_btn._accent_bar.height(), 14)
-        hidden_btn.set_keyboard_active(True)
-        self.assertEqual(hidden_btn._accent_bar.height(), 20)
-        hidden_btn.set_keyboard_active(False)
-        self.assertEqual(hidden_btn._accent_bar.height(), 14)
+    def _preview(self):
+        dock = self._track(DockWindow(_PreviewDockService(), preview_mode=True))
+        dock._poll_timer.stop()
+        dock.show()
+        self._app.processEvents()
+        return dock
+
+    def _context_pin(self, dock, button, text):
+        self.assertEqual(button.contextMenuPolicy(), Qt.CustomContextMenu)
+        button.customContextMenuRequested.emit(button.rect().center())
+        menu, = [popup for popup in dock.findChildren(QMenu) if popup.isVisible()]
+        self.assertEqual(menu.actions()[0].text(), text)
+        menu.actions()[0].trigger()
+        menu.close()
+        self._app.processEvents()
+
+    def test_empty_hint_context_pin_and_restore_sanitized_preferences(self):
+        dock = self._preview()
+        self.assertFalse(dock._pinned_expanded)
+        self.assertEqual(dock._pinned_tools, [])
+        self.assertEqual(dock.pinned_bar.height(), 32)
+        self.assertTrue(dock.pin_hint.isVisible())
+        self.assertEqual(dock.pin_hint.text(), "右键任意工具可固定到此处")
+        self.assertFalse(dock.pin_expand_btn.isVisible())
+        for key in ("tidy_outline", "prepare_origin", "select_pad"):
+            self._context_pin(dock, dock._tool_buttons[key], "固定到常用")
+            self.assertEqual(dock._pinned_tools, [key])
+            self.assertFalse(dock.pin_hint.isVisible())
+            self.assertTrue(dock.pin_expand_btn.isVisible())
+            with mock.patch.object(dock, "_on_click_tool") as click:
+                dock._pin_buttons[key].click()
+                click.assert_called_once_with(dock._tools_by_id[key])
+            self._context_pin(dock, dock._pin_buttons[key], "取消固定")
+            self.assertTrue(dock.pin_hint.isVisible())
+
+        ids = list(dock._tools_by_id)
+        prefs = {"pinned_tools": ["missing", [], None, ids[0], *ids], "pinned_expanded": True}
+        with mock.patch("xytd_cam.ui.dock.dock_window._load_dock_prefs", return_value=prefs):
+            restored = self._track(DockWindow(_PreviewDockService()))
+        self.assertEqual(restored._pinned_tools, ids[:8])
+        payload = restored._build_prefs_payload()
+        self.assertEqual(payload["pinned_tools"], ids[:8])
+        self.assertIs(payload["pinned_expanded"], True)
+
+    def test_fixed_slot_coordinates_and_two_row_limit(self):
+        dock = self._preview()
+        ids = list(dock._tools_by_id)
+        for i, key in enumerate(ids[:8]):
+            dock._toggle_pin(key)
+            self._app.processEvents()
+            if i == 0:
+                initial = dock._pin_buttons[key].geometry()
+            self.assertEqual(dock._pin_buttons[ids[0]].geometry(), initial)
+            self.assertEqual(dock._pinned_expanded, i >= 4)
+            self.assertEqual(dock.pinned_bar.height(), 36 if i < 4 else 70)
+            slot = dock._pin_buttons[key]
+            self.assertTrue(slot.isVisible())
+            self.assertEqual(slot.x(), dock._pin_buttons[ids[i % 4]].x())
+            self.assertEqual(slot.y() > initial.y(), i >= 4)
+        dock._toggle_pin(ids[8])
+        self.assertEqual(dock._pinned_tools, ids[:8])
+        for count in (4, 8):
+            dock.pin_expand_btn.click()
+            self._app.processEvents()
+            self.assertEqual([key for key, btn in dock._pin_buttons.items() if btn.isVisible()], ids[:count])
+
+    def test_all_stage_tiles_reachable_and_export_anchored(self):
+        dock = self._preview()
+        self.assertEqual(dock.stage_rail.width(), 62)
+        self.assertFalse(dock.stage_body.findChildren(QScrollArea))
+        export = dock._stage_buttons["资料导出"]
+        self.assertLessEqual(dock.stage_rail.height() - export.geometry().bottom(), 6)
+        self.assertGreater(export.y() - dock._stage_buttons["PNL 处理"].geometry().bottom(), 10)
+        self.assertEqual(len(dock._tool_buttons), 38)
+        self.assertEqual(sum(btn.direct for btn in dock._tool_buttons.values()), 6)
+        for group, stage in dock._stage_buttons.items():
+            stage.click()
+            self._app.processEvents()
+            self.assertEqual(dock.stage_title.text(), group)
+            self.assertTrue(stage.selected)
+            visible = [btn for btn in dock._tool_buttons.values() if btn.isVisible()]
+            self.assertEqual([b.tool for b in visible], [tool for tool in dock._tools if tool.group == group])
+            grid = dock._stage_grids[group]
+            self.assertEqual([grid.columnStretch(i) for i in (0, 1)], [1, 1])
+            for button in visible:
+                with self.subTest(tool=button.tool.tool_id):
+                    self.assertIn(button.tool.badge, button.toolTip())
+                    self.assertIn(button.tool.description, button.toolTip())
+                    self.assertEqual(button.text(), button.tool.name)
+                    self.assertTrue(button.parentWidget().rect().contains(button.geometry()))
+                    with mock.patch.object(dock, "_on_click_tool") as launch:
+                        button.click()
+                        launch.assert_called_once_with(button.tool)
+            if group == "原稿处理":
+                self.assertEqual(grid.getItemPosition(grid.indexOf(visible[0])), (0, 0, 1, 2))
+                self.assertEqual([b.tool.tool_id for b in visible[1:4]], ["tidy_outline", "zero_point", "build_profile"])
+                self.assertEqual({b.height() for b in visible[1:4]}, {30})
+                self.assertEqual(len({b.y() for b in visible[1:4]}), 1)
+                self.assertLessEqual(visible[1].y() - visible[0].geometry().bottom(), 7)
+                visible = visible[4:]
+            if group == "单片处理":
+                self.assertEqual(len(visible), 13)
+            if len(visible) % 2:
+                self.assertEqual(grid.getItemPosition(grid.indexOf(visible[-1]))[1:], (0, 1, 1))
+                self.assertIsNone(grid.itemAtPosition(grid.rowCount() - 1, 1))
+
+    def test_step_changes_follow_role_while_repeated_polls_preserve_manual_choice(self):
+        dock = self._preview()
+        for step, group in (("edit", "单片处理"), ("set", "SET 处理"), ("pnl", "PNL 处理"), ("orig", "原稿处理")):
+            context = mock.Mock(job="demo", step=step)
+            dock._update_active_context_strip(context)
+            self.assertEqual(dock._active_stage, group)
+            self.assertTrue(dock.step_badge.isVisible())
+            dock._stage_buttons["资料导出"].click()
+            dock._update_active_context_strip(context)
+            self.assertEqual(dock._active_stage, "资料导出")
+            self.assertTrue(dock._stage_buttons[group].live)
+            self.assertFalse(dock.step_badge.isVisible())
+        dock._locked_target = ("demo", "edit")
+        dock._refresh_target_strip()
+        self.assertEqual(dock._active_stage, "单片处理")
+        dock._select_stage("钻孔处理")
+        dock._refresh_target_strip()
+        self.assertEqual(dock._active_stage, "钻孔处理")
+        dock.btn_unlock.click()
+        self.assertEqual(dock._active_stage, "原稿处理")
+
+    def test_shortcut_search_and_open_window_actions(self):
+        dock = self._preview()
+        dock.activateWindow()
+        self._app.processEvents()
+        QTest.keyClick(dock, Qt.Key_K, Qt.ControlModifier)
+        self._app.processEvents()
+        overlay = dock._overlay
+        self.assertTrue(overlay.isVisible())
+        self.assertEqual(overlay.results.count(), 38)
+        overlay.search_edit.setText("line_check")
+        self.assertEqual(overlay.results.currentItem().data(Qt.UserRole), "line_check")
+        self._send_search_key(dock, Qt.Key_Escape)
+        self._send_search_key(dock, Qt.Key_Escape)
+        dock.open_button.click()
+        self.assertTrue(overlay.empty.isVisible())
+        overlay.hide()
+        dock._toggle_pin("line_check")
+        with mock.patch.object(DockWindow, "_window_factory", return_value=_FakeToolWindow):
+            dock._pin_buttons["line_check"].click()
+            self.assertTrue(dock._pin_buttons["line_check"]._loading)
+            self.assertTrue(dock._tool_buttons["line_check"]._loading)
+            self.assertTrue(dock.wait_for_launches())
+        dialog = dock._open_windows["line_check"].dialog
+        dock._select_stage("资料导出")
+        self.assertTrue(dock._stage_buttons["单片处理"].running)
+        self.assertTrue(dock._pin_buttons["line_check"]._opened)
+        dock.open_button.click()
+        self.assertEqual(overlay.results.count(), 1)
+        with mock.patch("xytd_cam.ui.dock.dock_window.bring_to_front") as front:
+            overlay.results.itemClicked.emit(overlay.results.currentItem())
+            self.assertIs(front.call_args.args[0], dialog)
+            self.assertFalse(overlay.isVisible())
+        dock.open_button.click()
+        row = overlay.results.itemWidget(overlay.results.currentItem())
+        row.findChild(QPushButton).click()
+        self.assertNotIn("line_check", dock._open_windows)
+        self.assertFalse(dock._stage_buttons["单片处理"].running)
+        self.assertFalse(dock._pin_buttons["line_check"]._opened)
 
     def test_drill_window_import_failure_reports_restart_and_allows_retry(self) -> None:
         dock = self._track(DockWindow(_PreviewDockService(), preview_mode=True))
@@ -307,28 +440,21 @@ class DockUxTests(unittest.TestCase):
         btn_b = dock._tool_buttons["t_b"]
         btn_disabled = dock._tool_buttons["t_disabled"]
 
-        # 未启用工具保留 planned 徽章，set_runtime_state 不会覆盖或隐藏它
-        self.assertIsNotNone(btn_disabled._planned_badge)
-        self.assertEqual(btn_disabled._planned_badge.property("badge"), "planned")
-        self.assertFalse(btn_disabled._planned_badge.isHidden())
+        self.assertFalse(btn_disabled.isEnabled())
+        self.assertIn("待上线", btn_disabled.toolTip())
         btn_disabled.set_runtime_state(opened=True, loading=True)
-        self.assertFalse(btn_disabled._planned_badge.isHidden())
         self.assertTrue(btn_disabled._open_dot.isHidden())
         self.assertTrue(btn_disabled._loading_lbl.isHidden())
-
-        # 验证按钮圆点规格与加载提示角色
         self.assertEqual(btn_a._open_dot.width(), 6)
         self.assertEqual(btn_a._open_dot.height(), 6)
-        self.assertEqual(btn_a._loading_lbl.property("role"), "monoSmall")
-        self.assertEqual(btn_a._loading_lbl.text(), "…")
 
-        # 1. 点击工具进入加载态：显示 …、不显示圆点
+        # 1. 点击工具进入加载态：显示旋转指示、不显示圆点
         with mock.patch.object(DockWindow, "_window_factory", return_value=_FakeToolWindow):
             dock._on_click_tool(btn_a.tool)
             self.assertFalse(btn_a._loading_lbl.isHidden())
             self.assertTrue(btn_a._open_dot.isHidden())
 
-            # 2. 上下文就绪并打开窗口：显示松绿圆点、隐藏 …
+            # 2. 上下文就绪并打开窗口：显示松绿圆点、隐藏旋转指示
             gate_a.set()
             self.assertTrue(dock.wait_for_launches())
             self.assertTrue(btn_a._loading_lbl.isHidden())
@@ -459,7 +585,6 @@ class DockUxTests(unittest.TestCase):
         self.assertFalse(dock.feedback_label.isHidden())
 
         # 等待超过前一条消息原定的 60ms，报错消息仍保持可见
-        from PyQt5.QtTest import QTest
         QTest.qWait(100)
         self.assertFalse(dock.feedback_label.isHidden())
         self.assertEqual(dock.feedback_label.text(), "发生严重错误")

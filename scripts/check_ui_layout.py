@@ -189,6 +189,63 @@ def _preview_window(services, tool):
     return factory(service, service.load_context(), **options)
 
 
+def _dock_control_errors(dock, expected, pinned):
+    from PyQt5.QtCore import QPoint, QRect
+
+    shown = {key for key, button in dock._tool_buttons.items() if button.isVisible()}
+    if shown != expected:
+        yield f"磁贴不符，缺少 {sorted(expected - shown)}，多出 {sorted(shown - expected)}"
+    if set(dock._pin_buttons) != set(pinned):
+        yield "固定槽与常用项不一致"
+    tiles = [dock._tool_buttons[key] for key in shown] + list(dock._pin_buttons.values())
+    for tile in tiles:
+        if tile._title_metrics().horizontalAdvance(tile.text()) > tile._text_rect.width():
+            yield f"文字超出磁贴 {_label(tile)}"
+    # 通用巡检只比较同级控件。跨容器额外检查单步胶囊、双行常用和左轨。
+    bounds = []
+    for button in [*tiles, *dock._stage_buttons.values()]:
+        rect = QRect(button.mapTo(dock, QPoint()), button.size())
+        if not button.isVisible() or rect.isEmpty():
+            yield f"入口不可见 {_label(button)}"
+        parent = button.parentWidget()
+        while parent is not None:
+            if not QRect(parent.mapTo(dock, QPoint()), parent.size()).contains(rect):
+                yield f"入口遭裁切 {_label(button)}"
+                break
+            if parent is dock:
+                break
+            parent = parent.parentWidget()
+        for previous, other in bounds:
+            if rect.intersects(previous):
+                yield f"入口重叠 {_label(button)} 与 {_label(other)}"
+        bounds.append((rect, button))
+
+
+def _inspect_dock_stages(report, dock, services, area, theme):
+    tools = services.list_tools()
+    original = dock._active_stage, dock._pinned_tools, dock._pinned_expanded
+    try:
+        for pinned in ([], [item.tool_id for item in tools[:8]]):
+            dock._pinned_tools = pinned
+            dock._pinned_expanded = bool(pinned)
+            dock._refresh_pins()
+            for group in services.list_groups():
+                dock._select_stage(group)
+                _settle(dock)
+                key = f"DockWindow-{theme}-{area.height()}px {group} 固定 {len(pinned)} 项"
+                expected = {item.tool_id for item in tools if item.group == group}
+                errors = geometry_errors(dock, area)
+                errors.extend(_dock_control_errors(dock, expected, pinned))
+                report["violations"].extend(f"{key} {error}" for error in errors)
+                if not errors:
+                    report["proven"].append(f"{key} 的 {len(expected)} 项工具均完整显示")
+    finally:
+        group, dock._pinned_tools, dock._pinned_expanded = original
+        dock._refresh_pins()
+        dock._select_stage(group)
+        _settle(dock)
+
+
 def _check_viewport(report, app, area, theme, output, tools=TOOLS):
     from PyQt5.QtCore import QEvent, Qt
     from xytd_cam.ui.dock.dock_window import LINE_TOOLS, DockWindow
@@ -202,6 +259,8 @@ def _check_viewport(report, app, area, theme, output, tools=TOOLS):
         dock.show()
         _settle(dock)
         _inspect(report, dock, "dock", area, theme, output)
+        if area.height() >= 680:
+            _inspect_dock_stages(report, dock, services, area, theme)
         for tool in tools:
             window = None
             try:
@@ -291,7 +350,7 @@ def _selected_tools(value):
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--themes", default="light,dark")
-    parser.add_argument("--viewports", default="1600x900,960x520")
+    parser.add_argument("--viewports", default="1600x900,1280x680,960x520")
     parser.add_argument("--tools", help="all 或以逗号分隔的工具 ID，默认 " + ",".join(TOOLS))
     parser.add_argument("--strict-tokens", action="store_true")
     parser.add_argument("--dump-screenshots", type=Path)

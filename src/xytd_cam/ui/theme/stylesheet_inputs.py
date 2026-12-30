@@ -6,7 +6,14 @@ def _panel_styles(c, r, f):
     QWidget[role="transparent"] {{ background: transparent; }}
     QFrame[role="separatorLine"] {{ background-color: {c.border}; border: none; }}
     QFrame[card="true"][connected="true"] {{ background-color: {c.bg_header_tint}; }}
-    QFrame#emptyGroupCard {{ background-color: {c.bg_subtle}; border: none; border-radius: {r.control}px; }}
+    QFrame#dockPinned {{ background: {c.bg_subtle}; border-radius: {r.control}px; }}
+    QFrame#dockRail {{ background: {c.bg_surface}; border-right: 1px solid {c.border}; }}
+    QFrame#dockRailDivider {{ background: {c.border}; border: none; }}
+    QLabel#dockStageTitle {{ font-weight: 700; }}
+    QLabel#dockStepBadge {{
+        font-family: {f.mono}; font-size: {f.small_size}px; color: {c.brand_fg};
+        background: {c.bg_selected}; border-radius: {r.badge}px; padding: 2px 4px;
+    }}
     QPushButton[variant="groupHeader"] > QLabel[role="secondary"] {{
         font-weight: 700; background: transparent; border: none;
     }}
@@ -87,11 +94,6 @@ def input_styles(c, r, f, brand_px, title_px, section_px, body_px, small_px, com
         background-color: {c.bg_canvas};
         border: 1px solid {c.border};
         border-radius: 0px;
-    }}
-    QFrame[dockGroup="true"] {{
-        background-color: {c.bg_surface};
-        border: 1px solid {c.card_border};
-        border-radius: {r.card}px;
     }}
     QFrame[ruleBox="true"] {{
         background-color: {c.bg_subtle};

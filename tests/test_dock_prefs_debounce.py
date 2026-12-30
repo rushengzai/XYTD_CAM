@@ -156,8 +156,8 @@ class DockPrefsDebounceAndLineCheckRpcTests(unittest.TestCase):
 
             for idx in range(10):
                 dock._dock_pos = QPoint(100 + idx, 200 + idx)
-                dock._group_collapsed["单片处理"] = bool(idx % 2)
-                dock._recent_tools = ["makedwg"] if idx < 9 else ["output_tgz", "makedwg"]
+                dock._pinned_expanded = bool(idx % 2)
+                dock._pinned_tools = ["makedwg"] if idx < 9 else ["output_tgz", "makedwg"]
                 dock._persist_prefs()
 
             # 10 次连续触发后仍处于 500ms 防抖窗口内，尚未写盘
@@ -173,13 +173,13 @@ class DockPrefsDebounceAndLineCheckRpcTests(unittest.TestCase):
             self.assertEqual(len(writes), 1)
             self.assertNotEqual(writer_threads[0], main_tid)
             self.assertEqual(writes[0]["dock_pos"], [109, 209])
-            self.assertTrue(writes[0]["group_collapsed"]["单片处理"])
-            self.assertEqual(writes[0]["recent_tools"], ["output_tgz", "makedwg"])
+            self.assertTrue(writes[0]["pinned_expanded"])
+            self.assertEqual(writes[0]["pinned_tools"], ["output_tgz", "makedwg"])
 
             persisted = load_dock_prefs()
             self.assertEqual(persisted["theme"], "dark")
             self.assertEqual(persisted["dock_pos"], [109, 209])
-            self.assertEqual(persisted["recent_tools"], ["output_tgz", "makedwg"])
+            self.assertEqual(persisted["pinned_tools"], ["output_tgz", "makedwg"])
             self.assertIsNone(dock._prefs_writer._worker)
 
     def test_close_event_immediately_flushes_latest_prefs_without_waiting_debounce(self) -> None:

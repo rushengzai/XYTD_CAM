@@ -426,85 +426,6 @@ def paint_spinner(painter, angle):
     painter.drawArc(rect, round((90 - angle) * 16), -115 * 16)
 
 
-class ToolItemStyle:
-    """工具项自绘与文字度量共用字体和边距。按需加载 Qt，保证纯样式生成可独立使用。"""
-
-    def __init__(self, button):
-        from PyQt5.QtGui import QFont, QFontMetrics
-        from .tokens import FONTS, SPACING
-
-        self.button = button
-        self.left, self.right = 2 * SPACING.sm + 3, SPACING.sm
-        self.normal = button.font()
-        # Qt5 QSS 的 font-weight: 600 映射为 QFont.Bold(75)；DemiBold(63) 会在 Windows 微软雅黑下触发合成假粗体发胖。
-        self.normal.setWeight(QFont.Bold if button.tool.enabled else QFont.Normal)
-        self.bold = QFont(self.normal)
-        self.bold.setWeight(QFont.Bold)
-        if button._planned_badge:
-            self.badge = QFont(self.normal)
-            px = self.normal.pixelSize()
-            self.badge.setPixelSize(round((px if px > 0 else FONTS.body_size) * FONTS.small_size / FONTS.body_size))
-            metrics = QFontMetrics(self.badge)
-            self.badge_w, self.badge_h = metrics.horizontalAdvance(button.tool.badge) + 14, metrics.height() + 4
-
-    def font(self):
-        return self.bold if self.button._target_bar_height() == 20 else self.normal
-
-    def text_width(self, width):
-        b = self.button
-        indicator = self.badge_w if b._planned_badge else 16 if b._loading else 6 if b._opened else 0
-        return max(1, width - self.left - self.right - (indicator + self.right if indicator else 0))
-
-    def height(self, width):
-        from PyQt5.QtCore import Qt
-        from PyQt5.QtGui import QFontMetrics
-        # 预留悬停粗体所需高度，鼠标扫过时不重排。
-        fonts = (self.normal, self.bold) if self.button.tool.enabled else (self.normal,)
-        w = self.text_width(width)
-        heights = (QFontMetrics(f).boundingRect(0, 0, w, 10000, Qt.TextWordWrap, self.button.tool.name).height()
-                   for f in fonts)
-        return max(38, max(heights) + 12)
-
-    def paint(self, painter, angle):
-        from PyQt5.QtCore import QRect, QRectF, Qt
-        from PyQt5.QtGui import QColor, QPen
-        from .tokens import COLORS, RADII, SPACING
-
-        b = self.button
-        selected = b._keyboard_active or b._opened or b.isDown()
-        focused = b.hasFocus() and b.property("tabFocus") and not b.isDown()
-        if selected or b._hovered or focused:
-            painter.setPen(QPen(QColor(COLORS.brand_primary), 1) if focused else Qt.NoPen)
-            painter.setBrush(QColor(COLORS.bg_selected if selected else COLORS.bg_hover)
-                             if selected or b._hovered else Qt.NoBrush)
-            painter.drawRoundedRect(QRectF(b.rect()).adjusted(.5, .5, -.5, -.5), RADII.control, RADII.control)
-        painter.setPen(Qt.NoPen)
-        painter.setBrush(QColor(b._accent_bar_color()))
-        h = b._bar_height
-        painter.drawRoundedRect(QRectF(SPACING.sm, (b.height() - h) / 2, 3, h), 1, 1)
-        painter.setFont(self.font())
-        color = COLORS.brand_fg if b._target_bar_height() == 20 else COLORS.text_primary
-        painter.setPen(QColor(color if b.tool.enabled else COLORS.text_muted))
-        painter.drawText(b._text_rect.translated(0, int(b.isDown())), Qt.AlignVCenter | Qt.TextWordWrap, b.tool.name)
-        x, y = b.width() - self.right, b.height() // 2
-        if b._loading:
-            painter.translate(x - 16, y - 8)
-            paint_spinner(painter, angle)
-        elif b._opened:
-            painter.setPen(Qt.NoPen)
-            painter.setBrush(QColor(COLORS.brand_accent))
-            painter.drawEllipse(x - 6, y - 3, 6, 6)
-        elif b._planned_badge:
-            rect = QRect(x - self.badge_w, y - self.badge_h // 2, self.badge_w, self.badge_h)
-            radius = min(RADII.pill, rect.height() // 2)
-            painter.setPen(Qt.NoPen)
-            painter.setBrush(QColor(COLORS.bg_subtle))
-            painter.drawRoundedRect(rect, radius, radius)
-            painter.setPen(QColor(COLORS.text_muted))
-            painter.setFont(self.badge)
-            painter.drawText(rect, Qt.AlignCenter, b.tool.badge)
-
-
 class _ToolPart:
     """自绘区域的只读度量，坐标与实际绘制共用同一矩形。"""
 
@@ -512,7 +433,7 @@ class _ToolPart:
         self.b, self.kind = owner, kind
 
     def text(self):
-        return {"name": self.b.tool.name, "loading": "…", "badge": self.b.tool.badge}.get(self.kind, "")
+        return {"name": self.b.tool.name, "loading": "…"}.get(self.kind, "")
 
     def wordWrap(self):
         return True
@@ -534,8 +455,7 @@ class _ToolPart:
 
     def property(self, key):
         state = "disabled" if not self.b.tool.enabled else "active" if self.b._target_bar_height() == 20 else "normal"
-        return {"name": {"toolItemName": "true", "toolState": state}, "loading": {"role": "monoSmall"},
-                "badge": {"badge": "planned"}}.get(self.kind, {}).get(key)
+        return {"name": {"toolItemName": "true", "toolState": state}, "loading": {"role": "monoSmall"}}.get(self.kind, {}).get(key)
 
     def isHidden(self):
         return not self.b._loading if self.kind == "loading" else self.kind == "dot" and (self.b._loading or not self.b._opened)

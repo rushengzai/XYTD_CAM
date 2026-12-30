@@ -122,6 +122,20 @@ def _cached_vector_pixmap(
     painter.setPen(pen)
     painter.setBrush(qcolor if filled else Qt.NoBrush)
 
+    if name in ("pin", "lock", "swap", "collapse_right", "collapse_left", "close"):
+        _paint_navigation(painter, name)
+    elif name in ("refresh", "chevron_down", "chevron_up", "chevron_right", "check", "pulse", "error"):
+        _paint_actions(painter, name, qcolor)
+    elif name in ("moon", "sun", "settings", "palette", "floating_ball", "more"):
+        _paint_header(painter, name, qcolor)
+    else:
+        _paint_dock(painter, name)
+    painter.end()
+    pix.setDevicePixelRatio(ratio)
+    return pix
+
+
+def _paint_navigation(painter: QPainter, name: str) -> None:
     if name == "pin":
         # 极简直立精密图钉：未激活线框，激活态实心填充
         head = QPainterPath()
@@ -171,7 +185,10 @@ def _cached_vector_pixmap(
     elif name == "close":
         painter.drawLine(QPointF(4.2, 4.2), QPointF(11.8, 11.8))
         painter.drawLine(QPointF(11.8, 4.2), QPointF(4.2, 11.8))
-    elif name == "refresh":
+
+
+def _paint_actions(painter: QPainter, name: str, qcolor: QColor) -> None:
+    if name == "refresh":
         painter.drawArc(QRectF(3.0, 3.0, 10.0, 10.0), 40 * 16, 290 * 16)
         painter.drawLine(QPointF(11.6, 2.8), QPointF(12.3, 5.6))
         painter.drawLine(QPointF(9.5, 5.3), QPointF(12.3, 5.6))
@@ -212,7 +229,10 @@ def _cached_vector_pixmap(
         painter.setPen(Qt.NoPen)
         painter.setBrush(qcolor)
         painter.drawEllipse(QRectF(7.1, 10.4, 1.8, 1.8))
-    elif name == "moon":
+
+
+def _paint_header(painter: QPainter, name: str, qcolor: QColor) -> None:
+    if name == "moon":
         # 精致线性新月图标（浅色模式下提示切换至深色主题）
         outer = QPainterPath()
         outer.addEllipse(QRectF(2.8, 2.8, 10.4, 10.4))
@@ -272,9 +292,47 @@ def _cached_vector_pixmap(
         for dx in (3.8, 8.0, 12.2):
             painter.drawEllipse(QPointF(dx, 8.0), 1.25, 1.25)
 
-    painter.end()
-    pix.setDevicePixelRatio(ratio)
-    return pix
+
+
+def _paint_dock(painter: QPainter, name: str) -> None:
+    """工作台阶段、即时搜索和直执标识共用 16 单位坐标系。"""
+    def path(*points):
+        line = QPainterPath(QPointF(*points[0]))
+        for point in points[1:]:
+            line.lineTo(QPointF(*point))
+        painter.drawPath(line)
+
+    if name == "stage_origin":
+        path((3, 2), (9, 2), (13, 6), (13, 14), (3, 14), (3, 2))
+        path((9, 2), (9, 6), (13, 6))
+        path((6, 10), (10, 10))
+    elif name == "stage_edit":
+        path((2, 14), (3, 10), (11, 2), (14, 5), (6, 13), (2, 14))
+        path((9, 4), (12, 7))
+    elif name == "stage_drill":
+        painter.drawEllipse(QPointF(8, 8), 5, 5)
+        painter.drawEllipse(QPointF(8, 8), 1.3, 1.3)
+        for angle in range(4):
+            path((8, 1), (8, 3))
+            painter.translate(8, 8)
+            painter.rotate(90)
+            painter.translate(-8, -8)
+    elif name == "stage_set":
+        for x in (2, 9):
+            painter.drawRoundedRect(QRectF(x, 3, 5, 10), 1, 1)
+    elif name == "stage_pnl":
+        for x in (2, 9):
+            for y in (2, 9):
+                painter.drawRoundedRect(QRectF(x, y, 5, 5), 1, 1)
+    elif name == "stage_export":
+        path((2, 10), (2, 14), (14, 14), (14, 10))
+        path((8, 10), (8, 2))
+        path((4, 6), (8, 2), (12, 6))
+    elif name == "bolt":
+        path((9, 1.5), (2.5, 9), (7, 9), (6.5, 14.5), (13.5, 6.5), (9, 6.5), (9, 1.5))
+    elif name == "search":
+        painter.drawEllipse(QPointF(6.6, 6.6), 4.6, 4.6)
+        path((10, 10), (14, 14))
 
 
 def make_vector_icon(

@@ -224,20 +224,21 @@ class _SmokeWindowLayout:
             self.assertFalse(dock.widget.grab().isNull())
             self.assertFalse(dxf.grab().isNull())
 
-            # 4. 侧栏长分组折叠/展开采用双层快照裁剪抽屉，不挤压子按钮高度且箭头同步
-            origin_sec = dock.widget._group_sections.get("原稿处理")
-            self.assertIsNotNone(origin_sec)
-            items_host = origin_sec["items_host"]
-            chevron = origin_sec["chevron"]
-            items_host.sync_static_state(expanded=True)
-            full_h = items_host.height()
-            self.assertGreater(full_h, 200)
-            items_host.sync_static_state(expanded=False)
-            self.assertEqual(items_host.height(), 0)
-            self.assertEqual(chevron._progress, 0.0)
-            items_host.sync_static_state(expanded=True)
-            self.assertEqual(items_host.height(), full_h)
-            self.assertEqual(chevron._progress, 1.0)
+            # 阶段切换保持磁贴尺寸，原稿主按钮独占两列。
+            dock.show()
+            dock._select_stage("原稿处理")
+            self._app.processEvents()
+            primary = dock._tool_buttons["prepare_origin"]
+            initial = primary.geometry()
+            self.assertTrue(primary.isVisible())
+            self.assertGreater(primary.width(), 2 * dock._tool_buttons["copy_edit"].width())
+            dock._select_stage("单片处理")
+            self._app.processEvents()
+            self.assertFalse(primary.isVisible())
+            self.assertTrue(dock._tool_buttons["line_check"].isVisible())
+            dock._select_stage("原稿处理")
+            self._app.processEvents()
+            self.assertEqual(primary.geometry(), initial)
         finally:
             mgr.apply_theme(THEME_LIGHT, persist=False)
 

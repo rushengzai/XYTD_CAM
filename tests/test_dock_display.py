@@ -360,8 +360,9 @@ class DockDisplayTests(_DockDisplayCases, unittest.TestCase):
 
     def test_same_screen_100_150_100_preserves_search_and_fits_work_area(self):
         dock = self.dock
-        dock.search_input.setText("makedwg")
-        self.assertEqual((dock.width(), dock.height()), (308, 722))
+        dock._show_search()
+        dock._overlay.search_edit.setText("makedwg")
+        self.assertEqual((dock.width(), dock.height()), (356, 588))
         with mock.patch.object(dock, "_apply_geometry", wraps=dock._apply_geometry) as apply:
             msg = wintypes.MSG(message=0x02E0)
             self.sync.native_event(b"windows_generic_MSG", ctypes.addressof(msg))
@@ -373,16 +374,16 @@ class DockDisplayTests(_DockDisplayCases, unittest.TestCase):
             apply.assert_not_called()
             self.flush()
             apply.assert_called_once_with(self.screen)
-        self.assertEqual((dock.width(), dock.height()), (308, 520))
+        self.assertEqual((dock.width(), dock.height()), (356, 540))
         self.assertTrue(self.screen.area.contains(dock.frameGeometry()))
         self.assertLessEqual((dock.x() + dock.width()) * 1.5, 1600)
         self.assertEqual((dock.y() + dock.height()) * 1.5, 840)
-        self.assertEqual(dock.search_input.text(), "makedwg")
+        self.assertEqual(dock._overlay.search_edit.text(), "makedwg")
         self.front.assert_not_called()
         self.screen.scale, self.screen.area = 1.0, QRect(0, 0, 1600, 860)
         self.screen.availableGeometryChanged.emit(self.screen.area)
         self.flush()
-        self.assertEqual(dock.height(), 722)
+        self.assertEqual(dock.height(), 588)
         self.assertTrue(self.screen.area.contains(dock.frameGeometry()))
 
     def test_same_logical_size_repaints_at_new_scale_only(self):
@@ -472,23 +473,25 @@ class DockDisplayTests(_DockDisplayCases, unittest.TestCase):
             dock._wake_from_single_instance()
             self.flush()
             self.assertEqual(dock.frameGeometry().topRight(), anchor)
-            self.assertEqual(dock.height(), 520)
+            self.assertEqual(dock.height(), 540)
             self.assertFalse(ball.isVisible())
 
     def test_separately_rounded_window_height_and_position_stay_inside(self):
         self.screen.scale, self.screen.area = 1.5, QRect(-1200, 0, 1200, 690)
         dock = self.dock
-        dock._dock_pos = QPoint(-308, 111)
-        dock._apply_geometry(self.screen)
-        self.assertEqual(dock.geometry(), QRect(-308, 110, 308, 579))
+        dock._dock_pos = QPoint(-356, 111)
+        # 特意使用奇数高度，分别取整会多占一个物理像素。
+        with mock.patch.object(dock, "_expanded_size", return_value=(356, 579)):
+            dock._apply_geometry(self.screen)
+        self.assertEqual(dock.geometry(), QRect(-356, 110, 356, 579))
         self.assertLessEqual(int(dock.y() * 1.5 + 0.5) + int(dock.height() * 1.5 + 0.5), 1035)
 
     def test_cold_restore_keeps_integral_edges_and_insets_fractional_edge(self):
         self.screen.scale, self.screen.area = 1.5, QRect(0, 0, 1067, 560)
-        self.dock._dock_pos = QPoint(759, 40)
+        self.dock._dock_pos = QPoint(711, 20)
         self.dock._apply_geometry(self.screen)
-        self.assertEqual(self.dock.geometry(), QRect(758, 40, 308, 520))
+        self.assertEqual(self.dock.geometry(), QRect(710, 20, 356, 540))
         self.screen.scale, self.screen.area = 1.0, QRect(0, 0, 1600, 860)
-        self.dock._dock_pos = QPoint(1292, 138)
+        self.dock._dock_pos = QPoint(1244, 272)
         self.dock._apply_geometry(self.screen)
-        self.assertEqual(self.dock.geometry(), QRect(1292, 138, 308, 722))
+        self.assertEqual(self.dock.geometry(), QRect(1244, 272, 356, 588))
