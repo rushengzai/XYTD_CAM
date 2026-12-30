@@ -298,9 +298,12 @@ class CopperScriptWindowTests(unittest.TestCase):
         # 全选与清空
         win._select_all()
         self.assertEqual(win._selected_layers(), ("z_top", "a_mid", "m_bot"))
+        self.assertEqual(win._rows["z_top"].badges(), (("线路", "signal"), ("顶层", "board"), ("参与", "monoNeutral")))
+        self.assertEqual(win._rows["a_mid"].badges(), (("混合", "signal"), ("内层", "neutral"), ("参与", "monoNeutral")))
         self.assertEqual(win.count_label.text(), "已选 3 / 3 层")
         win._clear_selection()
         self.assertEqual(win._selected_layers(), ())
+        self.assertEqual(win._rows["m_bot"].badges(), (("线路", "signal"), ("底层", "mirror"), ("不参与", "monoNeutral")))
         self.assertFalse(win.btn_ok.isEnabled())
 
         # 按非矩阵序勾选，提交时仍严格保持矩阵原序（非字母序）

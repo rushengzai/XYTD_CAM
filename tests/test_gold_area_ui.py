@@ -19,7 +19,6 @@ from xytd_cam.ui.window_utils import ensure_qt_app
 _ROOT = Path(__file__).resolve().parents[1]
 _UI_TARGETS = (
     "src/xytd_cam/ui/endhole_window.py",
-    "src/xytd_cam/ui/endhole_layout.py",
     "src/xytd_cam/ui/endhole_diagram.py",
     "src/xytd_cam/ui/gold_area_window.py",
 )

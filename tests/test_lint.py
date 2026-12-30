@@ -71,7 +71,7 @@ class LintTests(unittest.TestCase):
             ("modules/drl/verify.py", "verify_drl"),
             (r"modules\char_edit.py", "run"),
             ("ui/align_frame_diagram.py", "paintEvent"),
-            ("ui/align_frame_layout.py", "_build_summary_card"),
+            ("ui/align_frame_window.py", "_build_summary_card"),
             ("ui/liquid_geometry.py", "compute_state"),
             ("ui/preview_artwork.py", "load_context"),
         ):

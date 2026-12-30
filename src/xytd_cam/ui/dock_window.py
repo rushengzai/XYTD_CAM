@@ -4,8 +4,6 @@ from __future__ import annotations
 
 import importlib
 import logging
-import os
-import sys
 import threading
 from collections import OrderedDict
 from contextlib import suppress
@@ -186,6 +184,17 @@ _WINDOW_FACTORY_SPECS: Dict[str, Tuple[str, str]] = {
     **{name: (".copper_script_window", "CopperScriptWindow") for name in COPPER_TOOLS},
 }
 _WINDOW_FACTORY_CACHE: Dict[str, Any] = {}
+
+
+def tool_window_options(tool_id: str) -> Dict[str, Any]:
+    """工作台与离线预览共用的多工具窗体参数。"""
+    if tool_id in GEOMETRY_TOOLS or tool_id in OPERATION_TOOLS:
+        return {"action": tool_id}
+    if tool_id == "analyze_width_spacing":
+        return {"origin": True}
+    if tool_id in COPPER_TOOLS:
+        return {"tool_id": tool_id}
+    return {}
 
 
 def _default_window_factory(tool_id: str):
@@ -432,15 +441,9 @@ class DockWindow(_DockLayout, _DockMenu, _DockStatus, _DockSkeletonMixin, Target
             return
 
         try:
-            options = {}
+            options = tool_window_options(tool_id)
             if tool_id in self._tool_progress:
                 options["progress"] = self._tool_progress[tool_id]
-            if tool_id in GEOMETRY_TOOLS or tool_id in OPERATION_TOOLS:
-                options["action"] = tool_id
-            elif tool_id == "analyze_width_spacing":
-                options["origin"] = True
-            elif tool_id in COPPER_TOOLS:
-                options["tool_id"] = tool_id
             win = factory(service, context, parent=None, **options)
             dlg = win.open_modeless()
         except Exception as exc:
@@ -610,8 +613,3 @@ class DockWindow(_DockLayout, _DockMenu, _DockStatus, _DockSkeletonMixin, Target
         finally:
             self._in_run_loop = False
             wait_for_line_cleanup()
-
-
-if __name__ == "__main__" and ("--preview" in sys.argv or os.environ.get("XYTD_UI_PREVIEW") == "1"):
-    from .preview import _PreviewDockService
-    DockWindow(_PreviewDockService(), preview_mode=True).run()

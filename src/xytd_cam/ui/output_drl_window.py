@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import os
-import sys
 from dataclasses import replace
 from typing import Any, Dict, List, Optional, Set, Tuple
 
@@ -574,10 +572,3 @@ class OutputDrlWindow(_DrlLayout, _DrlSelection, BaseToolDialog):
             self.show_error("导出失败", str(exc))
 
         self.run_async(_run, on_success=_on_ok, on_error=_on_err)
-
-
-if __name__ == "__main__":
-    if "--preview" in sys.argv or os.environ.get("XYTD_UI_PREVIEW") == "1":
-        from .preview import _PreviewOutputDrlService
-
-        OutputDrlWindow(_PreviewOutputDrlService()).show_modal()

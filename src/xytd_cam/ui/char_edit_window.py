@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import os
-import sys
 from typing import Any, Callable, Optional, Tuple
 
 from PyQt5.QtCore import Qt
@@ -456,13 +454,3 @@ class CharEditWindow(_SelectionBarMixin, BaseToolDialog):
     def _on_confirm(self) -> None:
         """主窗体「确定」：按当前参数执行单次转圆点字。"""
         self._run_char_edit()
-
-
-if __name__ == "__main__":
-    if "--preview" in sys.argv or os.environ.get("XYTD_UI_PREVIEW") == "1":
-        from .preview import _PreviewCharEditService
-
-        app = QApplication.instance() or QApplication(sys.argv)
-        window = CharEditWindow(_PreviewCharEditService())
-        window.show()
-        sys.exit(app.exec_())

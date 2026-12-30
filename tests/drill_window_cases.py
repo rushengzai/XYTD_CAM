@@ -46,7 +46,7 @@ class DrillWindowsUiTests(unittest.TestCase):
         for rel in (
             "src/xytd_cam/ui/drill_widgets.py", "src/xytd_cam/ui/drill_resize_window.py",
             "src/xytd_cam/ui/drill_resize_layout.py", "src/xytd_cam/ui/drill_resize_rows.py",
-            "src/xytd_cam/ui/slot_add_one_window.py", "src/xytd_cam/ui/slot_add_one_layout.py",
+            "src/xytd_cam/ui/slot_add_one_window.py",
             "src/xytd_cam/ui/delete_dup_hole_window.py",
         ):
             source = (ROOT / rel).read_text(encoding="utf-8")

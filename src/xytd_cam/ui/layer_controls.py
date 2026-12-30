@@ -5,14 +5,14 @@ from __future__ import annotations
 import math
 from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple, Union
 
-from PyQt5.QtCore import QEasingCurve, QPointF, QRectF, Qt
+from PyQt5.QtCore import QEasingCurve, QObject, QPointF, QRectF, Qt
 from PyQt5.QtGui import QColor, QCursor, QPainter, QPainterPath, QPen
 from PyQt5.QtWidgets import (
     QDoubleSpinBox, QFrame, QHBoxLayout, QLabel, QLineEdit, QPushButton, QVBoxLayout, QWidget,
 )
 
 from .dialog_prompts import _HelpBadge, make_help_badge
-from .layer_virtual_list import _VirtualItemHandle, _VirtualLayerListView, _VirtualRowProxy
+from .layer_virtual_list import BadgesResolver, _VirtualItemHandle, _VirtualLayerListView, _VirtualRowProxy
 from .liquid_theme import get_theme_manager
 from .tokens import COLORS, LIGHT_COLORS, MOTION, RADII, SPACING
 from .window_effects import PressAnimationMixin, _ScalarTrack, install_smooth_scroll, lerp_color
@@ -110,14 +110,16 @@ def resolve_layer_badge(layer: Any) -> Optional[Tuple[str, str]]:
     """按层名/类型解析徽章 (文案, 语义色调)。"""
     if isinstance(layer, str):
         return LAYER_NAME_BADGES.get(layer.strip().lower())
-    name = (getattr(layer, "name", "") or "").strip().lower()
-    layer_type = (getattr(layer, "layer_type", "") or "").strip().lower()
-    return LAYER_NAME_BADGES.get(name) or LAYER_TYPE_BADGES.get(layer_type)
+    return layer_type_badge_info(getattr(layer, "layer_type", ""), layer_name=getattr(layer, "name", ""))
+
+
+def layer_type_badge_info(layer_type: str, *, layer_name: str) -> Optional[Tuple[str, str]]:
+    return LAYER_NAME_BADGES.get((layer_name or "").strip().lower()) or LAYER_TYPE_BADGES.get((layer_type or "").strip().lower())
 
 
 def make_layer_type_badge(layer_type: str, parent: Optional[QWidget] = None, *, layer_name: str = "") -> Optional[QLabel]:
     """返回层类型胶囊标签；优先按厂内标准层名精准映射，未命中时回退至矩阵类型。"""
-    info = LAYER_NAME_BADGES.get((layer_name or "").strip().lower()) or LAYER_TYPE_BADGES.get((layer_type or "").strip().lower())
+    info = layer_type_badge_info(layer_type, layer_name=layer_name)
     if info is None:
         return None
     label = QLabel(info[0], parent)
@@ -196,7 +198,7 @@ class LayerSelectCard(QFrame):
         self.layers = _VirtualLayerListView(
             self,
             paint_checkbox=paint_animated_checkbox,
-            default_badge_resolver=resolve_layer_badge,
+            default_badge_resolver=resolve_layer_badge, motion_factory=_VirtualRowMotion,
         )
         self.layers.setMinimumHeight(104)
         if not has_search:
@@ -217,11 +219,14 @@ class LayerSelectCard(QFrame):
         checked: Optional[Union[Iterable[str], Callable[[Any], bool]]] = None,
         on_toggle: Optional[Callable[[str], None]] = None,
         badge_resolver: Optional[Callable[[Any], Optional[Tuple[str, str]]]] = None,
+        badges_resolver: Optional[BadgesResolver] = None,
+        on_click: Optional[Callable[[str], None]] = None,
         enabled_resolver: Optional[Callable[[Any], bool]] = None,
         tooltip_resolver: Optional[Callable[[Any], str]] = None,
     ) -> Dict[str, _VirtualRowProxy]:
         rows, self.items = self.layers.populate_virtual(
             layers, checked=checked, on_toggle=on_toggle, badge_resolver=badge_resolver,
+            badges_resolver=badges_resolver, on_click=on_click, preserve_width_hint=self.search is not None,
             enabled_resolver=enabled_resolver, tooltip_resolver=tooltip_resolver,
         )
         self.filter_rows(self.search.text() if self.search is not None else "")
@@ -232,12 +237,15 @@ class LayerSelectCard(QFrame):
         checked: Optional[Union[Iterable[str], Callable[[Any], bool]]] = None,
         on_toggle: Optional[Callable[[str], None]] = None,
         badge_resolver: Optional[Callable[[Any], Optional[Tuple[str, str]]]] = None,
+        badges_resolver: Optional[BadgesResolver] = None,
+        on_click: Optional[Callable[[str], None]] = None,
         enabled_resolver: Optional[Callable[[Any], bool]] = None,
         tooltip_resolver: Optional[Callable[[Any], str]] = None,
     ) -> Dict[str, Any]:
         if factory is None:
             return self.populate_virtual(
                 layers, checked=checked, on_toggle=on_toggle, badge_resolver=badge_resolver,
+                badges_resolver=badges_resolver, on_click=on_click,
                 enabled_resolver=enabled_resolver, tooltip_resolver=tooltip_resolver,
             )
         rows, self.items = self.layers.populate_widgets(
@@ -309,7 +317,69 @@ class _PoppingCheckMixin(_CheckMotionMixin, PressAnimationMixin):
             self._pop_t = 0.0
 
 
-class LayerSelectRow(_PoppingCheckMixin, QFrame):
+class _RowMotion(_PoppingCheckMixin):
+    _hover_track = _ScalarTrack("hover", "_hover_t", MOTION.micro)
+    _hover_anim = property(_hover_track.animation)
+
+    def _animate_hover(self, hovered: bool) -> None:
+        self._hover_track.play(self, float(hovered))
+
+    def paint_row(self, painter: QPainter, width: int, height: int) -> None:
+        h = float(height)
+        t = max(0.0, min(1.0, self._check_progress))
+        ht = max(0.0, min(1.0, self._hover_t))
+
+        if t > 0.01 or ht > 0.01:
+            bg_clear = QColor(COLORS.bg_hover)
+            bg_clear.setAlpha(0)
+            hover_bg = lerp_color(bg_clear, COLORS.bg_hover, ht)
+            row_bg = lerp_color(hover_bg, COLORS.bg_selected, t)
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(row_bg)
+            painter.drawRoundedRect(QRectF(0.0, 0.0, float(width), h), float(RADII.badge), float(RADII.badge))
+            full_h = min(20.0, max(12.0, h - 10.0))
+            bar_weight = max(t, ht)
+            bar_h = full_h * (0.62 * ht + (1.0 - 0.62 * ht) * t)
+            if bar_h > 0.5:
+                bar_color = lerp_color(COLORS.border_brand, COLORS.brand_primary, t)
+                bar_color.setAlpha(int(round(bar_color.alpha() * min(1.0, bar_weight * 1.35))))
+                painter.setBrush(bar_color)
+                bar = QRectF(8.0, (h - bar_h) / 2.0, 3.0, bar_h)
+                radius = min(bar.width(), bar.height()) / 2.0
+                painter.drawRoundedRect(bar, radius, radius)
+
+        paint_animated_checkbox(
+            painter, 28.0, h / 2.0, progress=self._check_progress, pop_t=self._pop_t,
+            press_t=self._press_t, hovered=self._hovered, enabled=self.isEnabled(),
+        )
+
+
+class _VirtualRowMotion(_RowMotion, QObject):
+    """复用实体行的动画轨道，按需创建，无需逐层 QWidget。"""
+
+    def __init__(self, view: _VirtualLayerListView, row: int, checked: bool) -> None:
+        super().__init__()
+        self.view, self.row = view, row
+        self._check_progress = float(checked)
+        self._hovered = False
+        self._pop_t = self._hover_t = 0.0
+        self._init_press_animation()
+
+    def isVisible(self) -> bool:
+        return self.view.isVisible() and not self.view.isRowHidden(self.row)
+
+    def isEnabled(self) -> bool:
+        return self.view.isEnabled() and self.view.model().record_at(self.row).enabled
+
+    def update(self) -> None:
+        self.view.refresh_row(self.row)
+
+    def hover(self, hovered: bool) -> None:
+        self._hovered = hovered
+        self._animate_hover(hovered)
+
+
+class LayerSelectRow(_RowMotion, QFrame):
     """共享自绘选层行：悬停稳不抖动，点击复选框带微缩轻弹与对勾一笔画渐绘。"""
 
     def __init__(
@@ -337,14 +407,8 @@ class LayerSelectRow(_PoppingCheckMixin, QFrame):
         row.addWidget(self._name_label, 1)
         get_theme_manager().subscribe(self, "_on_theme_changed")
 
-    _hover_track = _ScalarTrack("hover", "_hover_t", MOTION.micro)
-    _hover_anim = property(_hover_track.animation)
-
     def _on_theme_changed(self, _theme: str) -> None:
         self.update()
-
-    def _animate_hover(self, hovered: bool) -> None:
-        self._hover_track.play(self, float(hovered))
 
     def set_checked(self, checked: bool) -> None:
         checked = bool(checked)
@@ -363,33 +427,7 @@ class LayerSelectRow(_PoppingCheckMixin, QFrame):
     def paintEvent(self, _event) -> None:
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing, True)
-        h = float(self.height())
-        t = max(0.0, min(1.0, self._check_progress))
-        ht = max(0.0, min(1.0, self._hover_t))
-
-        if t > 0.01 or ht > 0.01:
-            bg_clear = QColor(COLORS.bg_hover)
-            bg_clear.setAlpha(0)
-            hover_bg = lerp_color(bg_clear, COLORS.bg_hover, ht)
-            row_bg = lerp_color(hover_bg, COLORS.bg_selected, t)
-            painter.setPen(Qt.NoPen)
-            painter.setBrush(row_bg)
-            painter.drawRoundedRect(QRectF(0.0, 0.0, float(self.width()), h), float(RADII.badge), float(RADII.badge))
-            full_h = min(20.0, max(12.0, h - 10.0))
-            bar_weight = max(t, ht)
-            bar_h = full_h * (0.62 * ht + (1.0 - 0.62 * ht) * t)
-            if bar_h > 0.5:
-                bar_color = lerp_color(COLORS.border_brand, COLORS.brand_primary, t)
-                bar_color.setAlpha(int(round(bar_color.alpha() * min(1.0, bar_weight * 1.35))))
-                painter.setBrush(bar_color)
-                bar = QRectF(8.0, (h - bar_h) / 2.0, 3.0, bar_h)
-                radius = min(bar.width(), bar.height()) / 2.0
-                painter.drawRoundedRect(bar, radius, radius)
-
-        paint_animated_checkbox(
-            painter, 28.0, h / 2.0, progress=self._check_progress, pop_t=self._pop_t,
-            press_t=self._press_t, hovered=self._hovered, enabled=self.isEnabled(),
-        )
+        self.paint_row(painter, self.width(), self.height())
         painter.end()
 
     def enterEvent(self, event) -> None:

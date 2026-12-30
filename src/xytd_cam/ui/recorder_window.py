@@ -3,9 +3,7 @@
 from __future__ import annotations
 
 import html
-import os
 import re
-import sys
 from pathlib import Path
 from typing import Any, List, Optional
 
@@ -410,10 +408,3 @@ class RecorderWindow(_RecorderLayout, BaseToolDialog):
             self._recording = False
             self._pending_export = False
         super().closeEvent(event)
-
-
-if __name__ == "__main__":
-    if "--preview" in sys.argv or os.environ.get("XYTD_UI_PREVIEW") == "1":
-        from .preview import _PreviewRecorderService
-
-        RecorderWindow(_PreviewRecorderService()).show_modal()

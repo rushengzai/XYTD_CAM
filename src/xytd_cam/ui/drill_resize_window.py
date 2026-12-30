@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import logging
-import os
-import sys
 from typing import Any, Dict, List, Optional, Tuple
 
 from PyQt5.QtWidgets import QApplication, QWidget
@@ -488,10 +486,3 @@ class DrillResizeWindow(_DrillResizeInteractionMixin, _DrillResizeLayout, BaseTo
             row.check_box.update()
         self.feedback_banner.refresh()
         self._refresh_summary()
-
-
-if __name__ == "__main__":
-    if "--preview" in sys.argv or os.environ.get("XYTD_UI_PREVIEW") == "1":
-        from .preview import _PreviewDrillResizeService
-
-        DrillResizeWindow(_PreviewDrillResizeService()).show_modal()

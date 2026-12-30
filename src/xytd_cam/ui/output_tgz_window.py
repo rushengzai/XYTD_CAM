@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import os
-import sys
 from typing import Any, Optional
 
 from PyQt5.QtWidgets import (
@@ -205,10 +203,3 @@ class OutputTgzWindow(BaseToolDialog):
             self.show_error("导出失败", str(exc))
 
         self.run_async(lambda: self._service.run(req), on_success=_on_ok, on_error=_on_err)
-
-
-if __name__ == "__main__":
-    if "--preview" in sys.argv or os.environ.get("XYTD_UI_PREVIEW") == "1":
-        from .preview import _PreviewOutputTgzService
-
-        OutputTgzWindow(_PreviewOutputTgzService()).show_modal()

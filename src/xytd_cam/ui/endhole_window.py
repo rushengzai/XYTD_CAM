@@ -2,21 +2,23 @@
 
 from __future__ import annotations
 
-import os
-import sys
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
 
-from PyQt5.QtCore import QEvent, QSize, Qt
+from PyQt5.QtCore import QEvent, QRectF, QSize, Qt
+from PyQt5.QtGui import QColor, QCursor, QPainter, QPen
 from PyQt5.QtWidgets import (
     QFrame,
     QGridLayout,
+    QHBoxLayout,
     QLabel,
+    QListWidget,
     QListWidgetItem,
+    QPushButton,
+    QVBoxLayout,
     QWidget,
 )
 
-from .base_dialog import BaseToolDialog, repolish
 from xytd_cam.contracts import (
     EndholeContext,
     EndholePlacement,
@@ -24,11 +26,19 @@ from xytd_cam.contracts import (
     EndholeResult,
     LayerMeta,
 )
-from .tokens import SPACING, module_version
-from .window_utils import ensure_qt_app
 
-from .endhole_layout import _DrillLayerRow, _EndholeLayout
-
+from .base_dialog import (
+    BaseToolDialog,
+    LayerSelectCard,
+    LayerSelectRow,
+    SegmentedControl,
+    StatusBanner,
+    make_scale_spin,
+    repolish,
+)
+from .endhole_diagram import _EndholeDiagramCanvas
+from .tokens import COLORS, RADII, SPACING, module_version
+from .window_utils import ensure_qt_app, install_smooth_scroll
 
 if TYPE_CHECKING:
     from xytd_cam.modules.endhole import calculate_placements as compute_endhole_placements
@@ -52,7 +62,57 @@ def __getattr__(name: str):
     raise AttributeError(name)
 
 
-class EndholeWindow(_EndholeLayout, BaseToolDialog):
+class _DrillLayerRow(LayerSelectRow):
+    """DRILL 钻孔层单选行（制程指示条 + 单选圆点指示器 + 层名 + 目标层徽标）。"""
+
+    def __init__(self, name: str, checked: bool, on_click, parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent, name, checked, on_click, "endholeDrillRow")
+        self.state_label = QLabel("", self)
+        self.state_label.setProperty("badge", "brand" if checked else "monoNeutral")
+        row = self.layout()
+        assert row is not None
+        row.addWidget(self.state_label)
+        self._refresh()
+
+    def _refresh(self) -> None:
+        self.state_label.setText("目标层" if self._checked else "")
+        self.state_label.setVisible(self._checked)
+        repolish(self.state_label, badge="brand" if self._checked else "monoNeutral")
+        super()._refresh()
+
+    def paintEvent(self, _event) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing, True)
+        w = float(self.width())
+        h = float(self.height())
+        if self._checked or self._hovered:
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(COLORS.bg_selected if self._checked else COLORS.bg_hover))
+            painter.drawRoundedRect(QRectF(0.0, 0.0, w, h), float(RADII.badge), float(RADII.badge))
+            painter.setBrush(QColor(COLORS.brand_fg if self._checked else COLORS.border_brand))
+            bar_h = min(20.0, max(12.0, h - 10.0))
+            painter.drawRoundedRect(QRectF(8.0, (h - bar_h) / 2.0, 3.0, bar_h), 1.5, 1.5)
+
+        # 单选圆点语义（Radio 环 + 选中实心圆点，区别于多选方形复选框）
+        outer_d = 16.0
+        cx = 28.0
+        cy = h / 2.0
+        outer_rect = QRectF(cx - outer_d / 2.0, cy - outer_d / 2.0, outer_d, outer_d)
+        ring_color = COLORS.brand_fg if self._checked else (
+            COLORS.border_brand if self._hovered else COLORS.border_strong
+        )
+        painter.setPen(QPen(QColor(ring_color), 1.8 if self._checked else 1.4))
+        painter.setBrush(QColor(COLORS.bg_surface))
+        painter.drawEllipse(outer_rect)
+        if self._checked:
+            inner_d = 8.0
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(COLORS.brand_fg))
+            painter.drawEllipse(QRectF(cx - inner_d / 2.0, cy - inner_d / 2.0, inner_d, inner_d))
+        painter.end()
+
+
+class EndholeWindow(BaseToolDialog):
     """加尾孔对话框：默认不预选钻孔层，选层后直接展示坐标并一步写入。"""
 
     def __init__(
@@ -85,7 +145,174 @@ class EndholeWindow(_EndholeLayout, BaseToolDialog):
         self._sync_controls_state()
         self.bind_standard_shortcuts(on_confirm=self._on_apply, on_cancel=self._on_cancel)
         self.finalize_window(760, 560, min_w=640, min_h=480)
-        self._fit_dynamic_content(self.span_label.parentWidget(), self.feedback_banner)
+        summary = self.span_label.parentWidget()
+        assert summary is not None
+        self._fit_dynamic_content(summary, self.feedback_banner)
+
+    def _build_layout(self) -> None:
+        root = QVBoxLayout(self)
+        root.setContentsMargins(SPACING.md, SPACING.md, SPACING.md, SPACING.md)
+        root.setSpacing(SPACING.md)
+
+        header, self.step_combo = self._build_header_card(
+            "加尾孔",
+            "",
+            self._context.job,
+            step=self._context.step,
+            steps=self._context.steps,
+            on_step_changed=self._on_step_changed,
+            on_refresh=self._on_refresh,
+        )
+        root.addWidget(header)
+        self.feedback_banner = StatusBanner(self)
+        root.addWidget(self.feedback_banner)
+
+        body = QHBoxLayout()
+        body.setSpacing(SPACING.md)
+        body.addWidget(self._build_left_card(), 5)
+        body.addWidget(self._build_right_card(), 4)
+        root.addLayout(body, 1)
+
+        root.addLayout(
+            self._build_footer(
+                "添加尾孔",
+                cancel_text="关闭",
+                on_ok=self._on_apply,
+                on_cancel=self._on_cancel,
+            )
+        )
+
+    def _build_left_card(self) -> QWidget:
+        panel = QWidget(self)
+        panel_layout = QVBoxLayout(panel)
+        panel_layout.setContentsMargins(0, 0, 0, 0)
+        panel_layout.setSpacing(SPACING.md)
+
+        card = self._layer_card = LayerSelectCard(panel, "目标钻孔层")
+        self.layer_count_badge = card.count
+        self.layer_list = card.layers
+
+        self.layer_hint = QLabel("点选一个 DRILL 钻孔层（单选，仅显示钻孔属性层）", card)
+        self.layer_hint.setProperty("role", "muted")
+        card.insert_hint(self.layer_hint)
+
+        self.layer_list.setMinimumHeight(74)
+        self.layer_list.setMaximumHeight(140)
+        self._rebuild_layer_list()
+        panel_layout.addWidget(card, 0)
+
+        preview_card = self._preview_card = QFrame(panel)
+        preview_card.setProperty("card", True)
+        preview_layout = QVBoxLayout(preview_card)
+        preview_layout.setContentsMargins(SPACING.md, SPACING.md, SPACING.md, SPACING.md)
+        preview_layout.setSpacing(SPACING.sm)
+
+        tool_top = QHBoxLayout()
+        sub = QLabel("尾孔刀径与坐标列表", preview_card)
+        sub.setProperty("role", "sectionTitle")
+        self.tool_count_badge = QLabel("未选层", preview_card)
+        self.tool_count_badge.setProperty("badge", "count")
+        tool_top.addWidget(sub)
+        tool_top.addStretch(1)
+        tool_top.addWidget(self.tool_count_badge, 0, Qt.AlignmentFlag.AlignVCenter)
+        preview_layout.addLayout(tool_top)
+
+        self.preview_list = QListWidget(preview_card)
+        self.preview_list.setSelectionMode(QListWidget.NoSelection)
+        self.preview_list.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.preview_list.setMinimumHeight(104)
+        self.preview_list.setVerticalScrollMode(QListWidget.ScrollPerPixel)
+        viewport = self.preview_list.viewport()
+        assert viewport is not None
+        viewport.installEventFilter(self)
+        install_smooth_scroll(self.preview_list, step_px=38)
+        preview_layout.addWidget(self.preview_list, 1)
+
+        self.empty_label = QLabel("请在上方选择目标钻孔层", preview_card)
+        self.empty_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.empty_label.setProperty("role", "muted")
+        preview_layout.addWidget(self.empty_label, 1)
+        panel_layout.addWidget(preview_card, 1)
+        return panel
+
+    def _build_right_card(self) -> QFrame:
+        card = QFrame(self)
+        card.setProperty("card", True)
+        layout = QVBoxLayout(card)
+        layout.setContentsMargins(SPACING.md, SPACING.md, SPACING.md, SPACING.md)
+        layout.setSpacing(SPACING.md)
+
+        top = QHBoxLayout()
+        top.setSpacing(6)
+        title = QLabel("排布参数", card)
+        title.setProperty("role", "sectionTitle")
+        self.param_lock_badge = QLabel("", card)
+        self.param_lock_badge.setProperty("badge", "warn")
+        self.param_lock_badge.hide()
+        self.btn_reset = QPushButton("恢复默认", card)
+        self.btn_reset.setToolTip("重置为起始 (20, -10) mm、净距 1.0 mm、水平向右")
+        self.btn_reset.setProperty("variant", "ghost")
+        self.btn_reset.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+        self.btn_reset.clicked.connect(self._reset_defaults)
+        top.addWidget(title)
+        top.addWidget(self.param_lock_badge, 0, Qt.AlignmentFlag.AlignVCenter)
+        top.addStretch(1)
+        top.addWidget(self.btn_reset)
+        layout.addLayout(top)
+
+        self.x_spin = make_scale_spin(card, low=-2000.0, high=2000.0, step=1.0, decimals=3, default=20.0)
+        self.y_spin = make_scale_spin(card, low=-2000.0, high=2000.0, step=1.0, decimals=3, default=-10.0)
+        self.gap_spin = make_scale_spin(card, low=0.1, high=50.0, step=0.5, decimals=3, default=1.0)
+        for spin in (self.x_spin, self.y_spin, self.gap_spin):
+            spin.valueChanged.connect(lambda _v: self._refresh_preview_list())
+
+        origin = QVBoxLayout()
+        placement = QVBoxLayout()
+        origin.setSpacing(6)
+        placement.setSpacing(6)
+        for group, label, spin in (
+            (origin, "起始 X (mm)", self.x_spin),
+            (origin, "起始 Y (mm)", self.y_spin),
+            (placement, "孔边净距 (mm)", self.gap_spin),
+        ):
+            row = QHBoxLayout()
+            row.setSpacing(6)
+            l = QLabel(label, card)
+            l.setProperty("role", "secondary")
+            row.addWidget(l)
+            row.addWidget(spin, 1)
+            group.addLayout(row)
+
+        dir_row = QHBoxLayout()
+        dir_row.setSpacing(6)
+        dl = QLabel("排布方向", card)
+        dl.setProperty("role", "secondary")
+        self.dir_combo = SegmentedControl(
+            (("水平向右", "horizontal"), ("垂直向上", "vertical")),
+            card,
+        )
+        self.dir_combo.changed.connect(lambda _v: self._refresh_preview_list())
+        dir_row.addWidget(dl)
+        dir_row.addWidget(self.dir_combo, 1)
+        placement.addLayout(dir_row)
+        layout.addLayout(origin)
+        layout.addLayout(placement)
+
+        summary_box = QFrame(card)
+        summary_box.setProperty("ruleBox", True)
+        s_layout = QVBoxLayout(summary_box)
+        s_layout.setContentsMargins(SPACING.sm, SPACING.xs, SPACING.sm, SPACING.xs)
+        self.span_label = QLabel("", summary_box)
+        self.span_label.setWordWrap(True)
+        self.span_label.setProperty("role", "secondary")
+        s_layout.addWidget(self.span_label)
+        preview = QVBoxLayout()
+        preview.setSpacing(6)
+        preview.addWidget(summary_box)
+        self.diagram_canvas = _EndholeDiagramCanvas(card)
+        preview.addWidget(self.diagram_canvas, 1)
+        layout.addLayout(preview, 1)
+        return card
 
     def _rebuild_layer_list(self) -> None:
         """按 DRILL 层属性重建单选列表（默认不选；换 Step/刷新后只保留仍存在的选中项）。"""
@@ -275,7 +502,8 @@ class EndholeWindow(_EndholeLayout, BaseToolDialog):
         self.run_async(lambda: self._service.load_tools(job, step, layer), on_success=_on_ok, on_error=_on_err)
 
     def _refresh_preview_list(self) -> None:
-        from xytd_cam.modules.endhole import calculate_placements as compute_endhole_placements, format_endhole_coordinate
+        from xytd_cam.modules.endhole import calculate_placements as compute_endhole_placements
+        from xytd_cam.modules.endhole import format_endhole_coordinate
 
         layer = self._current_layer()
         start_x = float(self.x_spin.value())
@@ -342,7 +570,7 @@ class EndholeWindow(_EndholeLayout, BaseToolDialog):
 
             rl.addWidget(num, 0, 0)
             rl.addWidget(sym, 0, 1)
-            rl.addWidget(coord, 0, 2, Qt.AlignVCenter)
+            rl.addWidget(coord, 0, 2, Qt.AlignmentFlag.AlignVCenter)
 
             item = QListWidgetItem(self.preview_list)
             self.preview_list.setItemWidget(item, row_w)
@@ -367,7 +595,9 @@ class EndholeWindow(_EndholeLayout, BaseToolDialog):
         """窄栏将坐标移至下一行，保留完整的小数位。"""
         if not self._preview_rows:
             return
-        width = self.preview_list.viewport().width()
+        viewport = self.preview_list.viewport()
+        assert viewport is not None
+        width = viewport.width()
         number_width = max(num.sizeHint().width() for _, _, num, *_ in self._preview_rows)
         for item, grid, num, symbol, coord in self._preview_rows:
             num.setFixedWidth(number_width)
@@ -379,7 +609,7 @@ class EndholeWindow(_EndholeLayout, BaseToolDialog):
                 if narrow:
                     grid.addWidget(coord, 1, 0, 1, 3)
                 else:
-                    grid.addWidget(coord, 0, 2, Qt.AlignVCenter)
+                    grid.addWidget(coord, 0, 2, Qt.AlignmentFlag.AlignVCenter)
             height = grid.heightForWidth(width) if narrow else grid.sizeHint().height()
             item.setSizeHint(QSize(0, max(2 * SPACING.lg, height) + SPACING.xs))
 
@@ -428,10 +658,3 @@ class EndholeWindow(_EndholeLayout, BaseToolDialog):
         for row in self._layer_rows.values():
             row._refresh()
         self.diagram_canvas.update()
-
-
-if __name__ == "__main__":
-    if "--preview" in sys.argv or os.environ.get("XYTD_UI_PREVIEW") == "1":
-        from .preview import _PreviewEndholeService
-
-        EndholeWindow(_PreviewEndholeService()).show_modal()

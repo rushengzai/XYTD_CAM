@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import logging
-import os
-import sys
 import threading
 from datetime import datetime
 from time import perf_counter
@@ -18,7 +16,8 @@ from .base_dialog import BaseToolDialog
 from xytd_cam.contracts import (
     LineCheckContext, LineCheckLocateRequest, LineCheckLocateResult, LineCheckRequest, LineCheckResult, LineFinding,
 )
-from .line_check_layout import _LineCheckLayout, _LineLayerRow
+from .layer_virtual_list import _VirtualRowProxy
+from .line_check_layout import _LineCheckLayout
 from .line_check_report import _KINDS, _LineCheckReport
 from .tokens import module_version
 from .window_utils import ensure_qt_app, shake_widget
@@ -63,7 +62,7 @@ class LineCheckWindow(_LineCheckLayout, _LineCheckReport, BaseToolDialog):
         # 只读检查，默认全选（与「删除重孔」相反：那里不可撤销才要求显式勾选）
         self._selected: Set[str] = set(resolved_context.layers)
         self._last_anchor_layer: Optional[str] = None
-        self._rows: Dict[str, _LineLayerRow] = {}
+        self._rows: Dict[str, _VirtualRowProxy] = {}
         self._last_result: Optional[LineCheckResult] = None
         self._cached_results_target: Optional[Tuple[str, str]] = None
         self._located = self._auto_locate = self._detail_expanded = False
@@ -503,10 +502,3 @@ class LineCheckWindow(_LineCheckLayout, _LineCheckReport, BaseToolDialog):
         self.layer_list.doItemsLayout()
         self._sync_limit_controls()
         self._refresh_summary()
-
-
-if __name__ == "__main__":
-    if "--preview" in sys.argv or os.environ.get("XYTD_UI_PREVIEW") == "1":
-        from .preview import _PreviewLineCheckService
-
-        LineCheckWindow(_PreviewLineCheckService()).show_modal()

@@ -25,6 +25,7 @@ from .window_presentation import apply_win10_window_chrome, bring_to_front
 from .choice_controls import AnimatedSwitch, SegmentedControl, ToggleOptionRow
 from .dialog_layout import _DialogLayout, _HeaderCard, _ElidedStatusLabel
 from .dialog_prompts import ConfirmDialog, InlineConfirmBar, StatusBanner, _style_prompt_header, show_confirm_dialog
+from .layer_virtual_list import _VirtualRowProxy
 from .layer_controls import (
     LAYER_NAME_BADGES, is_solder_mask_layer, is_bottom_layer, make_help_badge, make_layer_type_badge,
     make_scale_spin, LayerSelectCard, LayerSelectRow,
@@ -601,7 +602,7 @@ class LayerSelectionDialog(BaseToolDialog):
         super().__init__(window_title, parent, version=version)
         self._selected: Set[str] = set()
         self._needs_refresh = False
-        self._rows: Dict[str, LayerSelectRow] = {}
+        self._rows: Dict[str, _VirtualRowProxy] = {}
         self._last_anchor_layer: Optional[str] = None
 
     def _layer_names(self) -> Tuple[str, ...]:

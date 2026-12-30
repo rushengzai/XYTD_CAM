@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Optional, Tuple
+from typing import Tuple
 
 from PyQt5.QtCore import QSize, Qt, QTimer
 from PyQt5.QtGui import QCursor, QDoubleValidator
@@ -10,7 +10,7 @@ from PyQt5.QtWidgets import (
     QFrame, QHBoxLayout, QLabel, QLineEdit, QPushButton, QScrollArea, QSizePolicy, QVBoxLayout, QWidget,
 )
 
-from .base_dialog import CopyButton, LayerSelectCard, LayerSelectRow, make_help_badge, repolish
+from .base_dialog import CopyButton, LayerSelectCard, make_help_badge, repolish
 from .line_check_state import _LineCheckStateMixin, format_limit_mm
 from .tokens import COLORS, MOTION, SPACING
 from .window_utils import CollapsibleReveal, make_vector_icon
@@ -34,39 +34,6 @@ _LIMIT_TOOLTIP = (
     "输入大于 0 且不超过 10 mm 的数值后，点击「开始扫描 / 重新扫描」，"
     "低于该值的异网络间距将在右侧下框明细表以红字统计处数，并支持逐处定位。"
 )
-
-
-class _LineLayerRow(LayerSelectRow):
-    """线路层勾选行（制程指示条 + 统一复选框 + 层名 + 空层徽标 + 参与状态）。"""
-
-    def __init__(
-        self,
-        name: str,
-        checked: bool,
-        on_click,
-        parent: Optional[QWidget] = None,
-        *,
-        empty: bool = False,
-    ) -> None:
-        super().__init__(parent, name, checked, on_click, "lineLayerRow")
-        self.empty = empty
-        row = self.layout()
-
-        self.empty_badge = QLabel("空层", self)
-        self.empty_badge.setProperty("badge", "warn")
-        self.empty_badge.setToolTip("该线路层当前无任何图元")
-        self.empty_badge.setVisible(empty)
-        row.addWidget(self.empty_badge)
-
-        self.state_label = QLabel("", self)
-        self.state_label.setProperty("badge", "monoNeutral")
-        row.addWidget(self.state_label)
-
-        self._refresh()
-
-    def _refresh(self) -> None:
-        self.state_label.setText("参与检查" if self._checked else "不参与")
-        super()._refresh()
 
 
 class _LineCheckLayout(_LineCheckStateMixin):
@@ -475,13 +442,13 @@ class _LineCheckLayout(_LineCheckStateMixin):
         empty_set = {name.lower() for name in self._context.empty_layers}
         # 刷新/换 Step 后只保留仍存在的层的勾选状态
         self._selected = {name for name in self._selected if name in layers}
-        self._rows = self._layer_card.populate(
-            layers,
-            lambda name: _LineLayerRow(
-                name,
-                name in self._selected,
-                self._on_toggle_layer,
-                self.layer_list,
-                empty=name.lower() in empty_set,
-            ),
+
+        def badges(name: str, checked: bool):
+            state = ("参与检查" if checked else "不参与", "monoNeutral")
+            if name.lower() in empty_set:
+                return (("空层", "warn", "该线路层当前无任何图元"), state)
+            return (state,)
+
+        self._rows = self._layer_card.populate_virtual(
+            layers, checked=self._selected, on_click=self._on_toggle_layer, badges_resolver=badges,
         )

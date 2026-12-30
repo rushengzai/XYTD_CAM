@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import os
-import sys
 from typing import Any, Optional
 
 from PyQt5.QtCore import Qt, QTimer, pyqtSignal
@@ -437,10 +435,3 @@ class GoldAreaWindow(BaseToolDialog):
     def on_theme_changed(self, _theme: str) -> None:
         self._refresh_side_chips()
         self._refresh_hint()
-
-
-if __name__ == "__main__":
-    if "--preview" in sys.argv or os.environ.get("XYTD_UI_PREVIEW") == "1":
-        from .preview import _PreviewGoldAreaService
-
-        GoldAreaWindow(_PreviewGoldAreaService()).show_modal()

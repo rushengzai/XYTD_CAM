@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import inspect
-import os
-import sys
 from typing import Any, Optional, Tuple
 
 from PyQt5.QtCore import QSize, Qt
@@ -484,11 +482,3 @@ class FengbianWindow(BaseToolDialog):
             self.show_error("执行失败", str(exc))
 
         self.run_async(lambda: self._service.run(req), on_success=_on_ok, on_error=_on_err)
-
-
-if __name__ == "__main__":
-    if "--preview" in sys.argv or os.environ.get("XYTD_UI_PREVIEW") == "1":
-        from .preview import _PreviewFengbianService
-
-        mode_arg = "set" if "--set" in sys.argv else "pnl"
-        FengbianWindow(_PreviewFengbianService(mode_arg, "--missing" in sys.argv)).show_modal()
