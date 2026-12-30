@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple, Union
 
-from PyQt5.QtCore import QEasingCurve, QPointF, QRectF, Qt, QVariantAnimation
+from PyQt5.QtCore import QEasingCurve, QPointF, QRectF, Qt
 from PyQt5.QtGui import QColor, QCursor, QPainter, QPainterPath, QPen
 from PyQt5.QtWidgets import (
     QDoubleSpinBox, QFrame, QHBoxLayout, QLabel, QLineEdit, QPushButton, QVBoxLayout, QWidget,
@@ -15,7 +15,7 @@ from .dialog_prompts import _HelpBadge, make_help_badge
 from .layer_virtual_list import _VirtualItemHandle, _VirtualLayerListView, _VirtualRowProxy
 from .liquid_theme import get_theme_manager
 from .tokens import COLORS, LIGHT_COLORS, MOTION, RADII, SPACING
-from .window_effects import install_smooth_scroll, lerp_color, motion_duration
+from .window_effects import PressAnimationMixin, _ScalarTrack, install_smooth_scroll, lerp_color
 
 __all__ = [
     "LAYER_NAME_BADGES", "LAYER_TYPE_BADGES", "is_solder_mask_layer", "is_bottom_layer",
@@ -278,7 +278,38 @@ class LayerSelectCard(QFrame):
             layout.insertWidget(layout.indexOf(self.layers), hint)
 
 
-class LayerSelectRow(QFrame):
+class _CheckMotionMixin:
+    """只共享勾选进度和绘制，状态归属、按键与信号由具体控件决定。"""
+
+    _check_track = _ScalarTrack("check", "_check_progress", MOTION.normal)
+    _check_anim = property(_check_track.animation)
+    _check_anim_obj = None
+
+    def _paint_check(self, *, pop_t: float, press_t: float, hovered: bool,
+                     check_color: str = LIGHT_COLORS.brand_on_primary) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing)
+        paint_animated_checkbox(
+            painter, self.width() / 2, self.height() / 2, progress=self._check_progress,
+            pop_t=pop_t, press_t=press_t, hovered=hovered, enabled=self.isEnabled(), check_color=check_color,
+        )
+        painter.end()
+
+
+class _PoppingCheckMixin(_CheckMotionMixin, PressAnimationMixin):
+    _pop_track = _ScalarTrack("pop", "_pop_t", MOTION.panel, curve=QEasingCurve.OutQuad)
+    _pop_anim = property(_pop_track.animation)
+    _pop_anim_obj = None
+
+    def _animate_check(self, checked: bool) -> None:
+        self._pop_track.stop(self)
+        if not self._check_track.play(self, float(checked), min_ms=70) or (
+            checked and not self._pop_track.play(self, 1.0, start=0.0, min_ms=100)
+        ):
+            self._pop_t = 0.0
+
+
+class LayerSelectRow(_PoppingCheckMixin, QFrame):
     """共享自绘选层行：悬停稳不抖动，点击复选框带微缩轻弹与对勾一笔画渐绘。"""
 
     def __init__(
@@ -290,14 +321,12 @@ class LayerSelectRow(QFrame):
         self._checked = bool(checked)
         self._hovered = self._pressed = False
         self._check_progress = 1.0 if self._checked else 0.0
-        self._pop_t = self._hover_t = self._press_t = 0.0
+        self._pop_t = self._hover_t = 0.0
         self.setObjectName(object_name)
         self.setCursor(QCursor(Qt.PointingHandCursor))
         self.setMinimumHeight(32)
-        self._check_anim_obj: Optional[QVariantAnimation] = None
-        self._pop_anim_obj: Optional[QVariantAnimation] = None
-        self._hover_anim_obj: Optional[QVariantAnimation] = None
-        self._press_anim_obj: Optional[QVariantAnimation] = None
+        self._hover_anim_obj = None
+        self._init_press_animation()
 
         row = QHBoxLayout(self)
         # 8px 左边距 + 3px 指示条 + 8px 间距 + 18px 复选框 + 8px 间距 = 45px，与原 QSS 行几何一致
@@ -308,94 +337,21 @@ class LayerSelectRow(QFrame):
         row.addWidget(self._name_label, 1)
         get_theme_manager().subscribe(self, "_on_theme_changed")
 
-    def _ensure_anim(
-        self, attr: str, curve: QEasingCurve.Type, slot: Callable[[object], None], duration: Optional[int] = None,
-    ) -> QVariantAnimation:
-        anim = getattr(self, attr)
-        if anim is None:
-            anim = QVariantAnimation(self)
-            if duration is not None:
-                anim.setDuration(duration)
-            anim.setEasingCurve(curve)
-            anim.valueChanged.connect(slot)
-            setattr(self, attr, anim)
-        return anim
-
-    @property
-    def _check_anim(self) -> QVariantAnimation:
-        return self._ensure_anim("_check_anim_obj", QEasingCurve.OutCubic, self._on_check_step, MOTION.normal)
-
-    @property
-    def _pop_anim(self) -> QVariantAnimation:
-        return self._ensure_anim("_pop_anim_obj", QEasingCurve.OutQuad, self._on_pop_step, MOTION.panel)
-
-    @property
-    def _hover_anim(self) -> QVariantAnimation:
-        return self._ensure_anim("_hover_anim_obj", QEasingCurve.OutCubic, self._on_hover_step)
-
-    @property
-    def _press_anim(self) -> QVariantAnimation:
-        return self._ensure_anim("_press_anim_obj", QEasingCurve.OutCubic, self._on_press_step)
+    _hover_track = _ScalarTrack("hover", "_hover_t", MOTION.micro)
+    _hover_anim = property(_hover_track.animation)
 
     def _on_theme_changed(self, _theme: str) -> None:
         self.update()
 
-    def _on_check_step(self, value: object) -> None:
-        self._check_progress = float(value)
-        self.update()
-
-    def _on_pop_step(self, value: object) -> None:
-        self._pop_t = float(value)
-        self.update()
-
-    def _on_hover_step(self, value: object) -> None:
-        self._hover_t = max(0.0, min(1.0, float(value)))
-        self.update()
-
-    def _on_press_step(self, value: object) -> None:
-        self._press_t = max(0.0, min(1.0, float(value)))
-        self.update()
-
-    def _start_scalar_anim(self, anim_attr: str, slot: Callable[[object], None], attr: str, target: float, base_ms: int, ratio_scale: float = 1.0) -> None:
-        anim_obj = getattr(self, anim_attr)
-        if anim_obj is not None:
-            anim_obj.stop()
-        cur = float(getattr(self, attr))
-        dist = abs(target - cur)
-        dur = motion_duration(base_ms, ratio=ratio_scale * dist, min_ms=50) if (self.isVisible() and dist > 0.001) else 0
-        if dur > 0:
-            anim = self._ensure_anim(anim_attr, QEasingCurve.OutCubic, slot)
-            anim.setDuration(dur); anim.setStartValue(cur); anim.setEndValue(target); anim.start()
-        else:
-            setattr(self, attr, target)
-            self.update()
-
     def _animate_hover(self, hovered: bool) -> None:
-        self._start_scalar_anim("_hover_anim_obj", self._on_hover_step, "_hover_t", 1.0 if hovered else 0.0, MOTION.micro)
-
-    def _animate_press(self, pressed: bool) -> None:
-        self._start_scalar_anim("_press_anim_obj", self._on_press_step, "_press_t", 1.0 if (pressed and self.isEnabled()) else 0.0, MOTION.micro, 0.8)
+        self._hover_track.play(self, float(hovered))
 
     def set_checked(self, checked: bool) -> None:
         checked = bool(checked)
         if self._checked == checked:
             return
-        self._checked, target = checked, 1.0 if checked else 0.0
-        for obj in (self._check_anim_obj, self._pop_anim_obj):
-            if obj is not None:
-                obj.stop()
-        dur = motion_duration(MOTION.normal, ratio=abs(target - self._check_progress), min_ms=70) if self.isVisible() else 0
-        if dur > 0:
-            check_anim = self._check_anim
-            check_anim.setDuration(dur); check_anim.setStartValue(self._check_progress); check_anim.setEndValue(target); check_anim.start()
-            pop_dur = motion_duration(MOTION.panel, ratio=1.0, min_ms=100) if checked else 0
-            if pop_dur > 0:
-                pop_anim = self._pop_anim
-                pop_anim.setDuration(pop_dur); pop_anim.setStartValue(0.0); pop_anim.setEndValue(1.0); pop_anim.start()
-            elif checked:
-                self._pop_t = 0.0
-        else:
-            self._check_progress, self._pop_t = target, 0.0
+        self._checked = checked
+        self._animate_check(checked)
         self._refresh()
 
     def is_checked(self) -> bool:

@@ -219,12 +219,14 @@ class _LineCheckLayout(_LineCheckStateMixin):
         self.help_badge = make_help_badge(_RULE_TOOLTIP, card)
         self._badge_short = QPushButton("", card)
         self._badge_short.setProperty("variant", "inlineChip")
+        self._badge_short.setProperty("badge", "danger")
         self._badge_short.setCursor(QCursor(Qt.PointingHandCursor))
         self._badge_short.setToolTip("点击快速跳转到网络短路明细")
         self._badge_short.clicked.connect(lambda: self._jump_to_finding_kind("short"))
         self._badge_short.hide()
         self._badge_limit = QPushButton("", card)
         self._badge_limit.setProperty("variant", "inlineChip")
+        self._badge_limit.setProperty("badge", "warn")
         self._badge_limit.setCursor(QCursor(Qt.PointingHandCursor))
         self._badge_limit.setToolTip("点击快速跳转到异网络超限明细")
         self._badge_limit.clicked.connect(lambda: self._jump_to_finding_kind("limit"))
@@ -330,13 +332,13 @@ class _LineCheckLayout(_LineCheckStateMixin):
         self._detail_scroll.setWidgetResizable(True)
         self._detail_scroll.setMaximumHeight(240)
         self._detail_scroll.setMinimumHeight(72)
-        self._detail_scroll.viewport().setStyleSheet("background: transparent;")
+        self._detail_scroll.viewport().setProperty("role", "reportViewport")
 
         self.detail_label = QLabel("尚未检查", self._detail_scroll)
         self.detail_label.setTextFormat(Qt.PlainText)
         self.detail_label.setWordWrap(True)
         self.detail_label.setAlignment(Qt.AlignTop | Qt.AlignLeft)
-        self.detail_label.setProperty("role", "secondary")
+        self.detail_label.setProperty("role", "metaInline")
         self.detail_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
         self._detail_scroll.setWidget(self.detail_label)
         detail_layout.addWidget(self._detail_scroll)
@@ -347,9 +349,6 @@ class _LineCheckLayout(_LineCheckStateMixin):
             enter_ms=MOTION.normal,
             exit_ms=MOTION.fast,
         )
-        # 避免父容器无选择器内联样式级联覆盖 _detail_box[ruleBox="true"] 的应用级 QSS 底色
-        self._detail_reveal.setStyleSheet("")
-        self._detail_reveal.setAutoFillBackground(False)
         body_layout.addWidget(self._detail_reveal)
         body_layout.addStretch(1)
 
@@ -375,6 +374,7 @@ class _LineCheckLayout(_LineCheckStateMixin):
         header_row = QHBoxLayout()
         header_row.setSpacing(SPACING.xs)
         title_lbl = QLabel(title, box)
+        title_lbl.setProperty("statPart", "title")
         title_lbl.setProperty("role", "secondary")
         layer_badge = QLabel("—", box)
         layer_badge.setProperty("badge", "monoNeutral")
@@ -394,7 +394,9 @@ class _LineCheckLayout(_LineCheckStateMixin):
         value_row.setContentsMargins(0, 0, 0, 0)
         value_row.setSpacing(SPACING.xs)
         value_lbl = QLabel("—", box)
+        value_lbl.setProperty("statPart", "value")
         unit_lbl = QLabel("mm", box)
+        unit_lbl.setProperty("statPart", "unit")
         unit_lbl.setProperty("role", "secondary")
         unit_lbl.hide()
         value_row.addWidget(value_lbl, 0, Qt.AlignBottom)
@@ -402,6 +404,7 @@ class _LineCheckLayout(_LineCheckStateMixin):
         value_row.addStretch(1)
 
         count_lbl = QLabel("等待检查…", box)
+        count_lbl.setProperty("statPart", "count")
         count_lbl.setProperty("role", "secondary")
         count_lbl.setWordWrap(True)
         kpi_box.addLayout(value_row)
@@ -412,6 +415,7 @@ class _LineCheckLayout(_LineCheckStateMixin):
         column.addSpacing(SPACING.md - column.spacing())
 
         place_lbl = QLabel(f"{place_prefix}：等待检查…", box)
+        place_lbl.setProperty("statPart", "place")
         place_lbl.setProperty("role", "secondary")
         place_lbl.setWordWrap(True)
         place_lbl.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
@@ -422,6 +426,7 @@ class _LineCheckLayout(_LineCheckStateMixin):
 
         # 4) 行动行：底部通栏 Genesis 定位按钮
         locate_btn = QPushButton(locate_text, box)
+        locate_btn.setProperty("variant", "softBrand")
         locate_btn.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         locate_btn.setCursor(QCursor(Qt.PointingHandCursor))
         locate_btn.setEnabled(False)

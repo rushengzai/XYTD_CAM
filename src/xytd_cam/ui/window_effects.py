@@ -84,6 +84,60 @@ def motion_duration(base_ms: int, *, ratio: float = 1.0, min_ms: int = 60) -> in
     return max(min(int(min_ms), int(base_ms)), scaled)
 
 
+class _ScalarTrack:
+    """轨道配置由类共享，Qt 动画按需创建并归各控件持有。"""
+
+    def __init__(self, name: str, attr: str, base_ms: int, *, curve=QEasingCurve.OutCubic, slot: str = "") -> None:
+        self.storage = f"_{name}_anim_obj"
+        self.attr, self.base_ms, self.curve, self.slot = attr, base_ms, curve, slot
+
+    def animation(self, widget: QWidget) -> QVariantAnimation:
+        anim = getattr(widget, self.storage, None)
+        if anim is None:
+            anim = QVariantAnimation(widget)
+            anim.setDuration(self.base_ms)
+            anim.setEasingCurve(self.curve)
+            ref = weakref.ref(widget)
+            anim.valueChanged.connect(lambda value: self._step(ref(), value))
+            setattr(widget, self.storage, anim)
+        return anim
+
+    def _step(self, widget: Optional[QWidget], value: float) -> None:
+        if widget is None:
+            return
+        if self.slot:
+            getattr(widget, self.slot)(value)
+        else:
+            setattr(widget, self.attr, max(0.0, min(1.0, float(value))))
+            widget.update()
+
+    def running(self, widget: QWidget) -> bool:
+        anim = getattr(widget, self.storage, None)
+        return anim is not None and anim.state() == QVariantAnimation.Running
+
+    def stop(self, widget: QWidget) -> None:
+        anim = getattr(widget, self.storage, None)
+        if anim is not None:
+            anim.stop()
+
+    def play(self, widget: QWidget, target: float, *, start: Optional[float] = None,
+             min_ms: int = 50, scale: float = 1.0, animate: bool = True) -> bool:
+        self.stop(widget)
+        if start is None:
+            start = float(getattr(widget, self.attr))
+        ratio = abs(target - start) * scale
+        duration = motion_duration(self.base_ms, ratio=ratio, min_ms=min_ms) if animate and widget.isVisible() else 0
+        if not duration:
+            self._step(widget, target)
+            return False
+        anim = self.animation(widget)
+        anim.setDuration(duration)
+        anim.setStartValue(start)
+        anim.setEndValue(target)
+        anim.start()
+        return True
+
+
 def lerp_color(start_color: str, end_color: str, t: float) -> QColor:
     """对两个颜色做抗裁剪线性插值（供自绘控件同步色阶过渡）。"""
     u = 0.0 if t <= 0.0 else (1.0 if t >= 1.0 else float(t))
@@ -320,6 +374,7 @@ class CollapsibleReveal(QWidget):
     def __init__(self, child: QWidget, parent: Optional[QWidget] = None, *, enter_ms: int = MOTION.normal, exit_ms: int = MOTION.fast, on_progress: Optional[Callable[[float], None]] = None) -> None:
         super().__init__(parent)
         self.setAutoFillBackground(False)
+        self.setStyleSheet("")
         self._child = child
         self._child.setParent(self)
         self._enter_ms, self._exit_ms, self._on_progress = int(enter_ms), int(exit_ms), on_progress
@@ -514,25 +569,12 @@ def repolish(widget: QWidget, **props: object) -> None:
 
 
 class PressAnimationMixin:
+    _press_track = _ScalarTrack("press", "_press_t", MOTION.micro)
+    _press_anim = property(_press_track.animation)
+
     def _init_press_animation(self) -> None:
         self._press_t = 0.0
-        self._press_anim = QVariantAnimation(self)
-        self._press_anim.setEasingCurve(QEasingCurve.OutCubic)
-        self._press_anim.valueChanged.connect(self._on_press_value)
-
-    def _on_press_value(self, value: object) -> None:
-        self._press_t = max(0.0, min(1.0, float(value)))
-        self.update()
+        self._press_anim_obj = None
 
     def _animate_press(self, pressed: bool) -> None:
-        target = 1.0 if (pressed and self.isEnabled()) else 0.0
-        self._press_anim.stop()
-        dist = abs(target - self._press_t)
-        dur = motion_duration(MOTION.micro, ratio=0.8 * dist, min_ms=50) if (self.isVisible() and dist > 0.001) else 0
-        if dur > 0:
-            self._press_anim.setDuration(dur)
-            self._press_anim.setStartValue(self._press_t)
-            self._press_anim.setEndValue(target)
-            self._press_anim.start()
-        else:
-            self._on_press_value(target)
+        self._press_track.play(self, float(pressed and self.isEnabled()), scale=0.8)

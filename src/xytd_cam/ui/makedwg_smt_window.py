@@ -146,8 +146,6 @@ class MakeDwgSmtWindow(MakeDwgWindow):
             enter_ms=MOTION.normal,
             exit_ms=MOTION.fast,
         )
-        self._bom_detail_reveal.setStyleSheet("")
-        self._bom_detail_reveal.setAutoFillBackground(False)
         bom_group.addWidget(self._bom_detail_reveal)
         layout.addLayout(bom_group)
 

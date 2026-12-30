@@ -288,7 +288,7 @@ class DrlReviewDialogTests(unittest.TestCase):
                     dialog.resize(dialog.minimumWidth(), dialog.height())
                 self.app.processEvents()
                 color = COLORS.status_warn_fg if grade == "【待人工复核】" else COLORS.status_danger_fg
-                self.assertIn(color, dialog._head_lbl.styleSheet())
+                self.assertEqual(dialog._head_lbl.palette().windowText().color().name(), color.lower())
                 self.assertTrue(screen.contains(dialog.frameGeometry()))
                 self.assertGreater(detail.verticalScrollBar().maximum(), 0)
                 self.assertEqual(len(dialog.buttons()), 5)

@@ -11,11 +11,13 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PyQt5.QtCore import QEvent, QPoint, Qt, QVariantAnimation
 from PyQt5.QtGui import QColor, QPainter, QPixmap
 from PyQt5.QtTest import QTest
-from PyQt5.QtWidgets import QApplication
+from PyQt5.QtWidgets import QApplication, QWidget
 
 from xytd_cam.ui.choice_controls import AnimatedSwitch, SegmentedControl, ToggleOptionRow
 from xytd_cam.contracts import SlotLayerInfo
 from xytd_cam.ui.drill_widgets import DrillLayerCheckBox, DrillLayerRow
+from xytd_cam.ui.drill_resize_rows import _ToolCheckBox
+from xytd_cam.ui.fengbian_controls import FengbianLayerCheckBox
 from xytd_cam.ui.layer_controls import LayerSelectRow, _HelpBadge, paint_animated_checkbox
 from xytd_cam.ui.tokens import (
     LIGHT_COLORS,
@@ -285,6 +287,37 @@ class MotionControlsTests(unittest.TestCase):
             self.assertAlmostEqual(row_rm._checked_t, 1.0)
             self.assertAlmostEqual(row_rm.check_box._check_progress, 1.0)
             self.assertFalse(row_rm.grab().isNull())
+
+    def test_checkbox_tracks_preserve_keyboard_signals_and_minimum_durations(self) -> None:
+        parent = QWidget()
+        self.addCleanup(parent.close)
+        first, second = FengbianLayerCheckBox(parent), FengbianLayerCheckBox(parent)
+        second.move(30, 0)
+        tool = _ToolCheckBox(False, parent)
+        tool.move(60, 0)
+        changes = []
+        tool.toggled.connect(changes.append)
+        tool.set_checked(True)
+        tool.setChecked(True)
+        self.assertTrue(tool.is_checked() and tool.isChecked())
+        self.assertIsNone(tool._check_anim_obj)
+        self.assertEqual(tool._check_progress, 1.0)
+        parent.show()
+        first.setFocus()
+        QApplication.processEvents()
+        with patch("xytd_cam.ui.window_effects.is_reduced_motion_enabled", return_value=False):
+            QTest.keyClick(first, Qt.Key_Tab)
+            self.assertIs(parent.focusWidget(), second)
+            QTest.keyClick(second, Qt.Key_Space)
+            self.assertTrue(second.isChecked())
+            self.assertEqual(second._animation.duration(), MOTION.normal)
+            second._check_progress = 0.1
+            QTest.keyClick(second, Qt.Key_Space)
+            self.assertEqual(second._animation.duration(), 60)
+            tool._check_progress = 0.1
+            tool.setChecked(False)
+            self.assertEqual(tool._check_anim.duration(), 65)
+            self.assertEqual(changes, [True, False])
 
     def test_dual_theme_rendering_for_all_motion_controls(self) -> None:
         prev_theme = get_active_theme()

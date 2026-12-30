@@ -21,8 +21,8 @@ from xytd_cam.contracts import (
     RecorderNote,
     RecorderSnapshot,
 )
-from .tokens import COLORS, RADII, RECORDER_VERSION
-from .window_utils import ensure_qt_app
+from .tokens import COLORS, RECORDER_VERSION
+from .window_utils import ensure_qt_app, repolish
 
 from .recorder_layout import _format_duration, _LogDirWarningDialog, _RecorderLayout
 
@@ -80,9 +80,9 @@ class RecorderWindow(_RecorderLayout, BaseToolDialog):
         self._poll_timer.timeout.connect(self._on_poll_tick)
 
         self._build_layout()
+        self.recent_box.setProperty("monitor", True)
         self._validate_log_dir()
         self._refresh_recording_ui(RecorderSnapshot(recording=False))
-        self._refresh_theme_styles()
         self.bind_standard_shortcuts(on_cancel=self._on_close_clicked)
         self.finalize_window(560, min_w=480, auto_height=True)
         self._fit_dynamic_content()
@@ -126,7 +126,7 @@ class RecorderWindow(_RecorderLayout, BaseToolDialog):
         self._log_dir = path_text
         self._log_dir_warning = ok and any(token in message for token in ("未发现", "等待 Genesis", "疑似 Genesis"))
         self.log_hint.setText(_wrappable_text(message))
-        self._refresh_log_hint_style()
+        repolish(self.log_hint, textTone="danger" if not ok else "warn" if self._log_dir_warning else "success")
         self.btn_reset_log_dir.setVisible(
             bool(self._default_log_dir) and path_text.rstrip("/") != self._default_log_dir.rstrip("/")
         )
@@ -135,34 +135,16 @@ class RecorderWindow(_RecorderLayout, BaseToolDialog):
         if not self._recording and not self._pending_export and not self._busy and self.btn_ok is not None:
             self.btn_ok.setEnabled(ok)
 
-    def _refresh_log_hint_style(self) -> None:
-        if not self._log_dir_valid:
-            color = COLORS.status_danger_fg
-        elif self._log_dir_warning:
-            color = COLORS.status_warn_fg
-        else:
-            color = COLORS.status_success_fg
-        self.log_hint.setStyleSheet(f"color: {color}; background: transparent;")
-
     def _refresh_state_badge_style(self) -> None:
         if self._last_snapshot.recording:
-            bg, fg, dot, weight = COLORS.status_danger_bg, COLORS.status_danger_fg, COLORS.status_danger_fg, 700
+            tone, dot = "danger", COLORS.status_danger_fg
         elif self._pending_export:
-            bg, fg, dot, weight = COLORS.status_warn_bg, COLORS.status_warn_fg, COLORS.status_warn_fg, 600
+            tone, dot = "warn", COLORS.status_warn_fg
         else:
-            bg, fg, dot, weight = COLORS.bg_subtle, COLORS.text_secondary, COLORS.text_muted, 600
-        self.state_pill.setStyleSheet(
-            f"QFrame#recorderStatePill {{ background-color: {bg}; border: none; border-radius: {RADII.badge}px; }}"
-        )
-        self.state_badge.setStyleSheet(f"color: {fg}; font-weight: {weight}; background: transparent; border: none;")
+            tone, dot = "secondary", COLORS.text_muted
+        repolish(self.state_pill, stateTone=tone)
+        repolish(self.state_badge, textTone=tone, emphasis=True)
         self.state_dot.set_color(dot)
-
-    def _refresh_recent_box_style(self) -> None:
-        self.recent_box.setStyleSheet(
-            f"background-color: {COLORS.bg_canvas}; border: none;"
-            f"border-radius: {RADII.control}px; padding: 8px 10px;"
-            f"color: {COLORS.text_secondary};"
-        )
 
     def _format_note_lines(self) -> List[str]:
         if not self._recorded_notes:
@@ -214,14 +196,9 @@ class RecorderWindow(_RecorderLayout, BaseToolDialog):
             if follow:
                 self._window_fit.reveal(row)
 
-    def _refresh_theme_styles(self) -> None:
-        self._refresh_log_hint_style()
-        self._refresh_state_badge_style()
-        self._refresh_recent_box_style()
-        self._refresh_monitor_box()
-
     def on_theme_changed(self, _theme: str) -> None:
-        self._refresh_theme_styles()
+        self._refresh_state_badge_style()
+        self._refresh_monitor_box()
 
     def _refresh_recording_ui(self, snap: RecorderSnapshot) -> None:
         was_recording = self._last_snapshot.recording

@@ -5,7 +5,7 @@ from __future__ import annotations
 from decimal import Decimal, InvalidOperation
 from typing import Optional, Tuple
 
-from PyQt5.QtCore import QEasingCurve, QEvent, QRectF, Qt, QVariantAnimation, pyqtSignal
+from PyQt5.QtCore import QEvent, QRectF, Qt, pyqtSignal
 from PyQt5.QtGui import QColor, QCursor, QPainter, QPainterPath
 from PyQt5.QtWidgets import QFrame, QHBoxLayout, QLabel, QLineEdit, QSizePolicy, QWidget
 
@@ -41,9 +41,8 @@ def parse_target_um(raw: str) -> Tuple[Optional[int], str]:
 from .base_dialog import repolish
 from xytd_cam.contracts import DrillAnalysisRequest, DrillResizeLayerInfo, SlotTool
 from .drill_widgets import DrillLayerCheckBox, DrillLayerRow
-from .layer_controls import paint_animated_checkbox
-from .tokens import COLORS, MOTION, RADII, SPACING
-from .window_effects import motion_duration
+from .layer_controls import _CheckMotionMixin
+from .tokens import COLORS, RADII, SPACING
 
 
 class _ResizeCheckBox(DrillLayerCheckBox):
@@ -95,7 +94,7 @@ class _ResizeLayerRow(DrillLayerRow):
         return not self._read_only and not self._unread and self._need_count > 0
 
 
-class _ToolCheckBox(QWidget):
+class _ToolCheckBox(_CheckMotionMixin, QWidget):
     """单刀勾选自绘复选框：复用 paint_animated_checkbox，统一渐绘与按压手感。"""
 
     toggled = pyqtSignal(bool)
@@ -108,23 +107,6 @@ class _ToolCheckBox(QWidget):
         self._pop_t = 0.0
         self.setFixedSize(28, 28)
         self.setCursor(QCursor(Qt.PointingHandCursor))
-        self._check_anim_obj: Optional[QVariantAnimation] = None
-
-    def _ensure_check_anim(self) -> QVariantAnimation:
-        if self._check_anim_obj is None:
-            anim = QVariantAnimation(self)
-            anim.setEasingCurve(QEasingCurve.OutCubic)
-            anim.valueChanged.connect(self._on_check_step)
-            self._check_anim_obj = anim
-        return self._check_anim_obj
-
-    @property
-    def _check_anim(self) -> QVariantAnimation:
-        return self._ensure_check_anim()
-
-    def _on_check_step(self, value: object) -> None:
-        self._check_progress = max(0.0, min(1.0, float(value)))
-        self.update()
 
     def isChecked(self) -> bool:
         return self._checked
@@ -134,19 +116,7 @@ class _ToolCheckBox(QWidget):
         if self._checked == target:
             return
         self._checked = target
-        end_v = 1.0 if target else 0.0
-        if self._check_anim_obj is not None:
-            self._check_anim_obj.stop()
-        dur = motion_duration(MOTION.normal, ratio=abs(end_v - self._check_progress), min_ms=65) if self.isVisible() else 0
-        if dur > 0:
-            anim = self._ensure_check_anim()
-            anim.setDuration(dur)
-            anim.setStartValue(self._check_progress)
-            anim.setEndValue(end_v)
-            anim.start()
-        else:
-            self._check_progress = end_v
-            self.update()
+        self._check_track.play(self, float(target), min_ms=65)
         self.toggled.emit(self._checked)
 
     is_checked = isChecked
@@ -198,16 +168,10 @@ class _ToolCheckBox(QWidget):
         super().mouseReleaseEvent(event)
 
     def paintEvent(self, _event) -> None:
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.Antialiasing, True)
-        paint_animated_checkbox(
-            painter, float(self.width()) / 2.0, float(self.height()) / 2.0,
-            progress=self._check_progress, pop_t=self._pop_t,
-            press_t=1.0 if (self._pressed and self.isEnabled()) else 0.0,
-            hovered=self._hovered and self.isEnabled(), enabled=self.isEnabled(),
-            check_color=COLORS.brand_on_primary,
+        self._paint_check(
+            pop_t=self._pop_t, press_t=float(self._pressed and self.isEnabled()),
+            hovered=self._hovered and self.isEnabled(), check_color=COLORS.brand_on_primary,
         )
-        painter.end()
 
 
 class _ResizePreviewRow(QFrame):

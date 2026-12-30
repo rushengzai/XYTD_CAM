@@ -21,6 +21,7 @@ from xytd_cam.contracts import (
     InstallerContext,
 )
 from .tokens import COLORS, RADII
+from .window_effects import repolish
 from .window_utils import ensure_qt_app
 
 from .installer_layout import _InstallerLayout
@@ -193,14 +194,9 @@ class InstallerWindow(_InstallerLayout, BaseToolDialog):
                 self.status_label.setText("")
 
     def _refresh_hint_styles(self) -> None:
-        install_color = COLORS.status_success_fg if self._install_valid else COLORS.status_danger_fg
-        genesis_color = COLORS.status_success_fg if self._genesis_valid else COLORS.status_danger_fg
-        password_color = (
-            COLORS.status_success_fg if self._is_upgrade or self._password_valid else COLORS.text_secondary
-        )
-        self.install_hint.setStyleSheet(f"color: {install_color}; background: transparent;")
-        self.genesis_hint.setStyleSheet(f"color: {genesis_color}; background: transparent;")
-        self.password_hint.setStyleSheet(f"color: {password_color}; background: transparent;")
+        repolish(self.install_hint, textTone="success" if self._install_valid else "danger")
+        repolish(self.genesis_hint, textTone="success" if self._genesis_valid else "danger")
+        repolish(self.password_hint, textTone="success" if self._is_upgrade or self._password_valid else "secondary")
 
     def _refresh_theme_styles(self) -> None:
         radius = min(RADII.pill, self.progress_bar.height() // 2)
@@ -214,8 +210,6 @@ class InstallerWindow(_InstallerLayout, BaseToolDialog):
             self.hotkey_banner.refresh()
         if hasattr(self, "warning_banner"):
             self.warning_banner.refresh()
-        if hasattr(self, "confirm_bar"):
-            self.confirm_bar._apply_warn_style()
 
     def on_theme_changed(self, _theme: str) -> None:
         self._refresh_theme_styles()
@@ -352,7 +346,7 @@ class InstallerWindow(_InstallerLayout, BaseToolDialog):
             self._show_inline_notice("warn", "安装目标或 Step 命名预设已更改，已重新读取，请核对后再提交。")
             return
         if not self._is_upgrade and not self.password_input.text().strip():
-            self.password_hint.setStyleSheet(f"color: {COLORS.status_danger_fg}; background: transparent;")
+            repolish(self.password_hint, textTone="danger")
             self._show_inline_notice("danger", "首次安装需要口令，请在安装口令框中输入后重试。")
             self.password_input.setFocus()
             return

@@ -350,9 +350,9 @@ class RecorderWindowUiTests(unittest.TestCase):
         dlg = _LogDirWarningDialog(win, "C:/genesis", "C:/tmp")
         self.addCleanup(dlg.close)
         mgr.apply_theme(THEME_DARK, persist=False)
-        self.assertIn(COLORS.status_warn_fg, dlg._head_lbl.styleSheet())
+        self.assertEqual(dlg._head_lbl.palette().windowText().color().name(), COLORS.status_warn_fg.lower())
         mgr.apply_theme(THEME_LIGHT, persist=False)
-        self.assertIn(COLORS.status_warn_fg, dlg._head_lbl.styleSheet())
+        self.assertEqual(dlg._head_lbl.palette().windowText().color().name(), COLORS.status_warn_fg.lower())
         self.assertFalse(dlg.grab().isNull())
         dlg.reject()
         # 关闭后切主题不应触发悬挂信号异常

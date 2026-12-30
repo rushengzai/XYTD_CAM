@@ -9,7 +9,7 @@ from xytd_cam.ui.dock_window import DockWindow, StepNamingDialog
 from xytd_cam.ui.endhole_window import EndholeWindow
 from xytd_cam.ui.fengbian_window import FengbianWindow
 from PyQt5.QtCore import Qt
-from PyQt5.QtWidgets import QMessageBox
+from PyQt5.QtGui import QColor
 from xytd_cam.contracts import COPPER_TOOLS
 from xytd_cam.ui.line_check_window import LineCheckWindow
 from xytd_cam.ui.gold_area_window import GoldAreaWindow
@@ -58,9 +58,9 @@ class _SmokeWindowLayout:
             lc._toggle_detail()
             self.assertFalse(lc._detail_box.isHidden())
             mgr.apply_theme(THEME_DARK, persist=False)
-            self.assertIn(DARK_COLORS.brand_fg, lc.spacing_value.styleSheet())
-            self.assertIn(DARK_COLORS.brand_fg, lc.width_value.styleSheet())
-            self.assertIn(DARK_COLORS.brand_fg, lc.annular_value.styleSheet())
+            for label in (lc.spacing_value, lc.width_value, lc.annular_value):
+                label.ensurePolished()
+                self.assertEqual(label.palette().windowText().color(), QColor(DARK_COLORS.brand_fg))
 
             # 4. 对齐模板框：横幅置于首位、视差标尺可渲染且关闭规格开关折叠子配置区
             align = self._track(AlignFrameWindow(_PreviewAlignFrameService("aligned")))
@@ -153,7 +153,8 @@ class _SmokeWindowLayout:
 
             # 7. 全组切换深色主题刷新无异常且关键主数值走 brand_fg
             mgr.apply_theme(THEME_DARK, persist=False)
-            self.assertIn(DARK_COLORS.brand_fg, gold.area_value_label.styleSheet())
+            gold.area_value_label.ensurePolished()
+            self.assertEqual(gold.area_value_label.palette().windowText().color(), QColor(DARK_COLORS.brand_fg))
             self.assertFalse(endhole.diagram_canvas.grab().isNull())
         finally:
             mgr.apply_theme(THEME_LIGHT, persist=False)
@@ -167,7 +168,6 @@ class _SmokeWindowLayout:
             LIGHT_COLORS,
             THEME_DARK,
             THEME_LIGHT,
-            build_app_stylesheet,
         )
         from xytd_cam.ui.window_utils import apply_win10_window_chrome, shake_widget
 
@@ -352,7 +352,7 @@ class _SmokeWindowLayout:
                 self.assertGreaterEqual(win._results_scroll.height(), win._results_scroll.minimumSizeHint().height())
 
     def test_copper_partial_continuous_selection_bar_flow_and_validation(self):
-        from unittest.mock import Mock, patch
+        from unittest.mock import Mock
         from xytd_cam.modules.copper.common import MODE_PARTIAL
         from xytd_cam.contracts import CopperContext, CopperResult, LayerMeta
         from xytd_cam.ui.copper_script_window import CopperScriptWindow

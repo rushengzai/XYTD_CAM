@@ -13,7 +13,7 @@ from .compact_tool_body import CanvasScrollArea
 from xytd_cam.contracts import DockToolItem
 from .dialog_layout import _ElidedStatusLabel, _HeaderCard
 from .liquid_theme import get_theme_manager
-from .tokens import APP_VERSION, BRAND_SHORT, COLORS, FONTS, MOTION, RADII, SPACING, THEME_DARK
+from .tokens import APP_VERSION, BRAND_SHORT, COLORS, MOTION, SPACING, THEME_DARK
 from .window_utils import (
     CollapsibleReveal,
     install_refresh_spin,
@@ -21,6 +21,7 @@ from .window_utils import (
     load_logo_pixmap,
     make_vector_icon,
     render_vector_pixmap,
+    repolish,
 )
 
 from .dock_controls import _ChevronIcon, _StatusDot, _ToolCardButton
@@ -77,55 +78,7 @@ class _DockLayout:
         layout.setContentsMargins(SPACING.sm, SPACING.sm, SPACING.sm, SPACING.sm)
         layout.setSpacing(SPACING.md)
 
-        # 1. 顶部精密仪控抬头（带 2px 品牌识别顶边，可拖拽 + 动态活跃料号上下文）
-        top_card = _HeaderCard(panel)
-        top_col = QVBoxLayout(top_card)
-        top_col.setContentsMargins(8, 6, 6, 6)
-        top_col.setSpacing(SPACING.xs)
-
-        top_layout = QHBoxLayout()
-        top_layout.setContentsMargins(0, 0, 0, 0)
-        top_layout.setSpacing(2)
-
-        pix = load_logo_pixmap(18)
-        if pix is not None:
-            logo = QLabel(top_card)
-            logo.setPixmap(pix)
-            top_layout.addWidget(logo)
-
-        title = QLabel(BRAND_SHORT, top_card)
-        title.setProperty("role", "brandTitle")
-        self.title_label = title
-        top_layout.addWidget(title, 1)
-
-        self.btn_palette = self._make_icon_btn("palette", "外观与自定义换肤")
-        self.btn_palette.setAccessibleName("外观与自定义换肤")
-        self.btn_palette.clicked.connect(self._open_theme_dialog)
-        top_layout.addWidget(self.btn_palette)
-
-        self.btn_theme = self._make_icon_btn("moon", "切换深色主题")
-        self.btn_theme.clicked.connect(self._on_toggle_theme)
-        top_layout.addWidget(self.btn_theme)
-
-        self.btn_ball = self._make_icon_btn("floating_ball", "收起为悬浮球")
-        self.btn_ball.setAccessibleName("收起为悬浮球")
-        self.btn_ball.clicked.connect(lambda: self._set_collapsed(True))
-        top_layout.addWidget(self.btn_ball)
-
-        self._top_sep = QFrame(top_card)
-        self._top_sep.setFixedSize(1, 14)
-        self._top_sep.setStyleSheet(f"background-color: {COLORS.border}; border: none;")
-        top_layout.addWidget(self._top_sep, 0, Qt.AlignVCenter)
-
-        self.btn_close = self._make_icon_btn("close", "退出工作台", danger=True)
-        self.btn_close.clicked.connect(self.close)
-        top_layout.addWidget(self.btn_close)
-        top_col.addLayout(top_layout)
-
-        top_col.addWidget(self._build_target_strip(top_card))
-
-        self.drag_bar = top_card
-        layout.addWidget(top_card)
+        layout.addWidget(self._build_dock_header(panel))
 
         # 2. 即时命令搜索框（支持 Ctrl+K 聚焦、拼音/旧名筛选与键盘上下回车）
         search_group = QWidget(panel)
@@ -175,6 +128,61 @@ class _DockLayout:
         )
         layout.addWidget(self._feedback_reveal)
 
+        layout.addWidget(self._build_dock_status(panel))
+        return panel
+
+    def _build_dock_header(self, panel: QWidget) -> QWidget:
+        # 1. 顶部精密仪控抬头（带 2px 品牌识别顶边，可拖拽 + 动态活跃料号上下文）
+        top_card = _HeaderCard(panel)
+        top_col = QVBoxLayout(top_card)
+        top_col.setContentsMargins(8, 6, 6, 6)
+        top_col.setSpacing(SPACING.xs)
+
+        top_layout = QHBoxLayout()
+        top_layout.setContentsMargins(0, 0, 0, 0)
+        top_layout.setSpacing(2)
+
+        pix = load_logo_pixmap(18)
+        if pix is not None:
+            logo = QLabel(top_card)
+            logo.setPixmap(pix)
+            top_layout.addWidget(logo)
+
+        title = QLabel(BRAND_SHORT, top_card)
+        title.setProperty("role", "brandTitle")
+        self.title_label = title
+        top_layout.addWidget(title, 1)
+
+        self.btn_palette = self._make_icon_btn("palette", "外观与自定义换肤")
+        self.btn_palette.setAccessibleName("外观与自定义换肤")
+        self.btn_palette.clicked.connect(self._open_theme_dialog)
+        top_layout.addWidget(self.btn_palette)
+
+        self.btn_theme = self._make_icon_btn("moon", "切换深色主题")
+        self.btn_theme.clicked.connect(self._on_toggle_theme)
+        top_layout.addWidget(self.btn_theme)
+
+        self.btn_ball = self._make_icon_btn("floating_ball", "收起为悬浮球")
+        self.btn_ball.setAccessibleName("收起为悬浮球")
+        self.btn_ball.clicked.connect(lambda: self._set_collapsed(True))
+        top_layout.addWidget(self.btn_ball)
+
+        self._top_sep = QFrame(top_card)
+        self._top_sep.setProperty("role", "separatorLine")
+        self._top_sep.setFixedSize(1, 14)
+        top_layout.addWidget(self._top_sep, 0, Qt.AlignVCenter)
+
+        self.btn_close = self._make_icon_btn("close", "退出工作台", danger=True)
+        self.btn_close.clicked.connect(self.close)
+        top_layout.addWidget(self.btn_close)
+        top_col.addLayout(top_layout)
+
+        top_col.addWidget(self._build_target_strip(top_card))
+
+        self.drag_bar = top_card
+        return top_card
+
+    def _build_dock_status(self, panel: QWidget) -> QFrame:
         # 5. 底部 Genesis 连接状态条
         self.status_card = QFrame(panel)
         self.status_card.setProperty("card", True)
@@ -206,10 +214,10 @@ class _DockLayout:
 
         self.version_label = QLabel(APP_VERSION, self.status_card)
         self.version_label.setProperty("badge", "monoNeutral")
+        self.version_label.setProperty("role", "dockVersion")
         st_layout.addWidget(self.version_label)
 
-        layout.addWidget(self.status_card)
-        return panel
+        return self.status_card
 
     def _build_target_strip(self, parent: QWidget) -> QPushButton:
         strip = self.context_strip = QPushButton(parent)
@@ -221,6 +229,7 @@ class _DockLayout:
         row.setContentsMargins(SPACING.sm, 0, SPACING.xs, 0)
         row.setSpacing(SPACING.sm)
         self.ctx_mode = QLabel(strip)
+        self.ctx_mode.setProperty("role", "targetMode")
         self.ctx_summary = _ElidedStatusLabel(parent=strip, elide_mode=Qt.ElideMiddle)
         self.ctx_summary.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         self.ctx_arrow = QLabel(strip)
@@ -244,29 +253,14 @@ class _DockLayout:
         self.ctx_summary.setToolTip(summary)
         self.context_strip.setToolTip(f"{summary}\n点击切换或锁定工作目标")
         self.context_strip.setAccessibleName(f"{'已锁定' if locked else '自动'} {summary}，切换工作目标")
-        bg = COLORS.bg_selected if locked else COLORS.bg_subtle
-        border = COLORS.border_brand if locked else "transparent"
-        style = (
-            f"QPushButton#context_strip {{ background: {bg}; border: 1px solid {border};"
-            f"border-radius: {RADII.control}px; padding: 0; }}"
-            f'QPushButton#context_strip[tabFocus="true"]:focus {{ border-color: {COLORS.brand_primary}; }}'
-        )
+        repolish(self.context_strip, locked=locked)
+        repolish(self.ctx_summary, role="targetSummary", locked=locked)
         if locked:
             self.ctx_mode.setPixmap(render_vector_pixmap("lock", 16, COLORS.brand_fg, stroke_width=1.5))
             self.btn_unlock.setIcon(make_vector_icon("close", size=14, color=COLORS.brand_fg))
         else:
             self.ctx_mode.setText("自动")
             self.ctx_arrow.setPixmap(render_vector_pixmap("chevron_down", 14, COLORS.text_secondary))
-            style += (
-                f"QPushButton#context_strip:hover {{ background: {COLORS.bg_hover};"
-                f"border-color: {COLORS.border_strong}; }}"
-            )
-        self.context_strip.setStyleSheet(style)
-        self.ctx_mode.setStyleSheet(f"color: {COLORS.text_secondary}; font-size: {FONTS.small_size}px;")
-        self.ctx_summary.setStyleSheet(
-            f"color: {COLORS.brand_fg if locked else COLORS.text_primary};"
-            f"font-family: {FONTS.mono}; font-size: {FONTS.small_size}px; font-weight: {700 if locked else 400};"
-        )
         self.ctx_arrow.setVisible(not locked)
         self.btn_unlock.setVisible(locked)
 
@@ -359,29 +353,15 @@ class _DockLayout:
         self.btn_refresh.setIcon(
             make_vector_icon("refresh", size=14, color=COLORS.text_secondary, active_color=COLORS.brand_fg)
         )
-        self._top_sep.setStyleSheet(f"background-color: {COLORS.border}; border: none;")
-        self.version_label.setStyleSheet(f"color: {COLORS.text_muted};")
         if hasattr(self, "floating_ball") and self.floating_ball is not None:
             self.floating_ball.refresh_theme()
         if hasattr(self, "drag_bar"):
             self.drag_bar.update()
         for group_name, sec in self._group_sections.items():
             chevron: _ChevronIcon = sec["chevron"]  # type: ignore[assignment]
-            name_lbl: QLabel = sec["name_lbl"]  # type: ignore[assignment]
             buttons: List[Tuple[DockToolItem, _ToolCardButton]] = sec["buttons"]  # type: ignore[assignment]
-            name_lbl.setStyleSheet(
-                f"color: {COLORS.text_secondary}; font-weight: 700;"
-                "background: transparent; border: none;"
-            )
             chevron.update()
-            if not buttons:
-                card: QFrame = sec["card"]  # type: ignore[assignment]
-                card.setStyleSheet(
-                    f"QFrame#emptyGroupCard {{ background-color: {COLORS.bg_subtle};"
-                    f"border: none; border-radius: {RADII.control}px; }}"
-                )
             for _tool, btn in buttons:
                 btn._refresh_visuals()
-        self._refresh_feedback_style()
         self._refresh_status_card_style()
         self.update()

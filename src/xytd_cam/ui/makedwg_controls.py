@@ -215,8 +215,6 @@ class _UnitEditor(QWidget):
             enter_ms=MOTION.normal,
             exit_ms=MOTION.fast,
         )
-        self._label_params_reveal.setStyleSheet("")
-        self._label_params_reveal.setAutoFillBackground(False)
         layout.addWidget(self._label_params_reveal)
         self._toggle(request.show_labels, notify=False)
         self.load(preview)

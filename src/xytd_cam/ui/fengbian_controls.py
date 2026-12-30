@@ -2,17 +2,15 @@
 
 from __future__ import annotations
 
-from PyQt5.QtCore import QEasingCurve, Qt, QVariantAnimation, pyqtSignal
-from PyQt5.QtGui import QPainter
+from PyQt5.QtCore import Qt, pyqtSignal
 from PyQt5.QtWidgets import (
     QAbstractButton, QFrame, QHBoxLayout, QLabel, QPushButton, QSizePolicy, QVBoxLayout, QWidget,
 )
 
 from .choice_controls import SegmentedControl, ToggleOptionRow
 from xytd_cam.contracts import FengbianLayerStatus
-from .layer_controls import paint_animated_checkbox
-from .tokens import COLORS, MOTION, SPACING
-from .window_effects import motion_duration
+from .layer_controls import _CheckMotionMixin
+from .tokens import COLORS, SPACING
 
 
 _STYLES = (("不填铜", "none"), ("实心铜", "solid"), ("网格铜", "mesh"), ("排气槽", "vent"))
@@ -67,7 +65,7 @@ class FengbianToolbar(QWidget):
         self.manual_changed.emit(enabled)
 
 
-class FengbianLayerCheckBox(QAbstractButton):
+class FengbianLayerCheckBox(_CheckMotionMixin, QAbstractButton):
     """保留原生 Tab、空格与点击语义，共享选层组件的勾选绘制。"""
 
     def __init__(self, parent: QWidget) -> None:
@@ -76,39 +74,23 @@ class FengbianLayerCheckBox(QAbstractButton):
         self.setCheckable(True)
         self.setFocusPolicy(Qt.StrongFocus)
         self.setCursor(Qt.PointingHandCursor)
-        self._progress = 0.0
-        self._animation = QVariantAnimation(self)
-        self._animation.setEasingCurve(QEasingCurve.OutCubic)
-        self._animation.valueChanged.connect(self._step)
+        self._check_progress = 0.0
         self.toggled.connect(self._animate)
 
-    def _step(self, value: float) -> None:
-        self._progress = value
-        self.update()
+    _animation = _CheckMotionMixin._check_anim
+
+    @property
+    def _progress(self) -> float:
+        return self._check_progress
 
     def _animate(self, checked: bool) -> None:
-        self._animation.stop()
-        end = float(checked)
-        distance = abs(end - self._progress)
-        duration = motion_duration(MOTION.normal, ratio=distance) if self.isVisible() and distance else 0
-        if not duration:
-            self._step(end)
-            return
-        self._animation.setDuration(duration)
-        self._animation.setStartValue(self._progress)
-        self._animation.setEndValue(end)
-        self._animation.start()
+        self._check_track.play(self, float(checked), min_ms=60)
 
     def paintEvent(self, event) -> None:
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.Antialiasing)
-        paint_animated_checkbox(
-            painter, self.width() / 2, self.height() / 2,
-            progress=self._progress, pop_t=self._progress if self.isChecked() else 0.0,
+        self._paint_check(
+            pop_t=self._progress if self.isChecked() else 0.0,
             press_t=float(self.isDown()), hovered=self.underMouse() or self.hasFocus(),
-            enabled=self.isEnabled(),
         )
-        painter.end()
 
 
 class FengbianLayerRow(QFrame):

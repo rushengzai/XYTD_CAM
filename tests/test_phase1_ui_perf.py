@@ -12,7 +12,8 @@ from unittest import mock
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PyQt5.QtCore import QEvent, QRect, Qt
+from PyQt5.QtCore import QEvent, QRect
+from PyQt5.QtGui import QColor
 from PyQt5.QtWidgets import QApplication, QLabel, QVBoxLayout, QWidget
 
 from xytd_cam.ui import window_effects
@@ -22,7 +23,7 @@ from xytd_cam.ui.dock_controls import _ToolCardButton
 from xytd_cam.ui.dock_window import DockWindow
 from xytd_cam.ui.liquid_theme import get_theme_manager
 from xytd_cam.ui.preview import _PreviewDockService
-from xytd_cam.ui.tokens import THEME_DARK, THEME_LIGHT
+from xytd_cam.ui.tokens import DARK_COLORS, LIGHT_COLORS, THEME_DARK, THEME_LIGHT
 from xytd_cam.ui.window_effects import CollapsibleReveal
 from xytd_cam.ui.window_utils import ensure_qt_app
 
@@ -127,13 +128,20 @@ class Phase1UiPerfTests(unittest.TestCase):
         dock._poll_timer.stop()
 
         status = GenesisConnectionStatus(connected=True, session_id="sess-42", message="Genesis 已连接")
-        with mock.patch.object(dock.status_card, "setStyleSheet", wraps=dock.status_card.setStyleSheet) as card_css, \
+        def assert_connected_colors(colors):
+            dock.status_card.ensurePolished()
+            self.assertEqual(dock.status_card.palette().window().color(), QColor(colors.bg_header_tint))
+            dot = dock.status_dot.grab().toImage()
+            self.assertEqual(dot.pixelColor(dot.rect().center()), QColor(colors.brand_accent))
+
+        with mock.patch("xytd_cam.ui.dock_status.repolish", wraps=window_effects.repolish) as card_css, \
              mock.patch.object(dock.floating_ball, "set_status", wraps=dock.floating_ball.set_status) as ball_status:
             dock._apply_connection_status(status)
-            self.assertEqual(card_css.call_count, 1)
+            card_css.assert_called_once_with(dock.status_card, connected=True)
+            assert_connected_colors(LIGHT_COLORS)
             self.assertEqual(ball_status.call_count, 1)
 
-            # 连续传入完全相同的 (connected, message, session_id)，不应重复调用 setStyleSheet / set_status
+            # 相同快照不应重复刷新连接卡和悬浮球。
             for _ in range(5):
                 dock._apply_connection_status(
                     GenesisConnectionStatus(connected=True, session_id="sess-42", message="Genesis 已连接")
@@ -145,6 +153,8 @@ class Phase1UiPerfTests(unittest.TestCase):
             self._theme_mgr.apply_theme(THEME_DARK, persist=False)
             self._app.processEvents()
             self.assertGreaterEqual(card_css.call_count, 2)
+            card_css.assert_called_with(dock.status_card, connected=True)
+            assert_connected_colors(DARK_COLORS)
 
             # session_id 变化时触发一次正常更新
             prev_card_calls = card_css.call_count
@@ -152,6 +162,7 @@ class Phase1UiPerfTests(unittest.TestCase):
                 GenesisConnectionStatus(connected=True, session_id="sess-99", message="Genesis 已连接")
             )
             self.assertEqual(card_css.call_count, prev_card_calls + 1)
+            card_css.assert_called_with(dock.status_card, connected=True)
             self.assertEqual(ball_status.call_count, 2)
 
     def test_poll_timer_interval_switches_with_collapse_activation_and_rpc_success(self) -> None:

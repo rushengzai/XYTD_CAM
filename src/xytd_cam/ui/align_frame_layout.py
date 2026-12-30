@@ -227,7 +227,6 @@ class _AlignFrameLayout:
         # 保留框线状态的 neutral 属性，外观与同行元信息一致。
         lines_pill.setProperty("badge", "neutral")
         lines_pill.setProperty("role", "metaInline")
-        lines_pill.setStyleSheet("background: transparent; padding: 0;")
         lines_pill.setToolTip(lines_tip)
 
         pills_row.addWidget(pnl_pill)
@@ -279,6 +278,33 @@ class _AlignFrameLayout:
         self.spec_toggle.set_enabled(self._has_spec_layers)
         group_col.addWidget(self.spec_toggle)
 
+        self._add_spec_details(group_col)
+
+        layout.addWidget(self._spec_group_box)
+
+        break_layers_full = ", ".join(ctx.break_text_layers)
+        if self._has_break_layers:
+            if len(ctx.break_text_layers) > 5:
+                break_sub = f"命中 {len(ctx.break_text_layers)} 层（{', '.join(ctx.break_text_layers[:5])} 等）"
+            else:
+                break_sub = f"命中 {len(ctx.break_text_layers)} 层（{break_layers_full}）"
+        else:
+            break_sub = "顶边 -FK 文字已打散或不存在"
+        self.break_toggle = ToggleOptionRow(
+            "自动打散顶边文字并转焊盘",
+            break_sub,
+            checked=self._has_break_layers,
+            tooltip=f"命中图层：{break_layers_full}" if self._has_break_layers else break_sub,
+            on_change=lambda _c: self._on_option_changed(),
+            parent=card,
+        )
+        self.break_toggle.set_enabled(self._has_break_layers)
+        layout.addWidget(self.break_toggle)
+
+        return card
+
+    def _add_spec_details(self, group_col: QVBoxLayout) -> None:
+        ctx = self._context
         self._spec_detail_box = QWidget(self._spec_group_box)
         self._spec_detail_box.setAutoFillBackground(False)
         pcs_col = QVBoxLayout(self._spec_detail_box)
@@ -311,7 +337,7 @@ class _AlignFrameLayout:
 
         self.spec_preview_lbl = QLabel("", self._spec_detail_box)
         self.spec_preview_lbl.setProperty("role", "monoSmall")
-        self.spec_preview_lbl.setStyleSheet("font-weight: 600;")
+        self.spec_preview_lbl.setProperty("emphasis", True)
         self.spec_preview_lbl.setWordWrap(True)
         pcs_col.addWidget(self.spec_preview_lbl)
 
@@ -322,31 +348,7 @@ class _AlignFrameLayout:
             exit_ms=MOTION.fast,
             on_progress=self._on_spec_reveal_progress,
         )
-        self._spec_detail_reveal.setStyleSheet("")
-        self._spec_detail_reveal.setAutoFillBackground(False)
         group_col.addWidget(self._spec_detail_reveal)
-        layout.addWidget(self._spec_group_box)
-
-        break_layers_full = ", ".join(ctx.break_text_layers)
-        if self._has_break_layers:
-            if len(ctx.break_text_layers) > 5:
-                break_sub = f"命中 {len(ctx.break_text_layers)} 层（{', '.join(ctx.break_text_layers[:5])} 等）"
-            else:
-                break_sub = f"命中 {len(ctx.break_text_layers)} 层（{break_layers_full}）"
-        else:
-            break_sub = "顶边 -FK 文字已打散或不存在"
-        self.break_toggle = ToggleOptionRow(
-            "自动打散顶边文字并转焊盘",
-            break_sub,
-            checked=self._has_break_layers,
-            tooltip=f"命中图层：{break_layers_full}" if self._has_break_layers else break_sub,
-            on_change=lambda _c: self._on_option_changed(),
-            parent=card,
-        )
-        self.break_toggle.set_enabled(self._has_break_layers)
-        layout.addWidget(self.break_toggle)
-
-        return card
 
     def _build_notice_banner(self) -> Optional[StatusBanner]:
         ctx = self._context

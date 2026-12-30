@@ -1,6 +1,60 @@
 """工作台基础控件、徽章和输入框样式。"""
 
 
+def _panel_styles(c, r, f):
+    return f"""
+    QWidget[role="transparent"] {{ background: transparent; }}
+    QFrame[role="separatorLine"] {{ background-color: {c.border}; border: none; }}
+    QFrame[card="true"][connected="true"] {{ background-color: {c.bg_header_tint}; }}
+    QFrame#emptyGroupCard {{ background-color: {c.bg_subtle}; border: none; border-radius: {r.control}px; }}
+    QPushButton[variant="groupHeader"] > QLabel[role="secondary"] {{
+        font-weight: 700; background: transparent; border: none;
+    }}
+    QPushButton[variant="groupHeader"] > QLabel[role="muted"] {{
+        font-family: '{f.mono}', monospace; background: transparent; border: none;
+    }}
+    QLabel[role="dockVersion"] {{ color: {c.text_muted}; }}
+    QPushButton#context_strip {{
+        background: {c.bg_subtle}; border: 1px solid transparent; border-radius: {r.control}px; padding: 0;
+    }}
+    QPushButton#context_strip[locked="true"] {{ background: {c.bg_selected}; border-color: {c.border_brand}; }}
+    QPushButton#context_strip[locked="false"]:hover {{ background: {c.bg_hover}; border-color: {c.border_strong}; }}
+    QPushButton#context_strip[tabFocus="true"]:focus {{ border-color: {c.brand_primary}; }}
+    QLabel[role="targetMode"] {{ color: {c.text_secondary}; font-size: {f.small_size}px; }}
+    QLabel[role="targetSummary"] {{
+        color: {c.text_primary}; font-family: {f.mono}; font-size: {f.small_size}px; font-weight: 400;
+    }}
+    QLabel[role="targetSummary"][locked="true"] {{ color: {c.brand_fg}; font-weight: 700; }}
+    QLabel[feedback] {{ border: none; border-radius: {r.control}px; padding: 6px 10px; }}
+    QLabel[feedback="success"] {{ background-color: {c.status_success_bg}; color: {c.status_success_fg}; }}
+    QLabel[feedback="danger"] {{ background-color: {c.status_danger_bg}; color: {c.status_danger_fg}; }}
+    QFrame#inlineConfirmBar {{
+        background-color: {c.status_warn_bg}; border: 1px solid {c.status_warn_border}; border-radius: {r.control}px;
+    }}
+    QLabel[badge="help"][customPaint="true"], QLabel[badge="help"][customPaint="true"]:hover {{
+        background: transparent; border: none;
+    }}
+    QLabel[role="metaInline"][badge="neutral"] {{ background: transparent; padding: 0; }}
+    QLabel[metricUnit="true"] {{ color: {c.text_secondary}; background: transparent; border: none; padding-bottom: 2px; }}
+    QLabel[emphasis="true"], QLabel[bannerText="true"] {{ font-weight: 600; }}
+    QLabel[textTone] {{ background: transparent; border: none; }}
+    QLabel[textTone="success"] {{ color: {c.status_success_fg}; }}
+    QLabel[textTone="warn"] {{ color: {c.status_warn_fg}; }}
+    QLabel[textTone="danger"] {{ color: {c.status_danger_fg}; }}
+    QLabel[textTone="info"] {{ color: {c.status_info_fg}; }}
+    QLabel[textTone="purple"] {{ color: {c.status_purple_fg}; }}
+    QLabel[textTone="secondary"] {{ color: {c.text_secondary}; }}
+    QFrame#recorderStatePill {{ background-color: {c.bg_subtle}; border: none; border-radius: {r.badge}px; }}
+    QFrame#recorderStatePill[stateTone="danger"] {{ background-color: {c.status_danger_bg}; }}
+    QFrame#recorderStatePill[stateTone="warn"] {{ background-color: {c.status_warn_bg}; }}
+    QLabel[emphasis="true"][textTone="danger"] {{ font-weight: 700; }}
+    QLabel[monitor="true"] {{
+        background-color: {c.bg_canvas}; border: none; border-radius: {r.control}px;
+        padding: 8px 10px; color: {c.text_secondary};
+    }}
+"""
+
+
 def input_styles(c, r, f, brand_px, title_px, section_px, body_px, small_px, combo_arrow_css, spin_arrow_css, hero_px=26):
     return f"""
     QWidget {{
@@ -306,6 +360,7 @@ def input_styles(c, r, f, brand_px, title_px, section_px, body_px, small_px, com
         width: 26px;
         background: transparent;
     }}
+    {_panel_styles(c, r, f)}
     {combo_arrow_css}
     {spin_arrow_css}
     QComboBox QAbstractItemView {{

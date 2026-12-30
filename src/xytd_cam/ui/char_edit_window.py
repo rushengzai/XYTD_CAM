@@ -125,6 +125,42 @@ class CharEditWindow(_SelectionBarMixin, BaseToolDialog):
         self.step_combo.currentTextChanged.connect(self.step_combo.setToolTip)
         root.addWidget(header)
 
+        root.addWidget(self._build_character_card())
+
+        self.preview_bar = _DotMatrixPreview(self)
+        self.preview_bar.set_params(
+            self.height_spin.value(),
+            self.dot_spin.value(),
+            self.spacing_spin.value(),
+        )
+        root.addWidget(self.preview_bar)
+
+        self.feedback_banner = StatusBanner(self, "", "info")
+        self._feedback_reveal = CollapsibleReveal(
+            self.feedback_banner,
+            self,
+            enter_ms=MOTION.normal,
+            exit_ms=MOTION.fast,
+        )
+        root.addWidget(self._feedback_reveal)
+
+        result_banner = self._build_result_banner()
+        self.btn_open_result.setVisible(False)
+        root.addWidget(result_banner)
+
+        footer = self._build_footer(
+            "确定",
+            cancel_text="关闭",
+            on_ok=self._on_confirm,
+            on_cancel=self._on_cancel,
+        )
+        root.addLayout(footer)
+
+        for spin in (self.height_spin, self.dot_spin, self.spacing_spin):
+            spin.valueChanged.connect(self._on_params_changed)
+        self.direction_control.changed.connect(lambda _v: self._clear_banners())
+
+    def _build_character_card(self) -> QFrame:
         init_h, init_d, init_s, init_dir = _load_saved_params()
 
         # 参数设置卡片
@@ -186,42 +222,7 @@ class CharEditWindow(_SelectionBarMixin, BaseToolDialog):
         self.btn_select.clicked.connect(self._on_select)
         card_layout.addWidget(self.btn_select)
 
-        root.addWidget(card)
-
-        self.preview_bar = _DotMatrixPreview(self)
-        self.preview_bar.set_params(
-            self.height_spin.value(),
-            self.dot_spin.value(),
-            self.spacing_spin.value(),
-        )
-        root.addWidget(self.preview_bar)
-
-        self.feedback_banner = StatusBanner(self, "", "info")
-        self._feedback_reveal = CollapsibleReveal(
-            self.feedback_banner,
-            self,
-            enter_ms=MOTION.normal,
-            exit_ms=MOTION.fast,
-        )
-        self._feedback_reveal.setStyleSheet("")
-        self._feedback_reveal.setAutoFillBackground(False)
-        root.addWidget(self._feedback_reveal)
-
-        result_banner = self._build_result_banner()
-        self.btn_open_result.setVisible(False)
-        root.addWidget(result_banner)
-
-        footer = self._build_footer(
-            "确定",
-            cancel_text="关闭",
-            on_ok=self._on_confirm,
-            on_cancel=self._on_cancel,
-        )
-        root.addLayout(footer)
-
-        for spin in (self.height_spin, self.dot_spin, self.spacing_spin):
-            spin.valueChanged.connect(self._on_params_changed)
-        self.direction_control.changed.connect(lambda _v: self._clear_banners())
+        return card
 
     def current_direction(self) -> str:
         return str(self.direction_control.currentData() or "AUTO").upper()

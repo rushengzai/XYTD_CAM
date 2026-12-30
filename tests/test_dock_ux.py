@@ -483,18 +483,18 @@ class DockUxTests(unittest.TestCase):
 
             dock._show_feedback("操作完成", is_error=False)
             self._app.processEvents()
-            css_ok = dock.feedback_label.styleSheet()
+            css_ok = self._app.styleSheet().split('QLabel[feedback]', 1)[1].split("}", 1)[0]
             self.assertNotIn("border-left", css_ok)
-            self.assertIn(COLORS.status_success_bg, css_ok)
-            self.assertIn(COLORS.status_success_fg, css_ok)
+            self.assertEqual(dock.feedback_label.palette().window().color(), QColor(COLORS.status_success_bg))
+            self.assertEqual(dock.feedback_label.palette().windowText().color(), QColor(COLORS.status_success_fg))
             self.assertEqual(left_pixel_color(dock.feedback_label), QColor(COLORS.status_success_bg))
 
             dock._show_feedback("执行异常", is_error=True)
             self._app.processEvents()
-            css_err = dock.feedback_label.styleSheet()
+            css_err = self._app.styleSheet().split('QLabel[feedback]', 1)[1].split("}", 1)[0]
             self.assertNotIn("border-left", css_err)
-            self.assertIn(COLORS.status_danger_bg, css_err)
-            self.assertIn(COLORS.status_danger_fg, css_err)
+            self.assertEqual(dock.feedback_label.palette().window().color(), QColor(COLORS.status_danger_bg))
+            self.assertEqual(dock.feedback_label.palette().windowText().color(), QColor(COLORS.status_danger_fg))
             self.assertEqual(left_pixel_color(dock.feedback_label), QColor(COLORS.status_danger_bg))
 
 

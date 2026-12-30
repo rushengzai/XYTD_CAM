@@ -11,7 +11,7 @@ from PyQt5.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QSizePolic
 
 from .liquid_theme import get_theme_manager
 from .tokens import COLORS, MOTION, RADII, SPACING
-from .window_effects import PressAnimationMixin, lerp_color, motion_duration
+from .window_effects import PressAnimationMixin, _ScalarTrack, lerp_color, motion_duration
 
 
 class AnimatedSwitch(PressAnimationMixin, QWidget):
@@ -344,9 +344,6 @@ class ToggleOptionRow(QFrame):
         row.addWidget(self._switch, 0, Qt.AlignVCenter)
         init_bg = QColor(self._target_bg_color())
         self._bg_from, self._bg_to, self._bg_current = QColor(init_bg), QColor(init_bg), QColor(init_bg)
-        self._bg_anim = QVariantAnimation(self)
-        self._bg_anim.setEasingCurve(QEasingCurve.OutCubic)
-        self._bg_anim.valueChanged.connect(self._on_bg_step)
         self._refresh(animate=False)
         get_theme_manager().subscribe(self, "_on_theme_changed")
 
@@ -363,27 +360,23 @@ class ToggleOptionRow(QFrame):
             return COLORS.bg_selected
         return COLORS.bg_hover if self._hovered else COLORS.bg_canvas
 
+    _bg_track = _ScalarTrack("bg", "", MOTION.micro, slot="_on_bg_step")
+    _bg_anim = property(_bg_track.animation)
+
     def _on_bg_step(self, value: object) -> None:
         self._bg_current = lerp_color(self._bg_from, self._bg_to, float(value))
         self.update()
 
     def _sync_bg(self, *, animate: bool = True) -> None:
         target = QColor(self._target_bg_color())
-        running = self._bg_anim.state() == QVariantAnimation.Running
+        running = self._bg_track.running(self)
         if running and self._bg_to == target:
             return
         if not running and self._bg_current == target:
             self.update()
             return
-        self._bg_anim.stop()
-        dur = motion_duration(MOTION.micro) if (animate and self.isVisible()) else 0
-        if dur > 0:
-            self._bg_from, self._bg_to = QColor(self._bg_current), QColor(target)
-            self._bg_anim.setDuration(dur)
-            self._bg_anim.setStartValue(0.0)
-            self._bg_anim.setEndValue(1.0)
-            self._bg_anim.start()
-        else:
+        self._bg_from, self._bg_to = QColor(self._bg_current), QColor(target)
+        if not self._bg_track.play(self, 1.0, start=0.0, min_ms=60, animate=animate):
             self._bg_from = self._bg_to = self._bg_current = QColor(target)
             self.update()
 
@@ -425,7 +418,7 @@ class ToggleOptionRow(QFrame):
     def paintEvent(self, _event) -> None:
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing, True)
-        if self._bg_anim.state() != QVariantAnimation.Running:
+        if not self._bg_track.running(self):
             self._bg_current = QColor(self._target_bg_color())
         focused = self.hasFocus() and self._enabled
         painter.setPen(QPen(QColor(COLORS.brand_primary), 2.0) if focused else Qt.NoPen)

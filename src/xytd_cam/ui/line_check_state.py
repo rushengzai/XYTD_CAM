@@ -5,12 +5,10 @@ from __future__ import annotations
 import math
 from typing import Any, Dict, Optional, Tuple
 
-from PyQt5.QtCore import QTimer
-from PyQt5.QtWidgets import QFrame, QLabel, QPushButton
+from PyQt5.QtCore import QCoreApplication, QEvent, QTimer
 
 from .base_dialog import repolish
 from xytd_cam.contracts import LineCheckResult
-from .tokens import COLORS, FONTS, RADII
 
 
 def format_limit_mm(value: float) -> str:
@@ -65,16 +63,15 @@ class _LineCheckStateMixin:
             repolish(btn, active="true" if (valid and same_limit(limit, p_limit)) else "false")
         if not valid:
             self._limit_hint_label.setText(error)
-            self._limit_hint_label.setProperty("role", "danger")
+            repolish(self._limit_hint_label, role="danger")
             self._limit_hint_label.show()
         elif self._last_result is not None and not same_limit(limit, self._last_result.spacing_limit_mm):
             self._limit_hint_label.setText("门禁已调整，请点「重新扫描」按新门禁统计超限。")
-            self._limit_hint_label.setProperty("role", "secondary")
+            repolish(self._limit_hint_label, role="secondary")
             self._limit_hint_label.show()
         else:
             self._limit_hint_label.setText("")
             self._limit_hint_label.hide()
-        self._apply_limit_hint_style()
 
     def _apply_limit_preset(self, value: str) -> None:
         if self._busy:
@@ -199,107 +196,21 @@ class _LineCheckStateMixin:
 
     # ---------- 主题样式 ----------
 
-    def _apply_limit_hint_style(self) -> None:
-        role = self._limit_hint_label.property("role")
-        color = COLORS.status_danger_fg if role == "danger" else COLORS.text_secondary
-        self._limit_hint_label.setStyleSheet(f"color: {color}; background: transparent; border: none;")
-
-    def _style_stat_card(
-        self,
-        card: QFrame,
-        title_lbl: QLabel,
-        value_lbl: QLabel,
-        unit_lbl: QLabel,
-        count_lbl: QLabel,
-        place_lbl: QLabel,
-        locate_btn: QPushButton,
-        tone: str,
-    ) -> None:
-        if tone in ("danger", "warn"):
-            if tone == "danger":
-                bg, border_c, fg = COLORS.status_danger_bg, COLORS.status_danger_border, COLORS.status_danger_fg
-            else:
-                bg, border_c, fg = COLORS.status_warn_bg, COLORS.status_warn_border, COLORS.status_warn_fg
-            card.setStyleSheet(
-                f"QFrame#lineCheckStatCard {{ background-color: {bg}; border: 1px solid {border_c};"
-                f" border-radius: {RADII.control}px; }}"
-            )
-            val_fg = fg
-            font_px = 20 if len(value_lbl.text()) > 4 else 24
-        else:
-            card.setStyleSheet("")  # 恢复全局 ruleBox 柔底
-            val_fg = COLORS.brand_fg
-            fg = COLORS.text_secondary
-            font_px = 24
-        title_lbl.setStyleSheet(f"color: {fg}; font-weight: 600; background: transparent; border: none;")
-        value_lbl.setStyleSheet(
-            f"font-family: '{FONTS.mono}', monospace; font-size: {font_px}px; font-weight: 700;"
-            f" color: {val_fg}; background: transparent; border: none;"
-        )
-        unit_lbl.setStyleSheet(
-            f"font-family: '{FONTS.mono}', monospace; font-weight: 600;"
-            f" color: {fg}; padding-bottom: 3px; background: transparent; border: none;"
-        )
-        count_lbl.setStyleSheet(f"color: {fg}; background: transparent; border: none;")
-        place_lbl.setStyleSheet(f"color: {fg}; background: transparent; border: none;")
-        locate_btn.setStyleSheet(
-            f"QPushButton {{"
-            f" background-color: {COLORS.bg_selected}; border: 1px solid {COLORS.border_brand};"
-            f" border-radius: {RADII.badge}px; padding: 5px 8px;"
-            f" color: {COLORS.brand_fg}; font-weight: 600;"
-            f"}}"
-            f"QPushButton:hover {{ background-color: {COLORS.bg_hover}; border-color: {COLORS.brand_primary}; }}"
-            f"QPushButton:pressed {{ background-color: {COLORS.bg_selected}; border-color: {COLORS.brand_primary}; }}"
-            f"QPushButton:focus {{ border: 2px solid {COLORS.brand_primary}; padding: 4px 7px; }}"
-            f"QPushButton:disabled {{"
-            f" background-color: {COLORS.bg_subtle}; border: 1px solid {COLORS.border};"
-            f" padding: 5px 8px; color: {COLORS.text_muted}; font-weight: 500;"
-            f"}}"
-        )
-
     def _style_auto_locate_btn(self) -> None:
-        if not hasattr(self, "_auto_locate_btn"):
-            return
-        active = bool(self._auto_locate_btn.isChecked())
-        if active:
-            self._auto_locate_btn.setStyleSheet(
-                f"QPushButton {{ background-color: {COLORS.bg_selected}; border: 1px solid {COLORS.brand_primary};"
-                f" border-radius: {RADII.badge}px; padding: 3px 8px; color: {COLORS.brand_fg}; font-weight: 600; }}"
-            )
-        else:
-            self._auto_locate_btn.setStyleSheet("")
+        if hasattr(self, "_auto_locate_btn"):
+            repolish(self._auto_locate_btn, active=self._auto_locate_btn.isChecked())
 
     def _apply_theme_styles(self) -> None:
         for kind in ("width", "spacing", "annular"):
-            self._style_stat_card(
-                getattr(self, f"{kind}_card"),
-                getattr(self, f"_{kind}_title"),
-                getattr(self, f"_{kind}_value") if hasattr(self, f"_{kind}_value") else getattr(self, f"{kind}_value"),
-                getattr(self, f"_{kind}_unit"),
-                getattr(self, f"{kind}_count"),
-                getattr(self, f"{kind}_place"),
-                getattr(self, f"btn_view_{kind}"),
-                getattr(self, f"_{kind}_tone"),
-            )
-            badge = getattr(self, f"_{kind}_layer_badge")
-            badge.style().unpolish(badge)
-            badge.style().polish(badge)
-        if hasattr(self, "_badge_short"):
-            self._badge_short.setStyleSheet(
-                f"QPushButton {{ background-color: {COLORS.status_danger_bg}; border: 1px solid {COLORS.status_danger_border};"
-                f" border-radius: {RADII.badge}px; padding: 2px 8px; color: {COLORS.status_danger_fg}; font-weight: 600; }}"
-                f"QPushButton:hover {{ border-color: {COLORS.status_danger_fg}; }}"
-            )
-        if hasattr(self, "_badge_limit"):
-            self._badge_limit.setStyleSheet(
-                f"QPushButton {{ background-color: {COLORS.status_warn_bg}; border: 1px solid {COLORS.status_warn_border};"
-                f" border-radius: {RADII.badge}px; padding: 2px 8px; color: {COLORS.status_warn_fg}; font-weight: 600; }}"
-                f"QPushButton:hover {{ border-color: {COLORS.status_warn_fg}; }}"
-            )
+            tone = getattr(self, f"_{kind}_tone")
+            card = getattr(self, f"{kind}_card")
+            value = getattr(self, f"{kind}_value")
+            repolish(card, statTone=tone)
+            # QFrame 仅在 StyleChange 时按新边框重新计算内容边距。
+            QCoreApplication.sendEvent(card, QEvent(QEvent.StyleChange))
+            # 父级属性变化不会使 Qt 自动重算子标签的选择器。
+            repolish(value, compactValue=tone in ("danger", "warn") and len(value.text()) > 4)
+            for name in (f"_{kind}_title", f"_{kind}_unit", f"{kind}_count", f"{kind}_place", f"_{kind}_layer_badge"):
+                repolish(getattr(self, name))
         self._style_auto_locate_btn()
-        if hasattr(self, "_sync_detail_toggle_visual"):
-            self._sync_detail_toggle_visual()
-        if hasattr(self, "_limit_hint_label"):
-            self._apply_limit_hint_style()
-        self._detail_scroll.viewport().setStyleSheet("background: transparent;")
-        self.detail_label.setStyleSheet(f"color: {COLORS.text_secondary}; background: transparent; border: none;")
+        self._sync_detail_toggle_visual()
