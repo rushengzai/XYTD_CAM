@@ -24,7 +24,7 @@ from .machine_runtime import check_precise_order, precise_groups, verify_groups
 from .measured import measure, needs_split, needs_via, split_groups, via_groups
 from .registration import (
     DrillRegistration, DrillRepeat, _PER_MM, _axis_ticks, _is_canned_text_dot, _lines, _lt_um,
-    _non_plated_text,
+    _is_zero_length_tail_line, _non_plated_text,
 )
 from .selection import (
     DUAL_UNIT_MACHINES, PROTOTYPE_MACHINE, _invalid_component, check_xytd_scope, is_empty_drill_layer,
@@ -363,6 +363,15 @@ class _OriginCheck:
         return points.pop()
 
 
+def _source_geometry(line):
+    """仅供源层刀型统计和基准试算。保留线的两端和原槽刀，排除已确认的尾孔标记。"""
+    if ".drill_first_last=last" in line:
+        body, _, attrs = line.partition(";")
+        if _is_zero_length_tail_line(_split_feature_body(body)[0], attrs):
+            return body + ";" + attrs.replace(".drill_first_last=last", "")
+    return line
+
+
 def _preflight_text_sizes(features, layer, rows):
     """只有同径全部图元与刀表分组逐项吻合的钻字才可豁免原径配刀检查。"""
     expected, actual, other = Counter(), Counter(), set()
@@ -395,14 +404,17 @@ def check_xytd_tools(source: str, features: str = "", layer: str = "f01_", *,
     if needs_via(source):
         return via_groups(source, features, inch_features, layer, numbered_tools, preflight=preflight)
     rows = list(_source_rows(source))
-    text_sizes = _preflight_text_sizes(features, layer, rows) if preflight else set()
+    geometry = features
+    if preflight and ".drill_first_last=last" in features and any(size != int(size) for size, *_ in rows):
+        geometry = "".join(map(_source_geometry, features.splitlines(keepends=True)))
+    text_sizes = _preflight_text_sizes(geometry, layer, rows) if preflight else set()
     if needs_split(source) and Decimal("250.09") not in text_sizes:
         return split_groups(source, features, inch_features, layer, numbered_tools, preflight=preflight)
     if not text_sizes or any(size * 100 in MEASURED_PAIRS and size not in text_sizes for size, *_ in rows):
         measured = measure(source, features, inch_features, layer, numbered_tools, preflight=preflight)
         if measured:
             return measured.groups
-    proof = precise_groups(source, features, layer) if features else ()
+    proof = precise_groups(source, geometry, layer) if geometry else ()
     for index, (size, shape, plating, kind, _, lo, hi) in enumerate(rows, 1):
         if not 0 < size <= 6000:
             raise ValueError(f"TOOL 第 {index} 行钻径 {size} µm 超出独立机台范围。")
@@ -510,6 +522,10 @@ def check_fractional_origin(row: ReviewLayer, job: str, reg: DrillRegistration, 
                     for _ in _text_points(metric, imperial, job, row.name, row.font, reg, xytd=xytd):
                         pass
                 else:
+                    if row.stage == "preflight" and ".drill_first_last=last" in mm:
+                        if mm.partition(";")[2] != inch.partition(";")[2]:
+                            raise ValueError("双单位图元属性不一致。")
+                        mm, inch = _source_geometry(mm), _source_geometry(inch)
                     _feature(mm, check, inch)
             except ValueError as exc:
                 parts = _split_feature_body(mm.partition(";")[0])[0]

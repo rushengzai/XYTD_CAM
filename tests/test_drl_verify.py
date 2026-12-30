@@ -159,6 +159,33 @@ class DrillVerificationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "无加工记录"):
             preflight_drill_features("f01_", _HEADER + "\n", "set gTOOLtype=()", allow_lt_features=True)
 
+    def test_only_source_preflight_accepts_exact_zero_length_tail_lines(self):
+        def check(rows):
+            preflight_drill_features("f01_", _HEADER + rows, "set gTOOLtype=(plated)", allow_lt_features=True)
+
+        tail = ".drill_first_last=last"
+        line = "#L 27.8582375 3.948865 27.8582375 3.948865 r552 P 3 ;" + tail
+        check(line)
+        check(line + "\n#12 L 1 2 1.0 2.00 r201 P 1;.drill=plated," + tail)
+        for bad in (line.replace("27.8582375", "27.8582376", 1), line.replace("=last", "=first"),
+                    line + "," + tail, line + ",.note='x'", line + ',.note="x"', line + ",.canned_text",
+                    line.replace("r552", "r0"), line.replace("r552", "rect552"), line.replace("P 3", "N 3"),
+                    line.replace("P 3", "P ?"), line.replace("=last", "=lastx")):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                check(bad)
+        text = ("#T 0 0 canned_57 P 0 N 3.0226 4.2164 1.31234 '$$job $$layer -FK' "
+                "1;.canned_text,.nomenclature,.drill=non_plated")
+        check(text)
+        with self.assertRaisesRegex(ValueError, "文字"):
+            check(text.replace("1.31234", "1.64042"))
+        with self.assertRaisesRegex(ValueError, "首尾孔属性无法确认"):
+            self.check("#P 1 1 r201 P 0 0 N\n#L 2 2 2 2 r201 P 0;" + tail)
+        findings = []
+        reg = DrillRegistration.from_profile(_LIMITS, "1", "1", 0, False)
+        with self.assertRaises(ValueError):
+            verify_drl(parse_drl(_DRL.encode()), "f01_", _HEADER + line, "", reg, findings=findings)
+        self.assertTrue(any("首尾孔属性无法确认" in item.message for item in findings))
+
     def test_same_location_must_have_source_and_report_multiplicity(self):
         both = _PADS.replace("2 2", "1 1")
         double = _DRL.replace("X2.000Y2.000", "X1.000Y1.000")

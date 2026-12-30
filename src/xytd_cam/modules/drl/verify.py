@@ -18,6 +18,7 @@ from .measured import measure
 from .basics import DrlFile
 from .registration import (
     AmbiguousPosition, DrillRegistration, DrillRepeat,
+    _ROUND_SYMBOL_RE, _is_zero_length_tail_line, _valid_tail_attrs,
     _PER_INCH, _PER_MM, _axis_ticks, _check_mm_mil, _decimal, _lines, _is_canned_text_dot, _parse_scaled12, _um,
 )
 from .basics import _TEXT_FEATURE, _text_origin, expand_lt_text, paired_text_origins
@@ -34,8 +35,6 @@ __all__ = [
 logger = logging.getLogger(__name__)
 
 _OVAL_RE = re.compile(r"oval([0-9.]+)x([0-9.]+)")
-_ROUND_SYMBOL_RE = re.compile(r"r[0-9.]+")
-_ATTR_SEP_RE = re.compile(r"[,;\s]+")
 _LAYER_VARIABLE = re.compile(r"\$\$layer\b", re.IGNORECASE)
 
 
@@ -103,8 +102,8 @@ def _split_feature_body(body: str):
     return raw, (raw[0] if raw else "")
 
 
-def _feature_structure(body: str, attrs: str, allow_lt_features: bool):
-    """源层预检和展平后核验共用，不读取坐标。"""
+def _feature_structure(body: str, attrs: str, allow_lt_features: bool, *, allow_zero_length_tail: bool = False):
+    """只在源层预检时允许待转换的零长尾孔线。"""
     parts, _ = _split_feature_body(body)
     slot = bool(parts and parts[0] in ("L", "#L"))
     index = 5 if slot else 3
@@ -135,9 +134,10 @@ def _feature_structure(body: str, attrs: str, allow_lt_features: bool):
             _decimal(parts[6], "圆孔角度")
         if parts[7] not in ("N", "Y"):
             raise ValueError("圆孔镜像字段无效。")
-    if tail and (slot or '"' in attrs or "'" in attrs or attrs.casefold().count(".drill_first_last") != 1
-                 or ".drill_first_last=last" not in _ATTR_SEP_RE.split(attrs)):
-        raise ValueError("首尾孔属性无法确认。")
+    if tail:
+        valid = (allow_zero_length_tail and _is_zero_length_tail_line(parts, attrs)) if slot else _valid_tail_attrs(attrs)
+        if not valid:
+            raise ValueError("首尾孔属性无法确认。")
     return parts, slot, raw, tail, None
 
 
@@ -188,12 +188,12 @@ def preflight_drill_features(layer: str, features: str, source_tools: str, *, al
                              findings: list[DrillFinding] | None = None) -> None:
     """清孔前检查图元结构、坐标格式及刀表类型。清孔后再核定实际数量和分刀。"""
     report = DrillReport(findings)
-    _check_feature_rows(layer, features, allow_lt_features, report, xytd=xytd)
+    _check_feature_rows(layer, features, allow_lt_features, report, xytd=xytd, allow_zero_length_tail=True)
     check_source_types(source_tools, report)
     report.finish()
 
 
-def _check_feature_rows(layer, features, allow_lt_features, report, *, xytd=False):
+def _check_feature_rows(layer, features, allow_lt_features, report, *, xytd=False, allow_zero_length_tail=False):
     found = seen_text = False
     try:
         records = _lines(features, layer)
@@ -212,7 +212,9 @@ def _check_feature_rows(layer, features, allow_lt_features, report, *, xytd=Fals
                     seen_text = True
                 else:
                     body, _, attrs = line.partition(";")
-                    parts, slot, *_ = _feature_structure(body, attrs, allow_lt_features)
+                    parts, slot, *_ = _feature_structure(
+                        body, attrs, allow_lt_features, allow_zero_length_tail=allow_zero_length_tail,
+                    )
                     if slot:
                         _is_canned_text_dot(parts, attrs)
                     coords = parts[1:5 if slot else 3]
