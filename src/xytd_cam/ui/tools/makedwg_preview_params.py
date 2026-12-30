@@ -29,6 +29,7 @@ class _LayoutOptions:
     label_height_mm: float = 0.0
     label_gap_mm: float = 0.0
     outline_source: str = "profile"
+    bom_placement: str = "auto"
 
 
 def _layout_field_box(parent: QWidget, label_text: str, field: QWidget, tooltip: str) -> QWidget:
@@ -62,14 +63,32 @@ def _layout_summary_title(preview: MakeDwgLayoutPreview, job: str, step: str, *,
     )
 
 
-def _layout_summary_details(preview):
+_BOM_POSITIONS = {"auto": "自动", "top": "上方", "right": "右侧"}
+
+
+def _layout_summary_details(preview, request=None):
     text = f"预计排版 {preview.width:g} × {preview.height:g} mm"
     if preview.frame_applied:
         text += f"  ·  图框 {preview.frame_outer_width:.1f} × {preview.frame_outer_height:.1f} mm"
+    if request and request.frame_variant == "smt" and preview.resolved_bom_placement:
+        text += f"  ·  BOM {_BOM_POSITIONS[preview.resolved_bom_placement]}"
+        if request.bom and not request.bom.reserve_pct and request.bom_placement == "auto":
+            text += "（自动）"
     return text + "\n" + preview.message
 
 
 class _MakedwgPreviewParams:
+    def _add_bom_position(self, card, tools, request):
+        label = QLabel("BOM 位置", card)
+        label.setProperty("role", "secondary")
+        tools.addWidget(label)
+        choices = tuple((label, key) for key, label in _BOM_POSITIONS.items())
+        self.bom_placement = SegmentedControl(choices, card)
+        self.bom_placement.setCurrentData(request.bom_placement, animate=False)
+        self.bom_placement.changed.connect(self._on_param_changed)
+        tools.addWidget(self.bom_placement)
+        tools.addSpacing(SPACING.md - tools.spacing())
+
     def _build_params_card(self, request: MakeDwgRequest) -> QFrame:
         card = QFrame(self)
         card.setProperty("card", True)
@@ -151,30 +170,39 @@ class _MakedwgPreviewParams:
         self.fill_ratio_spin.setEnabled(self._frame_ratio_enabled)
         row.addWidget(_layout_field_box(card, "图框填充率", self.fill_ratio_spin, ratio_tip), 1)
         outer.addLayout(row)
+        outer.addLayout(self._build_layout_tools(card, request, mirror_label))
+        return card
+
+    def _build_layout_tools(self, card, request, mirror_label):
         tools = QHBoxLayout()
         tools.setSpacing(6)
         legend = _ElidedStatusLabel("加深底色表示底层，虚线表示外形参考 · 滚轮缩放画布、双击复位", card)
         legend.setProperty("role", "muted")
         legend.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         tools.addWidget(legend, 1)
+        self.bom_placement = None
+        if self._variant == "smt" and request.bom is not None and not request.bom.reserve_pct:
+            self._add_bom_position(card, tools, request)
         if self._variant == "dwg":
             tools.addWidget(mirror_label)
             tools.addWidget(self.mirror)
             tools.addSpacing(SPACING.md - tools.spacing())
         self.reset_btn = QPushButton("恢复自动排版", card)
-        self.reset_btn.setToolTip("仅重置行列间距、列数和旋转角度")
+        self.reset_btn.setToolTip("重置行列间距、列数、旋转角度和 BOM 位置" if self.bom_placement
+                                  else "仅重置行列间距、列数和旋转角度")
         self.reset_btn.clicked.connect(self._reset_layout)
         self.reset_btn.setProperty("variant", "ghost")
         self.reset_btn.setAutoDefault(False)
         self.reset_btn.setCursor(QCursor(Qt.PointingHandCursor))
         tools.addWidget(self.reset_btn)
-        outer.addLayout(tools)
-        return card
+        return tools
 
     def _reset_layout(self):
         for spin in (self.col_gap_spin, self.row_gap_spin, self.max_cols_spin):
             spin.setValue(0)
         self.rotation_combo.setCurrentIndex(0)
+        if self.bom_placement:
+            self.bom_placement.setCurrentData("auto")
 
     def layout_options(self):
         clip = self.clip_toggle is not None and self.clip_toggle.is_checked()
@@ -183,7 +211,8 @@ class _MakedwgPreviewParams:
                               self.editor.toggle.is_checked() if self.editor else True,
                               self.editor.height_spin.value() if self.editor else 0.0,
                               self.editor.gap_spin.value() if self.editor else 0.0,
-                              getattr(self._base_request, "outline_source", "profile"))
+                              getattr(self._base_request, "outline_source", "profile"),
+                              self.bom_placement.currentData() if self.bom_placement else self._base_request.bom_placement)
 
     def _build_request(self):
         request = replace(self._base_request, **asdict(self.layout_options()))

@@ -164,7 +164,7 @@ class FrameGeometryTests(unittest.TestCase):
             coordinates = dict(entities[start:start + 8])
             self.assertEqual(tuple(float(coordinates[key]) for key in ("10", "20", "11", "21")), segment)
 
-    def test_smt_clear_box_uses_left_half_and_rejects_invalid_variant(self):
+    def test_smt_clear_box_reserves_note_column_and_rejects_invalid_variant(self):
         dwg_box = frame.clear_box("dwg")
         smt_box = frame.clear_box("smt")
         self.assertEqual(dwg_box, (36, 170, 1153, 692))
@@ -172,12 +172,12 @@ class FrameGeometryTests(unittest.TestCase):
         self.assertAlmostEqual(frame.CLEAR_BOX_ASPECT, 1117 / 582)
         self.assertAlmostEqual(smt_box[0], dwg_box[0])
         self.assertAlmostEqual(smt_box[1], dwg_box[1])
-        self.assertAlmostEqual(smt_box[2], (dwg_box[0] + dwg_box[2]) / 2.0)
+        self.assertAlmostEqual(smt_box[2], 837.0)
         self.assertEqual(smt_box[3], 752)
-        self.assertAlmostEqual(frame.clear_box_aspect("smt"), frame.CLEAR_BOX_ASPECT / 2.0)
+        self.assertAlmostEqual(frame.clear_box_aspect("smt"), 801 / 582)
         smt_place = frame.compute_frame_placement((0, 0, 500, 100), variant="smt")
         dwg_place = frame.compute_frame_placement((0, 0, 500, 100), variant="dwg")
-        self.assertAlmostEqual(smt_place.scale, dwg_place.scale * 2.0, places=9)
+        self.assertAlmostEqual(smt_place.scale, dwg_place.scale * 1117 / 801, places=9)
         with self.assertRaisesRegex(ValueError, "图框类型"):
             frame.clear_box("unknown")
 

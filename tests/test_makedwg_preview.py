@@ -3,6 +3,7 @@
 import os
 import unittest
 from dataclasses import replace
+from pathlib import Path
 from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -13,6 +14,84 @@ from PyQt5.QtGui import QImage, QMouseEvent, QWheelEvent
 from xytd_cam.ui.tools import makedwg_preview
 from xytd_cam.contracts import MakeDwgLayoutPreview, MakeDwgPreviewCell
 from xytd_cam.ui.widgets.window_utils import ensure_qt_app
+from xytd_cam.contracts import MakeDwgRequest, SmtBom
+from xytd_cam.ui.tools.makedwg_smt_window import MakeDwgSmtWindow
+from xytd_cam.ui.previews.preview import _PreviewMockService
+from tests.temp_paths import temp_dir
+
+
+class SmtPositionTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = ensure_qt_app()
+
+    def setUp(self):
+        self.tmp = temp_dir()
+        self.addCleanup(self.tmp.cleanup)
+        env = patch.dict(os.environ, {
+            "XYTD_EXPORT_STATE_PATH": str(Path(self.tmp.name) / "export.json"),
+            "XYTD_THEME_PREFS_PATH": str(Path(self.tmp.name) / "prefs.json"),
+        })
+        env.start()
+        self.addCleanup(env.stop)
+        self.bom = SmtBom(rows=(("位号", "规格"), ("J1", "连接器")))
+
+    def dialog(self, bom):
+        def preview(request):
+            position = request.bom_placement
+            if position == "auto":
+                position = "right" if bom and not bom.reserve_pct else ("top" if bom else "")
+            return MakeDwgLayoutPreview(ok=True, resolved_bom_placement=position)
+
+        request = MakeDwgRequest("job", "edit", ("gw-gtp",), frame_variant="smt", bom=bom)
+        dialog = makedwg_preview.MakeDwgLayoutPreviewDialog(
+            None, preview=preview(request), request=request, preview_fn=preview,
+        )
+        self.addCleanup(dialog.close)
+        return dialog
+
+    def test_smt_position_only_for_excel_and_debounced_reset(self):
+        self.assertIsNone(self.dialog(None).bom_placement)
+        self.assertIsNone(self.dialog(SmtBom(reserve_pct=40)).bom_placement)
+        dialog = self.dialog(self.bom)
+        self.assertIn("BOM 右侧（自动）", dialog.details_label.text())
+        for position, text in (("top", "BOM 上方"), ("right", "BOM 右侧"), ("auto", "BOM 右侧（自动）")):
+            if position == "auto":
+                dialog.reset_btn.click()
+            else:
+                dialog.bom_placement.setCurrentData(position)
+            self.assertTrue(dialog._preview_timer.isActive())
+            dialog._refresh_preview()
+            self.assertTrue(dialog.wait_for_idle())
+            self.assertEqual(dialog.preview_request.bom_placement, position)
+            self.assertIn(text, dialog.details_label.text())
+            self.assertEqual("（自动）" in dialog.details_label.text(), position == "auto")
+
+    def test_smt_resume_locks_auto_export_to_generated_position(self):
+        class Service(_PreviewMockService):
+            def run(self, request):
+                return replace(super().run(request), resolved_bom_placement="right")
+
+        service = Service(frame_variant="smt")
+        progress = {}
+        win = MakeDwgSmtWindow(service, progress=progress)
+        self.addCleanup(win.close)
+        win._select_all_visible()
+        win._apply_bom(self.bom)
+        self.assertIn("BOM 自动", win.layout_summary.text())
+        win._on_confirm()
+        self.assertTrue(win.wait_for_idle())
+        self.assertEqual(win._resolved_bom_placement, "right")
+        win.close()
+        resumed = MakeDwgSmtWindow(service, progress=progress)
+        self.addCleanup(resumed.close)
+        self.assertEqual(resumed._generated_options.bom_placement, "auto")
+        resumed.dir_card.path_input.setText(self.tmp.name)
+        with patch.object(service, "export_dwg", wraps=service.export_dwg) as export:
+            resumed._on_export_dwg()
+            self.assertTrue(resumed.wait_for_idle())
+            self.assertEqual(export.call_args.args[0].bom_placement, "right")
+        self.assertNotIn("BOM", resumed.layout_summary.text())
 
 
 class MakeDwgPreviewTests(unittest.TestCase):

@@ -11,7 +11,7 @@ from typing import Iterator, Optional, Sequence, Tuple
 
 from xytd_cam.contracts import MakeDwgFrameConfig, SmtBom
 
-from .smt_bom import plan_table, TablePlan
+from .smt_bom import plan_table, TableLayoutError, TablePlan
 
 
 _LABEL_LAYER = "XYTD_DWG_LABEL"
@@ -122,7 +122,7 @@ _SMT_CAUTION_NOTE = (
     "2.电容替代关系是以25V替代10V，高V可以代替低V，但低不能代替高",
     "3.电阻替代关系是以精度高的可替换精度低的，如：以±1%替代±5%的电阻",
 )
-_SMT_NOTE_X = (625.0, 1150.0)
+_SMT_NOTE_X = (853.0, 1148.0)
 _SMT_CAUTION_BOX = (_LEFT, _BOTTOM, 500.0, 162.0)
 
 _CLEAR_INSET = 8.0
@@ -143,18 +143,19 @@ def validate_frame_variant(variant: str) -> str:
 
 
 def clear_box(variant: str = "dwg", table: Optional[TablePlan] = None) -> Bounds:
-    """单体图避开顶端工艺文字，贴片图在表格下方左半区排版。"""
+    """单体图避开顶端工艺文字，贴片图避开表格和工艺说明。"""
     validate_frame_variant(variant)
     left, bottom, right, top = CLEAR_BOX_BASE
     if variant == "smt":
-        if table:
-            top = table.bottom - 12
-        return (left, bottom, (left + right) / 2.0, top)
+        if table and table.placement == "right":
+            return (left, bottom, table.left - 16, top)
+        return (left, bottom, _SMT_NOTE_X[0] - 16, table.bottom - 12 if table else top)
     return (left, bottom, right, min(top, _DWG_NOTE_BOTTOM - _CLEAR_INSET))
 
 
-def clear_box_aspect(variant: str = "dwg", bom: Optional[SmtBom] = None) -> float:
-    box = clear_box(variant, plan_table(bom, CLEAR_BOX_BASE) if bom and variant == "smt" else None)
+def clear_box_aspect(variant: str = "dwg", bom: Optional[SmtBom] = None,
+                     bom_placement: str = "top") -> float:
+    box = clear_box(variant, plan_table(bom, CLEAR_BOX_BASE, bom_placement) if bom and variant == "smt" else None)
     return (box[2] - box[0]) / (box[3] - box[1])
 
 
@@ -165,11 +166,11 @@ _A4_AXIS_RATIO = (A4_FRAME_WIDTH / _OUTER[2]) / (A4_FRAME_HEIGHT / _OUTER[3])
 DWG_PRINT_CLEAR_WIDTH = (clear_box()[2] - clear_box()[0]) * A4_FRAME_WIDTH / _OUTER[2]
 
 
-def layout_aspect(variant: str, bom: Optional[SmtBom], framed: bool) -> float:
-    """带框按纸面净空试排，贴片图先扣除 BOM 和右半区说明。无框保留原比例。"""
+def layout_aspect(variant: str, bom: Optional[SmtBom], framed: bool, bom_placement: str = "top") -> float:
+    """带框按纸面净空试排，贴片图先扣除 BOM 和右栏说明。无框保留原比例。"""
     if framed:
-        return clear_box_aspect(variant, bom) * _A4_AXIS_RATIO
-    return clear_box_aspect(variant, bom) if variant == "smt" else CLEAR_BOX_ASPECT
+        return clear_box_aspect(variant, bom, bom_placement) * _A4_AXIS_RATIO
+    return clear_box_aspect(variant, bom, bom_placement) if variant == "smt" else CLEAR_BOX_ASPECT
 
 
 @dataclass(frozen=True)
@@ -189,16 +190,38 @@ class FramePlacement:
         return min(self.scale_x, self.scale_y)
 
 
+def choose_smt_placement(bom, bom_placement, evaluate) -> FramePlacement:
+    """按实际纸面图形大小选择，同等缩放时优先保留更大的表格字高。"""
+    if bom_placement not in ("top", "right", "auto"):
+        raise ValueError("不支持的 BOM 位置。")
+    if not bom or bom.reserve_pct:
+        return evaluate("top")
+    if bom_placement != "auto":
+        return evaluate(bom_placement)
+    candidates = []
+    for side in ("top", "right"):
+        try:
+            candidates.append(evaluate(side))
+        except TableLayoutError:
+            continue
+    if not candidates:
+        raise ValueError("BOM 排版过高，无法在一页内清晰显示，请缩小选区或分表。")
+    candidates.sort(key=lambda item: item.scale)
+    if len(candidates) == 2 and candidates[1].scale < 1.02 * candidates[0].scale:
+        return max(candidates, key=lambda item: item.table.height)
+    return candidates[0]
+
+
 def compute_frame_placement(
     content_bounds: Bounds, *, max_fill_ratio: float = DEFAULT_FILL_RATIO, min_scale: float = 0.01,
-    variant: str = "dwg", bom: Optional[SmtBom] = None,
+    variant: str = "dwg", bom: Optional[SmtBom] = None, bom_placement: str = "top",
 ) -> FramePlacement:
     x0, y0, x1, y1 = content_bounds
     if not all(map(math.isfinite, content_bounds)) or x1 < x0 or y1 < y0:
         raise ValueError("单体图内容边界无效。")
     if not 0 < max_fill_ratio <= 1 or not math.isfinite(min_scale) or min_scale <= 0:
         raise ValueError("图框填充率或最小缩放系数无效。")
-    table = plan_table(bom, CLEAR_BOX_BASE) if variant == "smt" and bom else None
+    table = plan_table(bom, CLEAR_BOX_BASE, bom_placement) if variant == "smt" and bom else None
     left, bottom, right, top = clear_box(variant, table)
     sx = max(min_scale, (x1 - x0) / ((right - left) * max_fill_ratio))
     sy = max(min_scale, (y1 - y0) / ((top - bottom) * max_fill_ratio))
@@ -355,6 +378,7 @@ class _TextCell:
     height: float
     layer: str = _TEXT
     left_align: bool = False
+    vertical_inset: float = 4.0
 
 
 def _text_row(values: Sequence[str], xs: Sequence[float], top: float, bottom: float,
@@ -383,16 +407,23 @@ def _stacked_rows(values: Sequence[str], box: Bounds, height: float,
 def _smt_right_notes(table: Optional[TablePlan]) -> Iterator[_TextCell]:
     """与产品区垂直居中。行高按最长说明的宋体字宽限定，表格变高时只收紧行距。"""
     _, bottom, _, top = clear_box("smt", table)
-    row_height = 25.0
+    left, right = _SMT_NOTE_X
+    if table and table.placement == "right":
+        top = table.bottom - 12
+        left = table.left
+    # 宋体 GDI 全字高约为 DXF 大写字高的 1.5 倍。
+    row_height = 15.0
+    line_box = 1.5 * row_height
     rows = len(_SMT_ASSEMBLY_NOTE) + len(_SMT_SOURCE_NOTE)
     # 两组说明之间留三倍行距。
     spaces = rows - 2 + 3
-    gap = min(12.0, (top - bottom - rows * row_height) / spaces)
-    y = (top + bottom + rows * row_height + spaces * gap) / 2
-    left, right = _SMT_NOTE_X
+    gap = min(12.0, (top - bottom - rows * line_box) / spaces)
+    y = (top + bottom + rows * line_box + spaces * gap) / 2
     for values in (_SMT_ASSEMBLY_NOTE, _SMT_SOURCE_NOTE):
-        yield from _stacked_rows(values, (left, bottom, right, y), row_height, gap=gap)
-        y -= len(values) * (row_height + gap) + 2 * gap
+        for value in values:
+            yield _TextCell(value, (left, y - line_box, right, y), row_height, _NOTE, left_align=True, vertical_inset=0)
+            y -= line_box + gap
+        y -= 2 * gap
 
 
 def _labels(job: str, config: MakeDwgFrameConfig, date_text: str, *, variant: str = "dwg",
@@ -509,7 +540,10 @@ def _native_entities(job: str, config: MakeDwgFrameConfig, placement: FramePlace
             x0, y0, x1, y1 = cell.box
             value = "".join(ch if ord(ch) >= 32 else " " for ch in cell.value)
             w_ratio, h_ratio = measure(value)
-            height = min(cell.height, (y1 - y0 - 4) / h_ratio)
+            inset = cell.vertical_inset
+            if cell.layer == _BOM_TEXT:
+                inset = min(2., max(.1, y1 - y0 - 1.35 * cell.height))
+            height = min(cell.height, (y1 - y0 - inset) / h_ratio)
             width_factor = min(1.0, (x1 - x0 - 6) / (w_ratio * height * 1.03)) if w_ratio else 1.0
             x, y = _placed_point((x0 + 3 if cell.left_align else (x0 + x1) / 2, (y0 + y1) / 2), placement)
             x, y = round(x, 9), round(y, 9)

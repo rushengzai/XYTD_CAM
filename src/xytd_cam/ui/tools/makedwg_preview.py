@@ -352,7 +352,7 @@ class MakeDwgLayoutPreviewDialog(_MakedwgPreviewParams, BaseToolDialog):
         else:
             root.addWidget(self.canvas, 1)
 
-        self.details_label = QLabel(_layout_summary_details(preview), self)
+        self.details_label = QLabel(_layout_summary_details(preview, request), self)
         self.details_label.setProperty("role", "secondary")
         self.details_label.setWordWrap(True)
         root.addWidget(self.details_label)
@@ -407,7 +407,7 @@ class MakeDwgLayoutPreviewDialog(_MakedwgPreviewParams, BaseToolDialog):
         self.set_busy_controls(
             busy,
             self.col_gap_spin, self.row_gap_spin, self.max_cols_spin, self.rotation_combo,
-            self.clip_toggle, self.mirror, self.reset_btn, self.btn_ok, self.btn_cancel,
+            self.clip_toggle, self.mirror, self.bom_placement, self.reset_btn, self.btn_ok, self.btn_cancel,
         )
         self.fill_ratio_spin.setEnabled(not busy and self._frame_ratio_enabled)
         if self.editor:
@@ -469,7 +469,7 @@ class MakeDwgLayoutPreviewDialog(_MakedwgPreviewParams, BaseToolDialog):
                 _layout_summary_title(result, request.job, request.step, variant=self._variant)
             )
             self.summary_label.setToolTip(self.summary_label.text())
-            self.details_label.setText(_layout_summary_details(result))
+            self.details_label.setText(_layout_summary_details(result, request))
             self.status_label.setText("预览已更新")
             if close_after:
                 self.accept()

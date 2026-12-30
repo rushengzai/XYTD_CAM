@@ -126,6 +126,11 @@ class MakeDwgRequest:
     label_height_mm: float = 0.0
     label_gap_mm: float = 0.0
     outline_source: str = "profile"
+    bom_placement: str = "auto"
+
+    def __post_init__(self):
+        if self.bom_placement not in ("auto", "top", "right"):
+            raise ValueError("BOM 位置必须为 auto、top 或 right。")
 
 
 @dataclass(frozen=True)
@@ -143,6 +148,7 @@ class MakeDwgResult:
     units: Tuple[MakeDwgUnit, ...] = ()
     labels: Tuple[MakeDwgLabel, ...] = ()
     output_layers: Tuple[str, ...] = ()
+    resolved_bom_placement: str = ""
 
 
 @dataclass(frozen=True)
@@ -181,6 +187,7 @@ class MakeDwgLayoutPreview:
     bom_text: Tuple[Tuple[float, float, float, float, str], ...] = ()
     units: Tuple[MakeDwgUnit, ...] = ()
     labels: Tuple[MakeDwgLabel, ...] = ()
+    resolved_bom_placement: str = ""
 
 
 @dataclass(frozen=True)
@@ -200,6 +207,11 @@ class MakeDwgExportRequest:
     bom: Optional[SmtBom] = None
     labels: Tuple[MakeDwgLabel, ...] = ()
     output_layers: Tuple[str, ...] = ()
+    bom_placement: str = "auto"
+
+    def __post_init__(self):
+        if self.bom_placement not in ("auto", "top", "right"):
+            raise ValueError("BOM 位置必须为 auto、top 或 right。")
 
 
 @dataclass(frozen=True)

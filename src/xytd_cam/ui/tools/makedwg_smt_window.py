@@ -9,8 +9,8 @@ from typing import Any, Dict, List, Optional, Tuple
 from PyQt5.QtCore import Qt
 from PyQt5.QtWidgets import QComboBox, QFileDialog, QFrame, QHBoxLayout, QLabel, QPushButton, QSizePolicy, QVBoxLayout, QWidget
 
-from xytd_cam.modules.makedwg.layout import filter_smt_layers, smt_output_layers
-from xytd_cam.modules.makedwg.smt_bom import read_bom_file
+from xytd_cam.modules.makedwg.layout import CLEAR_BOX_BASE, filter_smt_layers, smt_output_layers
+from xytd_cam.modules.makedwg.smt_bom import TableLayoutError, plan_table, read_bom_file
 
 from ..widgets.base_dialog import SegmentedControl, _ElidedStatusLabel
 from xytd_cam.contracts import LayerMeta, MakeDwgContext, SmtBom
@@ -216,7 +216,17 @@ class MakeDwgSmtWindow(MakeDwgWindow):
     def _apply_bom(self, bom):
         if self._busy or self._blocked or self._bom == bom:
             return
+        message = "BOM 已更新，请预览并生成贴片图" if bom else "已移除 BOM，请重新生成"
+        if bom and not bom.reserve_pct and self._options.bom_placement != "auto":
+            # 上一张表的偏好可能使新表无法打开预览，导入时恢复为自动，便于重新选择。
+            try:
+                plan_table(bom, CLEAR_BOX_BASE, self._options.bom_placement)
+            except TableLayoutError:
+                self._options = replace(self._options, bom_placement="auto")
+                message = "原 BOM 位置放不下新表，已切换为自动，请预览确认"
         self._bom = bom
+        self._resolved_bom_placement = ""
+        self._update_layout_summary()
         if bom:
             self._frame_config = replace(self._frame_config, enabled=True)
             self.frame_toggle.set_checked(True)
@@ -230,7 +240,7 @@ class MakeDwgSmtWindow(MakeDwgWindow):
         self._save_progress()
         self._sync_stage_ui()
         self.btn_restart.setVisible(bool(self._selected or bom))
-        self._set_status("BOM 已更新，请预览并生成贴片图" if bom else "已移除 BOM，请重新生成")
+        self._set_status(message)
 
     def _browse_bom(self):
         if self._busy or self._blocked:

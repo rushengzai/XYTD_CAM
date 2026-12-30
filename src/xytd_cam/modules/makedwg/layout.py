@@ -21,7 +21,7 @@ from .frame_geometry import (
     _BOM_LINE, _BOM_TEXT, Bounds,
     build_reference_frame_segments, clear_box,
     CLEAR_BOX_ASPECT, clear_box_aspect, CLEAR_BOX_BASE, compute_dim_scale,
-    compute_frame_placement,
+    choose_smt_placement, compute_frame_placement,
     DEFAULT_FILL_RATIO, DEFAULT_FRAME_CONFIG, _DIM_STYLE,
     DIM_PAPER_ARROW_SIZE, DIM_PAPER_TEXT_HEIGHT, layout_aspect, DWG_PRINT_CLEAR_WIDTH,
     FILL_RATIO_MAX, FILL_RATIO_MIN, FramePlacement, _LABEL_LAYER,
@@ -146,6 +146,8 @@ def load_makedwg_layout_defaults(variant: str) -> Dict[str, object]:
                 values[key] = value
         if type(raw.get("show_labels")) is bool:
             values["show_labels"] = raw["show_labels"]
+    if variant == "smt" and raw.get("bom_placement") in ("auto", "top", "right"):
+        values["bom_placement"] = raw["bom_placement"]
     cols = raw.get("max_cols")
     if type(cols) is int and 0 <= cols <= LAYOUT_COLS_MAX:
         values["max_cols"] = cols
@@ -157,6 +159,8 @@ def save_makedwg_layout_defaults(request: MakeDwgRequest, *, save_ratio: bool) -
     changes = {f"makedwg_layout_{variant}": {
         "col_gap_mm": request.col_gap_mm, "row_gap_mm": request.row_gap_mm, "max_cols": request.max_cols,
     }}
+    if variant == "smt":
+        changes["makedwg_layout_smt"]["bom_placement"] = request.bom_placement
     if variant == "dwg" and request.rules is not None:
         changes["makedwg_layout_dwg"].update(show_labels=request.show_labels,
                                              label_height_mm=request.label_height_mm,
@@ -610,6 +614,22 @@ def relabel(units, labels):
     return tuple(replace(label, text=unit.title) for unit, label in zip(units, labels))
 
 
+def smt_plan(groups, sizes, bom, preference, ratio, options, target=CLEAR_BOX_ASPECT):
+    """每个候选位置都重新试排单元，按实际占用范围比较纸面比例。"""
+    plans = {}
+
+    def evaluate(side):
+        aspect = layout_aspect("smt", bom, True, side) if target == CLEAR_BOX_ASPECT else target
+        plan = plans[side] = _adaptive_plan(groups, sizes, aspect, a4=True, **options)
+        width = max(x + sizes[layer.name][0] for layer, x, _ in plan)
+        depth = max(-y + sizes[layer.name][1] for layer, _, y in plan)
+        return compute_frame_placement((0, 0, width, depth), max_fill_ratio=ratio,
+                                       variant="smt", bom=bom, bom_placement=side)
+
+    placement = choose_smt_placement(bom, preference, evaluate)
+    return plans[placement.table.placement], placement.table.placement
+
+
 def build_layout_preview(
     layers: Sequence[LayerMeta], sizes: Mapping[str, Tuple[float, float]], *,
     col_gap_mm: Optional[float] = None, row_gap_mm: Optional[float] = None, max_cols: int = 0,
@@ -617,13 +637,13 @@ def build_layout_preview(
     target_aspect: float = CLEAR_BOX_ASPECT,
     outline_offsets: Optional[Mapping[str, Tuple[float, float]]] = None,
     add_frame: bool = False, frame_config: Optional[MakeDwgFrameConfig] = None,
-    variant: str = "dwg", bom: Optional[SmtBom] = None, units=(), request=None,
+    variant: str = "dwg", bom: Optional[SmtBom] = None, units=(), request=None, bom_placement="auto",
 ) -> MakeDwgLayoutPreview:
     """按当前排板规则生成只读预览：单元左上角归一化到 (0, 0)，单位毫米。"""
     validate_frame_variant(variant)
     framed = add_frame and (frame_config is None or frame_config.enabled)
     ratio = frame_config.max_fill_ratio if frame_config else DEFAULT_FILL_RATIO
-    aspect = layout_aspect(variant, bom, framed) if target_aspect == CLEAR_BOX_ASPECT else target_aspect
+    aspect = layout_aspect(variant, None, framed) if target_aspect == CLEAR_BOX_ASPECT else target_aspect
     if not math.isfinite(aspect) or aspect <= 0:
         raise ValueError("排布目标宽高比必须为有限正数。")
     display_names = {}
@@ -692,8 +712,10 @@ def build_layout_preview(
             groups = group_layers_for_makedwg(layers)
             titles = {layer.name: title for _, title, members in groups for layer in members}
     options = dict(col_gap_mm=col_gap_mm, row_gap_mm=row_gap_mm, max_cols=max_cols)
-    labels = ()
-    if units:
+    labels, resolved = (), ""
+    if variant == "smt" and framed and bom and groups:
+        plan, resolved = smt_plan(groups, sizes, bom, bom_placement, ratio, options, target_aspect)
+    elif units:
         plan, labels = drawing_plan(units, {l.name: l for l in layers}, sizes, request, aspect,
                                     a4_ratio=ratio if framed else None, **options)
         labels = tuple(replace(label, y=-label.y) for label in labels)
@@ -729,7 +751,7 @@ def build_layout_preview(
     if framed:
         # 预览、参考框和 DXF 共用净空区宽高计算，预览再换算到向下坐标系。
         placement = compute_frame_placement((0.0, 0.0, max_right, max_bottom), max_fill_ratio=ratio,
-                                            variant=variant, bom=bom)
+                                            variant=variant, bom=bom, bom_placement=resolved or "top")
         outer = placement.outer_bounds
         frame = dict(
             frame_applied=True,
@@ -744,6 +766,7 @@ def build_layout_preview(
         if placement.table:
             ox, oy = placement.origin_x, max_bottom - placement.origin_y
             sx, sy = placement.scale_x, placement.scale_y
+            frame["resolved_bom_placement"] = resolved
             frame["bom_text"] = tuple((ox + a*sx, oy - d*sy, (c-a)*sx, (d-b)*sy, text)
                                       for a, b, c, d, text in placement.table.text)
     return MakeDwgLayoutPreview(
