@@ -4,7 +4,7 @@
 
 ## 1. 功能定位与核心规则
 
-1. **适用对象**：默认面向 `set` Step，在板四角自动生成 4 组 **SMT 定位孔 + 光学 MARK 点**（可选附带 `SMT` / `M` 字符标注）。
+1. **适用对象**：默认面向 `set` Step，在板四角自动生成 4 组 **SMT 定位孔 + 光学 MARK 点**，默认向 `t` / `b` 层写入 `SMT` / `M` 字符标注，并可开启在 `gko` 层按板框 Profile 四边绘制 `r1` 外形框（默认开启）。
 2. **精确坐标生成**：不依赖板外预先放置图形；直接读取当前 Step 的 `PROF_LIMITS`（毫米）按四角精确计算中心坐标，消除人工拖拽误差。
 3. **内置标准符号**：全部采用 Genesis 标准内置圆盘与圆环符号（`r...` / `donut_r...`），图形与 `mb` 模板 100% 等效，且不依赖 `mb` 私有符号库（`mjk`、`mk-1`）。
 4. **工艺边方向**：
@@ -25,13 +25,14 @@
 
 > 重要：在 `COM units,type=mm` 模式下，Genesis `add_pad` 符号数字单位为 **µm（1/1000 mm）**，不可直接复用 `mb` 英制文件（`UNITS=INCH`）中的 mil 符号名（否则会缩小 25.4 倍）。
 
-| 角色 (`role`) | 匹配层名 | SMT 孔 Symbol | MARK 点 Symbol | 字符标注 (`t`/`b`) |
-| :--- | :--- | :--- | :--- | :--- |
-| `drill` | `f01`（无则首个 `drill` 层） | `r2000`（Ø2.0 mm） | 无 | 无 |
-| `copper` | `t`、`b`（严格不回退 `gtl`/`gbl`） | `donut_r3200x2900`（Ø3.2/2.9 mm 环） | `donut_r2000x1000`（Ø2.0/1.0 mm 环） | 可选：`SMT` + `M` |
-| `solder_mask` | `ct`、`cb` | `r2500`（Ø2.5 mm） | `r1500`（Ø1.5 mm） | 无 |
-| `emi` | `ym-1`、`ym-2` | `r2500`（Ø2.5 mm） | `r2500`（Ø2.5 mm） | 无 |
-| `outline` | `gko`、`mk` | `r2000`（Ø2.0 mm） | `r1000`（Ø1.0 mm） | 无 |
+| 角色 (`role`) | 匹配层名 | SMT 孔 Symbol | MARK 点 Symbol | 字符标注 (`t`/`b`) | 外形框 (`gko`) |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `drill` | `f01`（无则首个 `drill` 层） | `r2000`（Ø2.0 mm） | 无 | 无 | 无 |
+| `copper` | `t`、`b`（严格不回退 `gtl`/`gbl`） | `donut_r3200x2900`（Ø3.2/2.9 mm 环） | `donut_r2000x1000`（Ø2.0/1.0 mm 环） | 默认写入：`SMT` + `M` | 无 |
+| `solder_mask` | `ct`、`cb` | `r2500`（Ø2.5 mm） | `r1500`（Ø1.5 mm） | 无 | 无 |
+| `emi` | `ym-1`、`ym-2` | `r2500`（Ø2.5 mm） | `r2500`（Ø2.5 mm） | 无 | 无 |
+| `outline` | `gko` | `r2000`（Ø2.0 mm） | `r1000`（Ø1.0 mm） | 无 | 可选（默认开启）：4 条 `r1` 直线 |
+| `outline` | `mk` | `r2000`（Ø2.0 mm） | `r1000`（Ø1.0 mm） | 无 | 无 |
 
 ## 3. 坐标与字符排布规则（毫米）
 
@@ -82,10 +83,12 @@
    - `cur_atr_reset`
    - 对 4 个角点写入 SMT 孔：`add_pad,attributes=no,x=...,y=...,symbol=<smt_symbol>,polarity=positive,angle=0,mirror=no,nx=1,ny=1,dx=0,dy=0,xscale=1,yscale=1`
    - 若 `target.mark_symbol` 非空，对 4 个角点写入 MARK 点（同 `add_pad`）
-   - 若 `request.include_labels` 且 `target.add_labels` 为 `True`，对 4 个角点分别写入 `SMT` 与 `M`（`add_text,attributes=no,type=string,x=...,y=...,text=...,x_size=...,y_size=...,w_factor=...,polarity=positive,angle=...,mirror=no,fontname=simple,ver=1`）
+   - 若 `request.include_labels`（UI 默认固定为 `True`）且 `target.add_labels` 为 `True`，对 4 个角点分别写入 `SMT` 与 `M`（`add_text,attributes=no,type=string,x=...,y=...,text=...,x_size=...,y_size=...,w_factor=...,polarity=positive,angle=...,mirror=no,fontname=simple,ver=1`）
+   - 若 `request.add_gko_frame`（UI 开关默认开启）且 `target.add_frame` 为 `True`（仅 `gko` 层），沿 `PROF_LIMITS` 四边 `(xmin, ymin) -> (xmax, ymin) -> (xmax, ymax) -> (xmin, ymax) -> (xmin, ymin)` 依次写入 4 条直线：`add_line,attributes=no,xs=...,ys=...,xe=...,ye=...,symbol=r1,polarity=positive`（公制 `units=mm` 下 `r1` = 0.001 mm；缺失 `gko` 层时自动跳过，不建层）
    - 退出该层的隔离范围时取消影响层。
-4. [执行服务](../src/xytd_cam/modules/add_mark_smt.py)在每次 `add_pad`、`add_text` 前核对活动料号和 Step。收尾时确认原页后复位属性，恢复编辑器状态和原单位并回读。核页失败后停止后续写入与原状态恢复，即使切回同名页也不继续本次操作。中途写入或收尾失败时，返回已收到成功回复的层名与图元数。现场可能已有部分写入，应先核对再决定如何处理。
+4. [执行服务](../src/xytd_cam/modules/add_mark_smt.py)在每次 `add_pad`、`add_text`、`add_line` 前核对活动料号和 Step。收尾时确认原页后复位属性，恢复编辑器状态和原单位并回读。核页失败后停止后续写入与原状态恢复，即使切回同名页也不继续本次操作。中途写入或收尾失败时，返回已收到成功回复的层名与图元数。现场可能已有部分写入，应先核对再决定如何处理。
 
 ## 5. 验证范围
 
-2026-12-28，[后端模拟测试](../tests/test_add_mark_smt.py)覆盖层型冲突、缺层回退、打开 Step 时目标变化、两种工艺边四角与右下角防呆、单位切换和恢复失败、写入中切页及部分写入。[离屏窗口测试](../tests/smoke_cam_tools.py)覆盖手选 Step、刷新失败后禁止提交和非连片确认重置。真实 Genesis 工单上的写入与中断恢复仍待验证。
+- 2026-12-31，[后端模拟测试](../tests/test_add_mark_smt.py)与[离屏窗口测试](../tests/smoke_cam_tools.py)覆盖层型冲突、缺层回退、打开 Step 时目标变化、两种工艺边四角与右下角防呆、`gko` 层四边 `r1` 外形框（开启/关闭/缺 `gko`/大小写/切页保护）、默认 `t/b` 字符标注、手选 Step、刷新失败后禁止提交和非连片确认重置，全量 `scripts/check_release.py`（含 42 组 `ui_layout` 巡检）通过。
+- 2026-12-31，在断网隔离测试机 `XYTD-AUTO-W10` 的 Genesis E105（脱敏工单样本 `2s43791a0.tgz`，`set` Step，`240 × 125 mm`）完成三场景源码实机验收：默认开启加框（`gko` 实增 4 条公制 `r1` 正极性直线精确匹配 `PROF_LIMITS` + 8 个焊盘、`mk` 0 条直线、`t/b` 默认各 8 个字符）、关闭加框（`gko` 0 条直线 + 8 个焊盘、`t` 仍写 8 个字符）、缺失 `gko` 层开启加框（自动跳过 `gko` 且未新建层，其余层正常写入），执行后原 `Inch` 单位自动还原。中断恢复实机场景仍以模拟测试覆盖为主。

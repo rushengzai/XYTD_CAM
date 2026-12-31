@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Optional
 from xytd_cam.contracts import (
     AddMarkSmtContext, AddMarkSmtRequest, AddMarkSmtResult, AlignFrameContext, AlignFrameLine,
@@ -116,7 +117,7 @@ class _PreviewAddMarkSmtService:
             MarkSmtLayerTarget("solder_mask", "cb", True, "r2500", "r1500", False),
             MarkSmtLayerTarget("emi", "ym-1", True, "r2500", "r2500", False),
             MarkSmtLayerTarget("emi", "ym-2", False, "r2500", "r2500", False),
-            MarkSmtLayerTarget("outline", "gko", True, "r2000", "r1000", False),
+            MarkSmtLayerTarget("outline", "gko", True, "r2000", "r1000", False, add_frame=True),
             MarkSmtLayerTarget("outline", "mk", True, "r2000", "r1000", False),
         )
         mode = "set" if step == "set" else ("non-set" if step and step != "set" else self._mode)
@@ -124,10 +125,7 @@ class _PreviewAddMarkSmtService:
             return AddMarkSmtContext(
                 job="2S43484A0",
                 step=step or "set",
-                targets=tuple(
-                    MarkSmtLayerTarget(t.role, t.layer_name, False, t.smt_symbol, t.mark_symbol, t.add_labels)
-                    for t in targets
-                ),
+                targets=tuple(replace(t, exists=False) for t in targets),
                 ready=False,
                 error_message="当前 Step（set）未定义有效板框（Profile），且未命中任何目标图层。",
                 steps=steps,
@@ -175,13 +173,22 @@ class _PreviewAddMarkSmtService:
         )
         if err:
             return AddMarkSmtResult(ok=False, message=err)
+        matched = [target for target in ctx.targets if target.exists]
+        total = sum(
+            len(corners) * (1 + bool(target.mark_symbol) + 2 * (request.include_labels and target.add_labels))
+            for target in matched
+        )
+        has_frame = request.add_gko_frame and any(target.add_frame for target in matched)
+        if has_frame:
+            total += 4
+        frame_note = "（含 gko 外形框 4 条 r1 线）" if has_frame else ""
         return AddMarkSmtResult(
             ok=True,
             written_layers=ctx.matched_layers,
             skipped_layers=ctx.missing_layers,
             corners=corners,
-            total_features=64,
-            message=f"预览完成：已向 {len(ctx.matched_layers)} 层写入 4 组 MARK 点与 SMT 孔。",
+            total_features=total,
+            message=f"预览完成：已向 {len(matched)} 层写入 MARK/SMT，共 {total} 个图元{frame_note}。",
         )
 
 

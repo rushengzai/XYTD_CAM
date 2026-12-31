@@ -61,6 +61,7 @@ class _MarkSmtBlueprintCanvas(QWidget):
         self._edge_x = _DEFAULT_EDGE_X
         self._edge_y = _DEFAULT_EDGE_Y
         self._include_labels = True
+        self._add_gko_frame = True
         self._corners: Tuple[MarkSmtCorner, ...] = ()
         self._error = ""
         self.setMinimumSize(320, 210)
@@ -76,8 +77,9 @@ class _MarkSmtBlueprintCanvas(QWidget):
         edge_side: str,
         edge_x: float,
         edge_y: float,
-        include_labels: bool,
         corners: Tuple[MarkSmtCorner, ...],
+        include_labels: bool = True,
+        add_gko_frame: bool = True,
         error: str = "",
     ) -> None:
         self._xmin = float(xmin)
@@ -88,6 +90,7 @@ class _MarkSmtBlueprintCanvas(QWidget):
         self._edge_x = float(edge_x)
         self._edge_y = float(edge_y)
         self._include_labels = bool(include_labels)
+        self._add_gko_frame = bool(add_gko_frame)
         self._corners = tuple(corners)
         self._error = error or ""
         self.update()
@@ -146,11 +149,7 @@ class _MarkSmtBlueprintCanvas(QWidget):
         by = pad_top + (avail_h - bh) / 2.0
         board_rect = QRectF(bx, by, bw, bh)
 
-        board_fill = QColor(COLORS.status_danger_bg if self._error else COLORS.bg_hover)
-        board_stroke = QColor(COLORS.status_danger_fg if self._error else COLORS.brand_primary)
-        painter.setPen(QPen(board_stroke, 1.8))
-        painter.setBrush(board_fill)
-        painter.drawRoundedRect(board_rect, 3.0, 3.0)
+        self._draw_board(painter, board_rect)
 
         # 3. 工艺边虚线带
         rail_fill = QColor(COLORS.accent_copper)
@@ -272,6 +271,17 @@ class _MarkSmtBlueprintCanvas(QWidget):
 
         painter.end()
 
+    def _draw_board(self, painter: QPainter, board_rect: QRectF) -> None:
+        board_fill = QColor(COLORS.status_danger_bg if self._error else COLORS.bg_hover)
+        board_stroke = QColor(COLORS.status_danger_fg if self._error else COLORS.brand_primary)
+        painter.setPen(QPen(board_stroke, 1.8))
+        painter.setBrush(board_fill)
+        painter.drawRoundedRect(board_rect, 3.0, 3.0)
+        if self._add_gko_frame and not self._error:
+            painter.setPen(QPen(QColor(COLORS.status_info_fg), 1.5))
+            painter.setBrush(Qt.NoBrush)
+            painter.drawRect(board_rect.adjusted(-3.0, -3.0, 3.0, 3.0))
+
     def _draw_legend(self, painter: QPainter, w: float) -> None:
         from xytd_cam.modules.add_mark_smt import _DEFAULT_ASYM
 
@@ -321,6 +331,13 @@ class _MarkSmtBlueprintCanvas(QWidget):
         painter.drawLine(QPointF(x, y_mid), QPointF(x + 12.0, y_mid))
         painter.setPen(QColor(COLORS.text_secondary))
         painter.drawText(QRectF(x + 16.0, 5.0, 68.0, 16.0), Qt.AlignVCenter | Qt.AlignLeft, f"防呆 +{_fmt_mm(_DEFAULT_ASYM)}")
+        if self._add_gko_frame:
+            x += 88.0
+            painter.setPen(QPen(QColor(COLORS.status_info_fg), 1.5))
+            painter.setBrush(Qt.NoBrush)
+            painter.drawRect(QRectF(x, y_mid - 3.5, 10.0, 7.0))
+            painter.setPen(QColor(COLORS.text_secondary))
+            painter.drawText(QRectF(x + 15.0, 5.0, w - x - 27.0, 16.0), Qt.AlignVCenter | Qt.AlignLeft, "gko 框")
 
     def _draw_conflict_overlay(
         self,

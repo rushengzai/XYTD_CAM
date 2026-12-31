@@ -74,7 +74,8 @@ _ROLE_FALLBACK_TYPE = {
 
 _RULE_TOOLTIP = (
     "按板框 Profile 四角排布 SMT 定位孔与 MARK 点（MARK 固定距 SMT 5 mm，右下角防呆 +5 mm）；\n"
-    "字符标注严格写入 t / b 层，不回退 gtl / gbl；缺失图层自动跳过。"
+    "t / b 层默认写入 SMT / M 字符标注，不回退 gtl / gbl；\n"
+    "可选在 gko 层按 Profile 四边绘制 r1 外形框；缺失图层自动跳过。"
 )
 
 
@@ -249,15 +250,15 @@ class AddMarkSmtWindow(BaseToolDialog):
         edge_params.addLayout(grid)
         layout.addLayout(edge_params)
 
-        self.labels_toggle = ToggleOptionRow(
-            "添加 SMT / M 字符标注",
-            subtitle="写入 t / b 层，不回退 gtl / gbl",
+        self.gko_frame_toggle = ToggleOptionRow(
+            "gko 层添加外形框",
+            subtitle="按 Profile 四边画 r1 线，仅写入 gko 层",
             checked=True,
-            tooltip="写入 t / b 层，不回退 gtl / gbl",
-            on_change=lambda _c: self._refresh_preview(),
+            tooltip="仅在 gko 层按当前 Profile 绘制 4 条 r1 直线；缺失 gko 层时自动跳过",
+            on_change=lambda _c: self._on_gko_frame_toggled(),
             parent=card,
         )
-        layout.addWidget(self.labels_toggle)
+        layout.addWidget(self.gko_frame_toggle)
 
         # 2 列紧凑目标图层芯片矩阵（一屏全览、零滚动条）
         layer_head = QHBoxLayout()
@@ -308,16 +309,28 @@ class AddMarkSmtWindow(BaseToolDialog):
             chip = self._build_target_chip(target, self._chips_host)
             self._chips_grid.addWidget(chip, idx // 2, idx % 2)
 
-    def _build_target_chip(self, target: MarkSmtLayerTarget, parent: QWidget) -> QFrame:
-        chip = QFrame(parent)
-        chip.setProperty("ruleBox", True)
-        chip.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+    def _on_gko_frame_toggled(self) -> None:
+        for idx, target in enumerate(self._context.targets):
+            if target.add_frame:
+                chip = self._chips_grid.itemAtPosition(idx // 2, idx % 2).widget()
+                chip.setToolTip(self._target_tooltip(target))
+        self._refresh_preview()
+
+    def _target_tooltip(self, target: MarkSmtLayerTarget) -> str:
         detail = (
             f"{target.layer_name}：SMT {target.smt_symbol}"
             if not target.mark_symbol
             else f"{target.layer_name}：SMT {target.smt_symbol} · M {target.mark_symbol}"
         )
-        chip.setToolTip(detail if target.exists else f"{detail}（当前 Step 缺失，自动跳过）")
+        if target.add_frame and self.gko_frame_toggle.is_checked():
+            detail += " · r1 外形框"
+        return detail if target.exists else f"{detail}（当前 Step 缺失，自动跳过）"
+
+    def _build_target_chip(self, target: MarkSmtLayerTarget, parent: QWidget) -> QFrame:
+        chip = QFrame(parent)
+        chip.setProperty("ruleBox", True)
+        chip.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        chip.setToolTip(self._target_tooltip(target))
         if not target.exists:
             chip.setStyleSheet(  # qss-exempt: 标记块主题虚线边框
                 f"background-color: {COLORS.bg_canvas}; border: 1px dashed {COLORS.border_strong};"
@@ -522,7 +535,8 @@ class AddMarkSmtWindow(BaseToolDialog):
             edge_y_mm=float(self.edge_y_spin.value()),
             mark_spacing_mm=_DEFAULT_SPACING,
             asymmetric_offset_mm=_DEFAULT_ASYM,
-            include_labels=self.labels_toggle.is_checked(),
+            include_labels=True,
+            add_gko_frame=self.gko_frame_toggle.is_checked(),
         )
 
     def _reset_defaults(self) -> None:
@@ -531,8 +545,8 @@ class AddMarkSmtWindow(BaseToolDialog):
         self.edge_side_combo.setCurrentIndex(0)
         self.edge_x_spin.setValue(_DEFAULT_EDGE_X)
         self.edge_y_spin.setValue(_DEFAULT_EDGE_Y)
-        self.labels_toggle.set_checked(True)
-        self._refresh_preview()
+        self.gko_frame_toggle.set_checked(True)
+        self._on_gko_frame_toggled()
 
     def _refresh_preview(self) -> None:
         from xytd_cam.modules.add_mark_smt import compute_mark_smt_corners, _DEFAULT_ASYM, _DEFAULT_SPACING
@@ -564,7 +578,8 @@ class AddMarkSmtWindow(BaseToolDialog):
             edge_side=edge_side,
             edge_x=edge_x,
             edge_y=edge_y,
-            include_labels=self.labels_toggle.is_checked(),
+            include_labels=True,
+            add_gko_frame=self.gko_frame_toggle.is_checked(),
             corners=corners,
             error=err,
         )
@@ -640,7 +655,7 @@ class AddMarkSmtWindow(BaseToolDialog):
             self.step_combo.setEnabled(not busy)
         if self.btn_refresh is not None:
             self.btn_refresh.setEnabled(not busy)
-        self.labels_toggle.set_enabled(not busy)
+        self.gko_frame_toggle.set_enabled(not busy)
         if self._non_set_guard is not None:
             self._non_set_guard.set_enabled(not busy)
         if self.btn_ok is not None:

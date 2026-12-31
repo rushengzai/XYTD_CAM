@@ -28,14 +28,14 @@ _DEFAULT_SPACING = 5.0
 _DEFAULT_ASYM = 5.0
 _NO_TARGETS = "当前工单未命中任何目标图层（f01/t/b/ct/cb/ym-1/ym-2/gko/mk），无法执行。"
 _LAYER_SPECS = (
-    ("copper", "t", "donut_r3200x2900", "donut_r2000x1000", True),
-    ("copper", "b", "donut_r3200x2900", "donut_r2000x1000", True),
-    ("solder_mask", "ct", "r2500", "r1500", False),
-    ("solder_mask", "cb", "r2500", "r1500", False),
-    ("emi", "ym-1", "r2500", "r2500", False),
-    ("emi", "ym-2", "r2500", "r2500", False),
-    ("outline", "gko", "r2000", "r1000", False),
-    ("outline", "mk", "r2000", "r1000", False),
+    ("copper", "t", "donut_r3200x2900", "donut_r2000x1000", True, False),
+    ("copper", "b", "donut_r3200x2900", "donut_r2000x1000", True, False),
+    ("solder_mask", "ct", "r2500", "r1500", False, False),
+    ("solder_mask", "cb", "r2500", "r1500", False, False),
+    ("emi", "ym-1", "r2500", "r2500", False, False),
+    ("emi", "ym-2", "r2500", "r2500", False, False),
+    ("outline", "gko", "r2000", "r1000", False, True),
+    ("outline", "mk", "r2000", "r1000", False, False),
 )
 
 
@@ -159,7 +159,7 @@ def resolve_targets(layers: Sequence[LayerMeta]) -> Tuple[MarkSmtLayerTarget, ..
 
     targets = [MarkSmtLayerTarget("drill", drill.name if drill else "f01", drill is not None, "r2000")]
     # 即使另有有效钻孔层，也不能向标为 drill 的标准层写入 MARK 或字符。
-    for role, name, smt, mark, add_labels in _LAYER_SPECS:
+    for role, name, smt, mark, add_labels, add_frame in _LAYER_SPECS:
         layer = by_lower.get(name)
         if layer is not None:
             kind = layer.layer_type.strip().lower()
@@ -167,7 +167,7 @@ def resolve_targets(layers: Sequence[LayerMeta]) -> Tuple[MarkSmtLayerTarget, ..
                 raise ValueError(f"图层 {layer.name} 类型为 {kind or '未知'}，无法作为 {role} 层使用。"
                                  "请先核对矩阵，已停止全部写入。")
         targets.append(MarkSmtLayerTarget(role, layer.name if layer else name, layer is not None,
-                                          smt, mark, add_labels))
+                                          smt, mark, add_labels, add_frame))
     return tuple(targets)
 
 
@@ -189,6 +189,17 @@ def calculate_labels(corners: Sequence[MarkSmtCorner], edge_side: str) -> Tuple[
             _Label("M", round(mark_x, 6), round(mark_y, 6), 1.0, 1.0, 0.49213, 0),
         ))
     return tuple(labels)
+
+
+def _profile_edges(context: AddMarkSmtContext) -> Tuple[Tuple[float, float, float, float], ...]:
+    xmin, ymin = context.profile_xmin, context.profile_ymin
+    xmax, ymax = context.profile_xmax, context.profile_ymax
+    return (
+        (xmin, ymin, xmax, ymin),
+        (xmax, ymin, xmax, ymax),
+        (xmax, ymax, xmin, ymax),
+        (xmin, ymax, xmin, ymin),
+    )
 
 
 def _coord(value: float) -> str:
@@ -238,6 +249,7 @@ class AddMarkSmtService:
 
     def _write_layer(
         self, target: MarkSmtLayerTarget, corners: Tuple[MarkSmtCorner, ...], labels: Tuple[_Label, ...],
+        frame_edges: Tuple[Tuple[float, float, float, float], ...],
         cleanup_errors: List[str], guard: Callable[[], None],
     ) -> Iterator[None]:
         com = self._client.checked_com
@@ -268,6 +280,12 @@ class AddMarkSmtService:
                         text=label.text, x_size=_coord(label.x_size), y_size=_coord(label.y_size),
                         w_factor=_coord(label.w_factor), polarity="positive", angle=label.angle,
                         mirror="no", fontname="simple", ver=1)
+                    yield
+            if target.add_frame:
+                for xs, ys, xe, ye in frame_edges:
+                    guard()
+                    com("add_line", attributes="no", xs=_coord(xs), ys=_coord(ys), xe=_coord(xe), ye=_coord(ye),
+                        symbol="r1", polarity="positive")
                     yield
 
     def _cleanup(self, errors: List[str], guard: Callable[[], None]) -> None:
@@ -300,6 +318,7 @@ class AddMarkSmtService:
             return AddMarkSmtResult(False, skipped_layers=skipped_layers, message=str(exc))
 
         labels = calculate_labels(corners, request.edge_side) if request.include_labels else ()
+        frame_edges = _profile_edges(context) if request.add_gko_frame else ()
         cleanup_errors: List[str] = []
         written_counts = {}
         layer_name = ""
@@ -334,7 +353,7 @@ class AddMarkSmtService:
                         if not target.exists:
                             continue
                         layer_name = target.layer_name
-                        for _ in self._write_layer(target, corners, labels, cleanup_errors, guard):
+                        for _ in self._write_layer(target, corners, labels, frame_edges, cleanup_errors, guard):
                             written_counts[layer_name] = written_counts.get(layer_name, 0) + 1
                         if cleanup_errors:
                             raise RuntimeError("当前层收尾未确认，已停止后续写入。")

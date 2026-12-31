@@ -320,7 +320,7 @@ class _SmokeWindowLayout:
 
         mark = self._track(AddMarkSmtWindow(_PreviewAddMarkSmtService("set")))
         self._run_at_minimum_size(mark)
-        self._assert_full_height(mark.status_banner, mark.labels_toggle, mark.edge_x_spin, mark.edge_y_spin)
+        self._assert_full_height(mark.status_banner, mark.gko_frame_toggle, mark.edge_x_spin, mark.edge_y_spin)
         for name in ("f01", "跳过"):
             self._assert_full_height(next(label for label in mark.findChildren(QLabel) if label.text() == name))
         self.assertFalse(mark.status_label.isVisible())
