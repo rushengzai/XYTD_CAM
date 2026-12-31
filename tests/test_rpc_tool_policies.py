@@ -18,7 +18,8 @@ _READONLY = set("""
     linear_separate surface_separate copper_to_mesh mesh_to_copper
     fill_gap teardrop chamfer smooth_copper
 """.split())
-_ACTIVE = {"select_pad", "delete_plus_layers"}
+_ORIGIN_ACTIVE = {"select_pad", "delete_plus_layers"}
+_ACTIVE = _ORIGIN_ACTIVE | {"impedance_adjust"}
 _DRAWINGS = {"makedwg", "makedwg_smt"}
 _TOOLS = _READONLY | _ACTIVE | _DRAWINGS | {"stretch_edge", "char_edit", "drill_resize"}
 _AUTO_MATCH = set("""
@@ -32,6 +33,7 @@ _PASS_STEP = set("""
 _CONTEXTS = {
     "select_pad": "OriginContext",
     "delete_plus_layers": "OriginContext",
+    "impedance_adjust": "ImpedanceContext",
     "makedwg": "MakeDwgContext",
     "makedwg_smt": "MakeDwgContext",
     "add_mark_smt": "AddMarkSmtContext",
@@ -43,7 +45,7 @@ _CONTEXTS = {
 class RpcToolPolicyTests(unittest.TestCase):
     def test_all_policy_fields(self):
         self.assertEqual(len(_READONLY), 32)
-        self.assertEqual(len(_TOOLS), 39)
+        self.assertEqual(len(_TOOLS), 40)
         self.assertEqual(set(TOOL_SPECS), _TOOLS)
         self.assertEqual(set(RPC_TOOL_POLICIES), _TOOLS)
         for tool in sorted(_TOOLS):
@@ -51,7 +53,7 @@ class RpcToolPolicyTests(unittest.TestCase):
                 proxy = ""
                 if tool in _DRAWINGS:
                     proxy = "DrawingRpcProxy"
-                elif tool in _ACTIVE:
+                elif tool in _ORIGIN_ACTIVE:
                     proxy = "OriginEditorRpcProxy"
                 elif tool == "output_drl":
                     proxy = "OutputDrlRpcProxy"
@@ -94,7 +96,7 @@ class RpcToolPolicyTests(unittest.TestCase):
                     expected = OutputDrlRpcProxy
                     self.assertIsNone(service.drill_step_conflict)
                     self.assertTrue(callable(service.run_confirmed_drill))
-                elif tool in _ACTIVE:
+                elif tool in _ORIGIN_ACTIVE:
                     expected = OriginEditorRpcProxy
                     self.assertEqual(service._editor_token, "")
                 self.assertIs(get_rpc_policy(tool).resolve_proxy_class(), expected)

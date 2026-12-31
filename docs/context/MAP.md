@@ -4,7 +4,7 @@
 
 ## 源码与入口
 
-2026-12-30 核对 V3.73 开发版。[契约层](../../src/xytd_cam/contracts/)集中定义冻结数据类和工具注册，[底座](../../src/xytd_cam/core/)按[白名单](../../scripts/release_guardrails.py)保留 16 个基础设施模块（另有 `__init__.py`）。[业务层](../../src/xytd_cam/modules/)包含单工具服务、[RPC 专属代理](../../src/xytd_cam/modules/rpc_proxies.py)和六个领域子包：[原稿](../../src/xytd_cam/modules/origin/)、[线检](../../src/xytd_cam/modules/line_check/)、[铜皮](../../src/xytd_cam/modules/copper/)、[钻孔](../../src/xytd_cam/modules/drill/)、[钻带](../../src/xytd_cam/modules/drl/)、[出图](../../src/xytd_cam/modules/makedwg/)。[界面层](../../src/xytd_cam/ui/)的合拢入口见下表，依赖限制见[架构门禁](../../AGENTS.md#架构分层与门禁铁律)。
+2026-12-30 核对 V3.73 开发版。[契约层](../../src/xytd_cam/contracts/)集中定义冻结数据类和工具注册，[底座](../../src/xytd_cam/core/)按[白名单](../../scripts/release_guardrails.py)保留 16 个基础设施模块（另有 `__init__.py`）。[业务层](../../src/xytd_cam/modules/)包含单工具服务（含[阻抗线调整](../../src/xytd_cam/modules/impedance/)）、[RPC 专属代理](../../src/xytd_cam/modules/rpc_proxies.py)和六个领域子包：[原稿](../../src/xytd_cam/modules/origin/)、[线检](../../src/xytd_cam/modules/line_check/)、[铜皮](../../src/xytd_cam/modules/copper/)、[钻孔](../../src/xytd_cam/modules/drill/)、[钻带](../../src/xytd_cam/modules/drl/)、[出图](../../src/xytd_cam/modules/makedwg/)。[界面层](../../src/xytd_cam/ui/)的合拢入口见下表，依赖限制见[架构门禁](../../AGENTS.md#架构分层与门禁铁律)。
 
 | 对象 | 定位 |
 | --- | --- |

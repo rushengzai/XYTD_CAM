@@ -1,6 +1,6 @@
 # 鑫盈通达工程自动化（XYTD_CAM）
 
-XYTD_CAM 为 Genesis 2000 提供 39 个 CAM 工具，覆盖原稿、单片、钻孔、SET、PNL 处理和资料导出。安装后按 **F10** 打开工作台。需要记录操作流程时，可单独使用免安装的需求采集器。
+XYTD_CAM 为 Genesis 2000 提供 40 个 CAM 工具，覆盖原稿、单片、钻孔、SET、PNL 处理和资料导出。安装后按 **F10** 打开工作台。需要记录操作流程时，可单独使用免安装的需求采集器。
 
 [项目索引](PROJECT_INDEX.md) · [工具清单](#工具清单) · [开发与部署](docs/context/RUNBOOK.md) · [版本历史](docs/context/history/README.md)
 
@@ -69,6 +69,7 @@ XYTD_CAM 为 Genesis 2000 提供 39 个 CAM 工具，覆盖原稿、单片、钻
 | 单片处理 | **生成贴片图** | `makedwg_smt` | **`V1.65`** | 仅列 `GW-GTP`/`GW-GTO`/`GW-GBP`/`GW-GBO` 四层，顶底两组各自同位置叠放，并按丝印/锡膏生成 `<STEP>-smt-silk`、`<STEP>-smt-paste` 两个独立工艺层（保留负片消除与全量可删预检）。支持 Excel BOM 自动识别、手动框选或预留空白；右侧 5 行工艺说明窄栏化（~27% 宽）并紧缩 BOM 行高，在「上表下宽图 / 左全高图+右表」之间按纸面图形最大自动择优，预览窗可手切位置。导出 `<JOB>-贴片图.dxf` 校验保留两个独立 DXF 图层属性与实体图元，可分拣至 `SMT` | [makedwg_smt.md](specs/makedwg_smt.md) |
 | 单片处理 | **批量拉边** | `stretch_edge` | **`V1.8`** | 按当前工作层预选闭合线框拉边。自动贴边或手动指定边，可参考 Profile 或图层。无参照时重复执行会累加位移。删除后逐段重绘，中断需核对现场 | [stretch_edge.md](specs/stretch_edge.md) |
 | 单片处理 | **单片线宽线距** | `line_check` | **`V1.25`** | 优先匹配单片 Step，与原稿共用测量和定位规则。多层并行测量，Genesis DFM 与本地计算同步进行。门禁默认留空，设置后按异网类别标红超限处数。保留孔环和 PTH to Copper 定位 | [line_check.md](specs/line_check.md) |
+| 单片处理 | **阻抗线调整** | `impedance_adjust` | **`V1.0`** | 在独立工作层预选完整差分线，按批输入正整数线宽和净距（μm）。对称调距、重接过渡、定位未完成区域。合回原层后自行复核 | [impedance_adjust.md](specs/impedance_adjust.md) |
 | 单片处理 | **网络对比** | `netlist_compare` | **`V1.1`** | 按原稿与单片角色预选两个 Step，开始对比会更新双方参考网络表。按 `ref/ref` 统计短路与开路，检出缺陷时保留 Genesis 高亮页 | [netlist_compare.md](specs/netlist_compare.md) |
 | 单片处理 | **分离线性铜皮** | `linear_separate` | **`V1.11`** | 默认不选层，仅列信号/混合层。逐层独立隔离，预检输出层与 `+++` 占用后运行 `valor_dfm_fill_to_outline` 输出 `<层名><后缀>` 层，保留产物，核对覆盖、符号、孔洞与选区后才可回删。现场仍有非目标混入，生产停用 | [linear_separate.md](specs/linear_separate.md) |
 | 单片处理 | **分离面铜** | `surface_separate` | **`V1.1`** | 默认不选层，仅列信号/混合层。逐层独立隔离，预检输出层占用后移出 `surface` 至 `<层名><后缀>` 层并保留；开启「铜皮外框线」时同步移出被铜皮包络的 `line`/`arc` | [surface_separate.md](specs/surface_separate.md) |

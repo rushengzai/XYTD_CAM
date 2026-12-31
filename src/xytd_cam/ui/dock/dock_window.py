@@ -181,6 +181,7 @@ _WINDOW_FACTORY_SPECS: Dict[str, Tuple[str, str]] = {
        for name in (*GEOMETRY_TOOLS, *OPERATION_TOOLS) if name != "select_pad"},
     "analyze_width_spacing": ("..tools.line_check_window", "LineCheckWindow"),
     "line_check": ("..tools.line_check_window", "LineCheckWindow"),
+    "impedance_adjust": ("..tools.impedance_window", "ImpedanceWindow"),
     **{name: ("..tools.copper_script_window", "CopperScriptWindow") for name in COPPER_TOOLS},
 }
 _WINDOW_FACTORY_CACHE: Dict[str, Any] = {}

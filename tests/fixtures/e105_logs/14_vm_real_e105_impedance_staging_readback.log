@@ -1,0 +1,34 @@
+***********COMMAND    31Dec2026.145449.356 GFX 42 1 03.05(187654)(05) Windows
+work_layer,name=zk_auto (0)
+***********COMMAND    31Dec2026.145449.356 GFX 42 1 03.05(187654)(05) Windows
+display_get_conf,file=disp_conf.txt (0)
+***********COMMAND    31Dec2026.145449.356 GFX 42 1 03.05(187654)(05) Windows
+affected_layer,affected=yes,mode=single,name=zk_auto (0)
+***********COMMAND    31Dec2026.145449.356 GFX 42 1 03.05(187654)(05) Windows
+display_get_conf,file=disp_conf.txt (0)
+***********COMMAND    31Dec2026.145449.372 GFX 42 1 03.05(187654)(05) Windows
+info,out_file=info_csh.txt,write_mode=replace,units=mm,args= -t layer -e demo_board/edit/xytd_ipnew_00000001 -d FEATURES (0)
+***********COMMAND    31Dec2026.145449.372 GFX 42 1 03.05(187654)(05) Windows
+info,out_file=info_csh.txt,write_mode=replace,units=mm,args= -t layer -e demo_board/edit/xytd_ipnew_00000001 -d FEAT_HIST (0)
+***********COMMAND    31Dec2026.145449.388 GFX 42 1 03.05(187654)(05) Windows
+display_get_conf,file=disp_conf.txt (0)
+***********COMMAND    31Dec2026.145449.388 GFX 42 1 03.05(187654)(05) Windows
+info,out_file=info_csh.txt,write_mode=replace,units=mm,args= -t matrix -e demo_board/matrix -d ROW -p name+context+layer_type+side (0)
+***********COMMAND    31Dec2026.145449.388 GFX 42 1 03.05(187654)(05) Windows
+info,out_file=info_csh.txt,write_mode=replace,units=mm,args= -t job -e demo_board -d STEPS_LIST (0)
+***********COMMAND    31Dec2026.145449.388 GFX 42 1 03.05(187654)(05) Windows
+info,out_file=info_csh.txt,write_mode=replace,units=mm,args= -t job -e demo_board -d STEPS_LIST (0)
+***********COMMAND    31Dec2026.145449.388 GFX 42 1 03.05(187654)(05) Windows
+info,out_file=info_csh.txt,write_mode=replace,units=mm,args= -t job -e demo_board -d STEPS_LIST (0)
+***********COMMAND    31Dec2026.145449.388 GFX 42 1 03.05(187654)(05) Windows
+info,out_file=info_csh.txt,write_mode=replace,units=mm,args= -t layer -e demo_board/edit/xytd_ipnew_00000001 -d FEATURES (0)
+***********COMMAND    31Dec2026.145449.388 GFX 42 1 03.05(187654)(05) Windows
+info,out_file=info_csh.txt,write_mode=replace,units=mm,args= -t layer -e demo_board/edit/xytd_ipnew_00000001 -d FEAT_HIST (0)
+***********COMMAND    31Dec2026.145449.403 GFX 42 1 03.05(187654)(05) Windows
+display_get_conf,file=disp_conf.txt (0)
+***********COMMAND    31Dec2026.145449.403 GFX 42 1 03.05(187654)(05) Windows
+info,out_file=info_csh.txt,write_mode=replace,units=mm,args= -t matrix -e demo_board/matrix -d ROW -p name+context+layer_type+side (0)
+***********COMMAND    31Dec2026.145449.403 GFX 42 1 03.05(187654)(05) Windows
+delete_layer,layer=xytd_ipnew_00000001 (0)
+***********COMMAND    31Dec2026.145449.403 GFX 42 1 03.05(187654)(05) Windows
+info,out_file=info_csh.txt,write_mode=replace,units=mm,args= -t matrix -e demo_board/matrix -d ROW -p name+context+layer_type+side (0)

@@ -7,7 +7,7 @@ from typing import Optional
 from xytd_cam.contracts import (
     AddMarkSmtContext, AddMarkSmtRequest, AddMarkSmtResult, AlignFrameContext, AlignFrameLine,
     AlignFrameRequest, AlignFrameResult, GoldAreaContext, GoldAreaRequest, GoldAreaResult, LayerMeta,
-    MarkSmtLayerTarget,
+    ImpedanceContext, ImpedancePlace, ImpedanceRequest, ImpedanceResult, MarkSmtLayerTarget,
     StretchEdgeContext, StretchEdgeRequest, StretchEdgeResult,
 )
 
@@ -190,6 +190,20 @@ class _PreviewAddMarkSmtService:
             total_features=total,
             message=f"预览完成：已向 {len(matched)} 层写入 MARK/SMT，共 {total} 个图元{frame_note}。",
         )
+
+
+class _PreviewImpedanceService:
+    """展示当前选区与一处仅改线宽的定位结果。"""
+
+    def load_context(self, step: Optional[str] = None) -> ImpedanceContext:
+        return ImpedanceContext("DEMO_JOB", step or "edit", "diff", "preview", 46, 4)
+
+    def run(self, request: ImpedanceRequest) -> ImpedanceResult:
+        place = ImpedancePlace(request.job, request.step, request.work_layer, 20., 15., "过渡空间不足，此段仅改宽")
+        return ImpedanceResult(True, "预览完成，3 对已调整，1 对部分调整", (place,))
+
+    def locate(self, place: ImpedancePlace) -> str:
+        return f"预览定位 X {place.x:.3f}  Y {place.y:.3f} mm"
 
 
 class _PreviewStretchEdgeService:

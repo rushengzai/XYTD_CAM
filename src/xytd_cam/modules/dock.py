@@ -145,6 +145,12 @@ TOOLS = (
         badge=module_version("line_check"),
     ),
     DockToolItem(
+        tool_id="impedance_adjust", name="阻抗线调整", group="单片处理",
+        keywords=("impedance", "differential", "zukang", "zk", "阻抗线", "差分对", "差分线", "调距", "修线"),
+        description="将当前工作层预选的差分线自动配对，按目标线宽和净距居中调整并修复过渡段",
+        badge=module_version("impedance_adjust"),
+    ),
+    DockToolItem(
         tool_id="netlist_compare", name="网络对比", group="单片处理",
         keywords=("netlist", "netcompare", "network", "wangluo", "网络", "网络对比", "网表", "开短路", "比对"),
         description="重算并同步参考网络表（ref）后比对参考与目标 Step，统计短路与开路并定位到 Genesis 比对页",

@@ -46,7 +46,7 @@ _SINGLE = {
     "delete_dup_hole": (640, 460), "gold_area": (620, 368), "output_tgz": (560, 380),
     "fengbian_vent_pnl": (604, 425), "fengbian_complex": (700, 376),  # 自动高度取预览工单尺寸
     "copper_to_mesh": (480, 380), "mesh_to_copper": (480, 380), "char_edit": (420, 320),
-    "netlist_compare": (720, 540),
+    "netlist_compare": (720, 540), "impedance_adjust": (500, 360),
 }
 
 

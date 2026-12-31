@@ -154,8 +154,12 @@ class RpcCodecTests(unittest.TestCase):
                                           job=job, step=step, size_mm="0.064", span_mm="0.064")
         width_place = dto.LineCheckPlace("r99.611", "gtl", "9.0160", "16.3340",
                                         job=job, step=step, size_mm="2.530", span_mm="10.0000")
+        impedance_place = dto.ImpedancePlace(job, step, "diff", 2.5, 1.2, "此段仅改宽")
         samples = (
             *self._drawing_and_export_samples(job, step, layer, directory),
+            dto.ImpedanceContext(job, step, "diff", "selected", 8, 4),
+            dto.ImpedanceRequest(job, step, "diff", "selected", 55, 95),
+            impedance_place, dto.ImpedanceResult(True, "部分调整", (impedance_place,)),
             hole, dto.EndholeContext(job, step, (step,), (layer,), "drl", (500.0,)),
             dto.EndholeRequest(job, step, "drl"), dto.EndholeResult(True, "drl", (hole,)),
             line, dto.AlignFrameContext(job, step, vertical_lines=(line,)),

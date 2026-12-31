@@ -180,10 +180,10 @@ class GeometryChecks(unittest.TestCase):
         self.assertEqual(set(report), {"ok", "checked_windows", "proven", "skipped", "violations",
                                        "token_warnings", "screenshots"})
         self.assertEqual({row["window"] for row in report["checked_windows"]}, {
-            "DockWindow", "LineCheckWindow", "MakeDwgWindow", "OutputDrlWindow",
+            "DockWindow", "LineCheckWindow", "ImpedanceWindow", "MakeDwgWindow", "OutputDrlWindow",
             "OutputGerberWindow", "DrillResizeWindow", "FengbianWindow",
         })
-        self.assertEqual(len(set(report["screenshots"])), 7)
+        self.assertEqual(len(set(report["screenshots"])), 8)
         for row, filename in zip(report["checked_windows"], report["screenshots"], strict=True):
             self.assertEqual((row["theme"], row["viewport"]), ("dark", "960x520"))
             self.assertLessEqual(row["after"][1], 520)
