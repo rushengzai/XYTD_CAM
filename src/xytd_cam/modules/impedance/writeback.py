@@ -4,6 +4,7 @@ import math
 import re
 from collections import Counter
 
+from xytd_cam.core.export_sorter import genesis_export_tempdir
 from xytd_cam.core.genesis_client import info_lines
 from xytd_cam.modules.copper.common import (
     REF_FEAT_COVER_ALL, CopperLayer, cleanup_command, cleanup_layers, get_select_count, same_snapshot, stop_on_cleanup,
@@ -15,12 +16,12 @@ from xytd_cam.modules.origin.common import (
 
 from .model import Line, e105_coordinate
 
-_LINE = re.compile(r"[rR]([0-9]+(?:\.[0-9]+)?)\s+P(?:\s+0)?\s*;?\s*")
+_LINE = re.compile(r"[rR]([0-9]+(?:\.[0-9]+)?)\s+P(?:\s+(0|[1-9][0-9]{1,3}))?\s*;?\s*")
 _ERRORS = (OSError, EOFError, RuntimeError, ValueError)
 
 
 def round_line(item) -> Line | None:
-    """只允许能通过 add_line 无损重建的公制圆头正线，不丢弃属性或非零 D 码。"""
+    """无属性正片圆头线。D0 直接作图，D10–D9999 用 Gerber 光圈重建。"""
     signature, coords = item
     if len(signature) != 1 or len(coords) != 4 or len(signature[0]) != 2 or signature[0][0] != "L":
         return None
@@ -30,7 +31,7 @@ def round_line(item) -> Line | None:
     width = float(match[1]) / 1000
     if not math.isfinite(width) or width <= 0 or coords[:2] == coords[2:]:
         return None
-    return Line(coords[:2], coords[2:], width)
+    return Line(coords[:2], coords[2:], width, int(match[2] or 0))
 
 
 def _coordinate(mm: float, inch: float) -> float:
@@ -55,8 +56,8 @@ def _precise_snapshot(metric, imperial):
         line = round_line(item)
         if line is not None:
             ref = round_line(other)
-            if ref is None or abs(line.width - ref.width * 25.4) > 0.0000127 + 1e-12:
-                raise RuntimeError("公英制直线顺序、极性或光圈尺寸不符。")
+            if ref is None or ref.dcode != line.dcode or abs(line.width - ref.width * 25.4) > 0.0000127 + 1e-12:
+                raise RuntimeError("公英制直线顺序、极性、D 码或光圈尺寸不符。")
             coords = tuple(_coordinate(a, b) for a, b in zip(coords, other[1], strict=True))
         elif signature[0][0] != other[0][0][0]:
             raise RuntimeError("公英制图元类型不一致。")
@@ -82,8 +83,26 @@ def read_snapshot(client, job, step, work, *, selected=False) -> LayerSnapshot:
     return snapshot
 
 
-def _line_key(line):
-    return min(line.start, line.end), max(line.start, line.end), line.width
+def _gerber(lines):
+    """E105 的 add_line 不接受 dcode。仅用本次计划生成无属性的独立正片。"""
+    apertures = {}
+    for line in lines:
+        if not 10 <= line.dcode <= 9999 or apertures.setdefault(line.dcode, line.width) != line.width:
+            raise RuntimeError(f"D{line.dcode} 无法定义唯一的圆形光圈。")
+    yield "%FSLAX46Y46*%"
+    yield "%MOMM*%"
+    for code, width in apertures.items():
+        diameter = f"{width:.10f}".rstrip("0").rstrip(".")
+        yield f"%ADD{code}C,{diameter}*%"
+    for line in lines:
+        yield f"D{line.dcode}*"
+        for (x, y), op in ((line.start, "02"), (line.end, "01")):
+            # 1 nm 取整误差小于 E105 半格，导入后仍须逐段核对实际网格点。
+            a, b = round(x * 1_000_000), round(y * 1_000_000)
+            if max(abs(a), abs(b)) >= 10**10:
+                raise RuntimeError("阻抗线坐标超出临时 Gerber 的 4.6 格式范围。")
+            yield f"X{a}Y{b}D{op}*"
+    yield "M02*"
 
 
 def _symbol(line):
@@ -135,17 +154,49 @@ class _Replacement(CopperLayer):
         self.matrix = matrix
         return matches[0]
 
+    def _import_lines(self, name, lines):
+        with genesis_export_tempdir() as directory:
+            path = directory / f"{name}.gbr"
+            with path.open("x", encoding="ascii") as stream:
+                stream.writelines(row + "\n" for row in _gerber(lines))
+            com = self.client.checked_com
+            com("input_manual_reset")
+            com("input_manual_set", path=path.as_posix(), job=self.job, step=self.step, format="Gerber274x",
+                data_type="ascii", units="mm", coordinates="absolute", zeroes="leading", nf1=4, nf2=6,
+                decimal="no", separator="*", tool_units="mm", wheel="", wheel_template="", nf_comp=0,
+                multiplier=1, text_line_width=0.0024, signed_coords="no", break_sr="yes", drill_only="no",
+                merge_by_rule="no", threshold=200, resolution=3, layer=name)
+            self._check_absent("阻抗线临时层", name)
+            com("input_manual", script_path="")
+
     def _draw(self, name, drawings):
         client = self.client
         self._check_absent("阻抗线临时层", name)
+        coded = tuple(line for line, _ in drawings if line.dcode)
+        plain = tuple((line, symbol) for line, symbol in drawings if not line.dcode)
         try:
-            client.checked_com("create_layer", ins_layer="", layer=name, context="misc",
-                               polarity="positive", type="signal")
+            if coded:
+                self._import_lines(name, coded)
+            else:
+                client.checked_com("create_layer", ins_layer="", layer=name, context="misc",
+                                   polarity="positive", type="signal")
         except _ERRORS as exc:
             raise RuntimeError(f"未确认创建临时层 {name}，请检查矩阵。{exc}") from exc
-        if self._confirm_new(name).context != "misc" or self._snapshot(name).count:
-            raise RuntimeError(f"临时层 {name} 不是空辅助层，已保留。")
+        if self._confirm_new(name).context != "misc" or (not coded and self._snapshot(name).count):
+            raise RuntimeError(f"临时层 {name} 与预期不符，已保留。")
         self.temps.append(name)
+        if plain:
+            self._draw_plain(name, plain)
+        self._active()
+        product = self._snapshot(name)
+        self.scratch[name] = product
+        actual = tuple(map(round_line, product.geometry))
+        if None in actual or Counter(map(Line.key, actual)) != Counter(line.key() for line, _ in drawings):
+            raise RuntimeError(f"临时层 {name} 实际坐标、线宽、D 码或图元与计划不一致。")
+        return product
+
+    def _draw_plain(self, name, drawings):
+        client = self.client
         with stop_on_cleanup(self.errors), client.isolated_layer_scope(
             name, work_layer=name, clear_selection=False, strict_snapshot=True, errors=self.errors, guard=self._active,
         ):
@@ -156,13 +207,6 @@ class _Replacement(CopperLayer):
                 client.checked_com("add_line", xs=line.start[0], ys=line.start[1],
                                    xe=line.end[0], ye=line.end[1],
                                    symbol=symbol, polarity="positive", attributes="no")
-        self._active()
-        product = self._snapshot(name)
-        self.scratch[name] = product
-        actual = tuple(map(round_line, product.geometry))
-        if None in actual or Counter(map(_line_key, actual)) != Counter(_line_key(line) for line, _ in drawings):
-            raise RuntimeError(f"临时层 {name} 实际坐标、线宽或图元与计划不一致。")
-        return product
 
     def _release(self, backup):
         def verify(name):
@@ -226,6 +270,8 @@ class _Replacement(CopperLayer):
         old = tuple(map(round_line, removed.geometry))
         if None in old:
             raise RuntimeError("待替换图元存在不能无损重绘的线或属性。")
+        if {line.dcode for line in old} != {line.dcode for line in added}:
+            raise RuntimeError("待替换图元与调整计划的 D 码不一致。")
         self.matrix = self._matrix()
         self.scratch = {}
         if (self.client.checked_com("get_work_layer").strip() != self.work

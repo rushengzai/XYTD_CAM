@@ -15,6 +15,10 @@ class Line:
     start: Point
     end: Point
     width: float
+    dcode: int = 0
+
+    def key(self):
+        return min(self.start, self.end), max(self.start, self.end), self.width, self.dcode
 
 
 @dataclass(frozen=True)

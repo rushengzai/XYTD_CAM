@@ -12,12 +12,8 @@ from .pairing import pair_lines
 from .routing import Path, Run, prepare_paths, route, runs
 
 
-def _segments(path: Path, width: float):
-    return tuple(Line(p, q, width) for p, q in zip(path, path[1:]))
-
-
-def _key(line):
-    return min(line.start, line.end), max(line.start, line.end), line.width
+def _segments(path: Path, width: float, dcode: int = 0):
+    return tuple(Line(p, q, width, dcode) for p, q in zip(path, path[1:]))
 
 
 def _axis(line):
@@ -80,6 +76,7 @@ class _Trial:
     output: tuple[Line, ...]
     issues: list[Issue]
     e105: bool
+    dcodes: tuple[int, int]
     skipped: bool = False
 
     @property
@@ -112,7 +109,8 @@ class _Trial:
                              route(b, {r.b: -r.offset for r in self.active}, e105=self.e105))
                 else:
                     paths = tuple(t.points for t in self.pair)
-                self.output = tuple(line for path in paths for line in _segments(path, width))
+                self.output = tuple(line for path, code in zip(paths, self.dcodes, strict=True)
+                                    for line in _segments(path, width, code))
                 conflict = _validate(paths, width) or fixed.check(self.output)
             except ValueError as exc:
                 conflict = _Conflict(self.active[-1].point if self.active else self.paths[0][0], str(exc))
@@ -152,9 +150,13 @@ def plan(lines: tuple[Line, ...], width_um: int, gap_um: int,
         paths = prepare_paths(pair[0].points, pair[1].points)
         original = tuple(lines[i] for t in pair for i in t.ids)
         active = runs(*paths, pitch)
-        trial = _Trial(pair, original, paths, active, original, [], e105)
+        # 调距可能合并旧段或新增过渡段，只在同一根线的 D 码唯一时继承。
+        codes = lines[pair[0].ids[0]].dcode, lines[pair[1].ids[0]].dcode
+        trial = _Trial(pair, original, paths, active, original, [], e105, codes)
         contact = fixed.check(original)
-        if contact:
+        if any(lines[i].dcode != code for trace, code in zip(pair, codes) for i in trace.ids):
+            trial.skip(_Conflict(paths[0][0], "同一根走线含多个 D 码，无法确定新线段的 D 码"))
+        elif contact:
             trial.skip(_Conflict(contact.point, "原走线连接其他铜，无法确认完整预选"))
         elif not active:
             trial.skip(_Conflict(paths[0][0], "没有可靠的并行段"))
@@ -165,7 +167,7 @@ def plan(lines: tuple[Line, ...], width_um: int, gap_um: int,
     removed, added, issues = [], [], list(unmatched)
     for trial in trials:
         issues.extend(trial.issues)
-        if Counter(map(_key, trial.original)) != Counter(map(_key, trial.output)):
+        if Counter(map(Line.key, trial.original)) != Counter(map(Line.key, trial.output)):
             removed.extend(trial.ids)
             added.extend(trial.output)
     return Plan(pairs, tuple(issues), tuple(sorted(removed)), tuple(added))
