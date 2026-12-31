@@ -14,12 +14,16 @@ from xytd_cam.contracts import LayerMeta
 
 @dataclass
 class _SimFeature:
-    kind: str  # "T" | "L" | "P" | "S"
+    kind: str  # "T" | "L" | "P" | "S" | "A"
     coords: Tuple[float, ...]  # L: (xs, ys, xe, ye); T/P: (x, y); S: (x0, y0, x1, y1, ...)
     symbol: str
     broken: bool = False
     tag: str = ""  # 标识来源字符或背景丝印
     text_angle: float = 0.0
+    text: str = "TXT"
+    x_size: float = 1.0
+    y_size: float = 1.0
+    w_factor: float = 1.0
 
     def points(self) -> Tuple[Tuple[float, float], ...]:
         if self.kind in ("L", "S"):
@@ -32,8 +36,8 @@ class _SimFeature:
         if self.kind == "S":
             radius = 0.0
         else:
-            match = re.fullmatch(r"r([0-9]+)", self.symbol)
-            radius = int(match.group(1)) / 2000.0 if match else 0.0
+            match = re.fullmatch(r"[rs]([0-9]+(?:\.[0-9]+)?)", self.symbol)
+            radius = float(match.group(1)) / 2000.0 if match else 0.0
         # 消除十进制边界转为浮点后的舍入误差，远小于命令的 6 位小数精度。
         eps = 1e-12
         return all(
@@ -43,6 +47,9 @@ class _SimFeature:
         )
 
     def to_feature_line(self, index: int) -> str:
+        if self.kind == "A":
+            coords = " ".join(f"{value:.6f}" for value in self.coords)
+            return f"#{index} #A {coords} {self.symbol} P 0 Y"
         if self.kind == "L":
             xs, ys, xe, ye = self.coords
             return f"#{index} #L {xs:.6f} {ys:.6f} {xe:.6f} {ye:.6f} {self.symbol} P 0"
@@ -57,7 +64,10 @@ class _SimFeature:
             return "\n".join(lines)
         if self.kind == "T":
             x, y = self.coords
-            return f"#{index} #T {x:.6f} {y:.6f} {self.symbol} P {self.text_angle:g} N 1 1 1 'TXT' 1"
+            return (
+                f"#{index} #T {x:.6f} {y:.6f} {self.symbol} P {self.text_angle:g} N "
+                f"{self.x_size:g} {self.y_size:g} {self.w_factor:g} '{self.text}' 1"
+            )
         x, y = self.coords
         return f"#{index} #{self.kind} {x:.6f} {y:.6f} {self.symbol} P 0"
 
@@ -281,47 +291,13 @@ class _SimGenesisClient(GenesisClient):
             self.layers[name] = []
             return "0", ""
 
-        if command == "sel_clear_feat":
-            self._selected.clear()
-            return "0", ""
+        if command.startswith("filter_"):
+            return self._filter_command(command, params)
+        if command in ("sel_transform", "sel_move"):
+            return self._transform_command(command, params)
+        return self._selection_command(command, params)
 
-        if command == "sel_copy_other":
-            target = str(params.get("target_layer", ""))
-            if target not in self.layers:
-                return "133009", "target missing"
-            if self._selected:
-                copied = [copy.deepcopy(self.layers[layer][idx]) for layer, idx in self._selected]
-            else:
-                # 当无显式选区但存在受影响层时，Genesis 复制受影响层全部图元
-                copied = []
-                for layer in self._active_targets():
-                    copied.extend(copy.deepcopy(self.layers.get(layer, [])))
-            if not copied:
-                return "133009", "nothing to copy"
-            self.layers[target].extend(copied)
-            return "0", ""
-
-        if command == "sel_break":
-            for layer in self._active_targets():
-                feats = self.layers.get(layer, [])
-                if any(f.kind == "T" for f in feats):
-                    self.layers[layer] = copy.deepcopy(self._broken_template)
-            return "0", ""
-
-        if command == "sel_change_sym":
-            sym = str(params.get("symbol", ""))
-            targets = self._active_targets()
-            if self._selected:
-                for layer, idx in self._selected:
-                    if self.layers[layer][idx].kind != "S":
-                        self.layers[layer][idx].symbol = sym
-            else:
-                for layer in targets:
-                    for feat in self.layers.get(layer, []):
-                        if feat.kind != "S":
-                            feat.symbol = sym
-            return "0", ""
-
+    def _filter_command(self, command, params):
         if command == "filter_reset":
             self._filter_types = None
             return "0", ""
@@ -364,6 +340,9 @@ class _SimGenesisClient(GenesisClient):
                                 self._selected.append(pair)
             return "0", ""
 
+        return "0", ""
+
+    def _transform_command(self, command, params):
         if command == "sel_transform" and params.get("oper") == "scale":
             ax = float(params["x_anchor"])
             ay = float(params["y_anchor"])
@@ -397,6 +376,50 @@ class _SimGenesisClient(GenesisClient):
                     (v + dy) if i % 2 else (v + dx)
                     for i, v in enumerate(feat.coords)
                 )
+            return "0", ""
+
+        return "0", ""
+
+    def _selection_command(self, command, params):
+        if command == "sel_clear_feat":
+            self._selected.clear()
+            return "0", ""
+
+        if command == "sel_copy_other":
+            target = str(params.get("target_layer", ""))
+            if target not in self.layers:
+                return "133009", "target missing"
+            if self._selected:
+                copied = [copy.deepcopy(self.layers[layer][idx]) for layer, idx in self._selected]
+            else:
+                # 当无显式选区但存在受影响层时，Genesis 复制受影响层全部图元
+                copied = []
+                for layer in self._active_targets():
+                    copied.extend(copy.deepcopy(self.layers.get(layer, [])))
+            if not copied:
+                return "133009", "nothing to copy"
+            self.layers[target].extend(copied)
+            return "0", ""
+
+        if command == "sel_break":
+            for layer in self._active_targets():
+                feats = self.layers.get(layer, [])
+                if any(f.kind == "T" for f in feats):
+                    self.layers[layer] = copy.deepcopy(self._broken_template)
+            return "0", ""
+
+        if command == "sel_change_sym":
+            sym = str(params.get("symbol", ""))
+            targets = self._active_targets()
+            if self._selected:
+                for layer, idx in self._selected:
+                    if self.layers[layer][idx].kind != "S":
+                        self.layers[layer][idx].symbol = sym
+            else:
+                for layer in targets:
+                    for feat in self.layers.get(layer, []):
+                        if feat.kind != "S":
+                            feat.symbol = sym
             return "0", ""
 
         if command == "sel_ref_feat":

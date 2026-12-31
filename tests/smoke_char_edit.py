@@ -2,13 +2,263 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 from xytd_cam.ui.widgets.base_dialog import SegmentedControl
 from xytd_cam.ui.tools.char_edit_window import CharEditWindow
-from xytd_cam.contracts import CharEditContext, CharEditRequest, CharEditResult, LayerMeta
+from xytd_cam.contracts import CharEditContext, CharEditRequest, CharEditResult, CharSelectionInfo, LayerMeta
 from xytd_cam.ui.theme.tokens import module_version
 
 
+class _SelectionService:
+    def __init__(self):
+        self.selection = CharSelectionInfo(
+            work_layer="gtl", selected_count=12, selection_token="gtl:12:first", status="ok",
+            source_kind="strokes", char_count=4, group_count=1, height=1.125, dot_diameter=0.135,
+            spacing=0.175, orientation_label="横排 0°",
+        )
+        self.polls = []
+        self.runs = []
+
+    def load_context(self):
+        return CharEditContext("TEST", "edit", (), ("edit",), "gtl", 12, selection=self.selection)
+
+    def inspect_selection(self, job, step, last_token):
+        self.polls.append((job, step, last_token))
+        if last_token == self.selection.selection_token:
+            return CharSelectionInfo(selection_token=last_token, changed=False)
+        return self.selection
+
+    def run(self, request):
+        self.runs.append(request)
+        return CharEditResult(True, work_layer="gtl", processed_chars=4, message="字符编辑完成")
+
+
+def _values(widget):
+    return tuple(round(spin.value(), spin.decimals()) for spin in (widget.height_spin, widget.dot_spin, widget.spacing_spin))
+
+
 class _SmokeCharEdit:
+    def _poll_char_selection(self, win, service, selection):
+        from PyQt5.QtTest import QTest
+
+        service.selection = selection
+        before = len(service.polls)
+        win._selection_timer.timeout.emit()
+        for _ in range(200):
+            QTest.qWait(5)
+            if not win._poll_pending and len(service.polls) > before:
+                return
+        self.fail("选区轮询未完成")
+
+    def test_char_edit_selection_polling_and_lock(self):
+        service = _SelectionService()
+        first = service.selection
+        win = self._track(CharEditWindow(service))
+        win.show()
+        self.assertTrue(win._selection_timer.isActive())
+        self.assertEqual(win._selection_timer.interval(), 650)
+        self.assertFalse(win.lock_check.isChecked())
+        self.assertEqual(_values(win), (1.125, 0.135, 0.175))
+        self.assertIn("1.125", win.measured_strip.text())
+        self.assertEqual(win.measured_strip.objectName(), "charEditMeasuredStrip")
+        win.height_spin.setValue(1.35)
+        self._poll_char_selection(win, service, first)
+        self.assertEqual(service.polls[-1], ("TEST", "edit", first.selection_token))
+        self.assertEqual(_values(win), (1.35, 0.135, 0.175))
+
+        second = replace(first, selection_token="gtl:12:second", height=0.95, dot_diameter=0.2, spacing=0.22)
+        self._poll_char_selection(win, service, second)
+        self.assertEqual(_values(win), (0.95, 0.2, 0.22))
+        win.lock_check.click()
+        self._poll_char_selection(win, service, first)
+        self.assertEqual(_values(win), (0.95, 0.2, 0.22))
+        self.assertIn("锁定", win.measured_strip.text())
+        self.assertIn("1.125", win.measured_strip.text())
+        win.lock_check.click()
+        single = replace(first, selection_token="gtl:1:single", selected_count=1, char_count=1,
+                         height=0.78, dot_diameter=None, spacing=None)
+        self._poll_char_selection(win, service, single)
+        self.assertEqual(_values(win), (0.78, 0.2, 0.22))
+        self._poll_char_selection(win, service, CharSelectionInfo(work_layer="gtl", selection_token="gtl:0"))
+        self.assertEqual(_values(win), (0.78, 0.2, 0.22))
+        self.assertIn("未选中", win.measured_strip.text())
+        self.assertIn("已选 0 项", win._header_subtitle_label.text())
+        win.close()
+        self.assertFalse(win._selection_timer.isActive())
+
+    def test_char_edit_polls_do_not_overlap_or_run_while_hidden_or_busy(self):
+        from threading import Event
+        from PyQt5.QtTest import QTest
+
+        service = _SelectionService()
+        started, release = Event(), Event()
+        inspect = service.inspect_selection
+
+        def blocked_inspection(job, step, last_token):
+            result = inspect(job, step, last_token)
+            started.set()
+            release.wait(2)
+            return result
+
+        service.inspect_selection = blocked_inspection
+        win = self._track(CharEditWindow(service))
+        self.assertFalse(win._selection_timer.isActive())
+        win._selection_timer.timeout.emit()
+        self.assertFalse(win._poll_pending)
+        win.show()
+        win._busy = True
+        try:
+            win._selection_timer.timeout.emit()
+            self.assertFalse(win._poll_pending)
+        finally:
+            win._busy = False
+        try:
+            win._selection_timer.timeout.emit()
+            self.assertTrue(started.wait(1))
+            self.assertTrue(win._poll_pending)
+            win._selection_timer.timeout.emit()
+            win.hide()
+            self.assertFalse(win._selection_timer.isActive())
+            win.show()
+            self.assertTrue(win._selection_timer.isActive())
+            win._selection_timer.timeout.emit()
+        finally:
+            release.set()
+        for _ in range(200):
+            QTest.qWait(5)
+            if not win._poll_pending:
+                break
+        self.assertFalse(win._poll_pending)
+        self.assertEqual(len(service.polls), 1)
+        self._poll_char_selection(win, service, replace(service.selection, selection_token="new", height=2.0))
+        self.assertEqual(win.height_spin.value(), 2.0)
+
+    def test_char_edit_close_drops_pending_inspection(self):
+        from threading import Event, current_thread
+        from PyQt5.QtTest import QSignalSpy
+
+        service = _SelectionService()
+        started, release = Event(), Event()
+        workers = []
+
+        def delayed(*args):
+            workers.append(current_thread())
+            started.set()
+            release.wait(2)
+            return replace(service.selection, selection_token="late", height=2.0)
+
+        service.inspect_selection = delayed
+        win = self._track(CharEditWindow(service))
+        win.show()
+        received = QSignalSpy(win._selection_ready)
+        win._poll_selection()
+        try:
+            self.assertTrue(started.wait(1))
+            epoch = win._poll_epoch
+            win.close()
+            self.assertTrue(win._poll_stopped)
+            self.assertGreater(win._poll_epoch, epoch)
+            self.assertFalse(win._selection_timer.isActive())
+        finally:
+            release.set()
+        workers[0].join(1)
+        self.assertFalse(workers[0].is_alive())
+        self.assertEqual(len(received), 0)
+
+    def test_char_edit_bar_sync_and_warning(self):
+        from PyQt5.QtWidgets import QApplication, QPushButton
+
+        service = _SelectionService()
+        win = self._track(CharEditWindow(service))
+        win.show()
+        win.btn_select.click()
+        bar = win._selection_bar
+        QApplication.processEvents()
+        self.assertTrue(win._selection_timer.isActive())
+        bar.hide()
+        self.assertFalse(win._selection_timer.isActive())
+        bar.show()
+        self.assertTrue(win._selection_timer.isActive())
+        for widget in (win, bar):
+            self.assertIsInstance(widget.lock_check, QPushButton)
+            self.assertEqual(widget.lock_check.property("variant"), "choice")
+        self.assertEqual(_values(bar), _values(win))
+        for name, value in (("height_spin", 1.2), ("dot_spin", 0.14), ("spacing_spin", 0.25)):
+            spin = getattr(bar, name)
+            editor = spin.lineEdit()
+            available = editor.contentsRect().marginsRemoved(editor.textMargins()).width()
+            self.assertGreaterEqual(available, editor.fontMetrics().horizontalAdvance(spin.textFromValue(spin.maximum())))
+            spin.setValue(value)
+            self.assertEqual(getattr(win, name).value(), value)
+            getattr(win, name).stepUp()
+            self.assertAlmostEqual(getattr(win, name).value(), spin.value(), places=10)
+        for label in ("0.6", "0.8", "1.0"):
+            next(b for b in bar.findChildren(QPushButton) if b.text() == label).click()
+            self.assertEqual(win.height_spin.value(), float(label))
+            self.assertEqual(_values(win), _values(bar))
+        bar.lock_check.click()
+        self.assertTrue(win.lock_check.isChecked())
+        self.assertEqual(win.lock_check.property("active"), "true")
+        before = _values(bar)
+        changed = replace(service.selection, selection_token="gtl:12:changed", height=1.823)
+        self._poll_char_selection(win, service, changed)
+        self.assertIn("1.823", bar.measured_strip.text())
+        self.assertEqual(_values(bar), before)
+        win.lock_check.click()
+        self.assertFalse(bar.lock_check.isChecked())
+        self.assertEqual(bar.lock_check.property("active"), "false")
+        multi = CharSelectionInfo(
+            work_layer="gtl", selected_count=20, selection_token="gtl:20:multi", status="multi_group",
+            group_count=2, message="检测到 2 组不同位置字符，请改为单组框选",
+        )
+        self._poll_char_selection(win, service, multi)
+        for widget in (win, bar):
+            self.assertIn("2 组", widget.measured_strip.text())
+            self.assertIn("单组", widget.measured_strip.text())
+            self.assertEqual(_values(widget), before)
+        self._poll_char_selection(win, service, changed)
+        self.assertEqual(_values(bar), (1.823, 0.135, 0.175))
+        self.assertEqual(_values(bar), _values(win))
+        bar.cancel_button.click()
+
+    def test_char_edit_bar_input_shortcuts(self):
+        from PyQt5.QtCore import Qt
+        from PyQt5.QtTest import QTest
+        from PyQt5.QtWidgets import QApplication
+
+        service = _SelectionService()
+        win = self._track(CharEditWindow(service))
+        win.show()
+        win.btn_select.click()
+        bar = win._selection_bar
+        bar.activateWindow()
+        QApplication.processEvents()
+        for spin in (bar.height_spin, bar.dot_spin, bar.spacing_spin):
+            spin.setFocus()
+            self.assertTrue(spin.hasFocus())
+            for key in (Qt.Key_Space, Qt.Key_Return, Qt.Key_Enter):
+                QTest.keyClick(spin, key)
+                self.assertTrue(win.wait_for_idle())
+                self.assertEqual(service.runs, [])
+        bar.height_spin.setValue(1.35)
+        for count, key in enumerate((Qt.Key_Return, Qt.Key_Enter), 1):
+            bar.height_spin.setFocus()
+            QTest.keyClick(bar.height_spin, key, Qt.ControlModifier)
+            self.assertTrue(win.wait_for_idle())
+            self.assertEqual(len(service.runs), count)
+            self.assertEqual(service.runs[-1].height, 1.35)
+        self._poll_char_selection(win, service, service.selection)
+        self.assertEqual(bar.height_spin.value(), 1.35)
+        bar.height_spin.setFocus()
+        QTest.keyClick(bar.height_spin, Qt.Key_Escape)
+        self.assertFalse(bar.height_spin.hasFocus())
+        self.assertTrue(bar.isVisible())
+        QTest.keyClick(bar, Qt.Key_Space)
+        self.assertTrue(win.wait_for_idle())
+        self.assertEqual(len(service.runs), 3)
+        bar.cancel_button.click()
+
     def test_char_edit_compact_layout_and_refresh(self):
         from PyQt5.QtWidgets import QApplication, QLabel, QPushButton
         from xytd_cam.ui.theme.liquid_theme import get_theme_manager
@@ -63,7 +313,8 @@ class _SmokeCharEdit:
         help_badge = next(label for label in labels if label.property("badge") == "help")
         self.assertIn("框选一组", help_badge.toolTip())
         self.assertIn("工作层", help_badge.toolTip())
-        self.assertFalse(any("框选一组" in label.text() for label in labels))
+        self.assertIn("框选一组", win.measured_strip.toolTip())
+        self.assertFalse(any("框选一组" in label.text() for label in labels if label is not win.measured_strip))
 
         width = win.width()
         win.btn_refresh.click()
@@ -121,9 +372,6 @@ class _SmokeCharEdit:
 
     def test_char_edit_window_selection_bar_and_dual_theme(self):
         from PyQt5.QtWidgets import QApplication, QRadioButton, QSizePolicy
-        from xytd_cam.ui.tools.char_edit_window import _SelectionBar
-        from xytd_cam.ui.theme.liquid_theme import get_theme_manager
-        from xytd_cam.ui.theme.tokens import THEME_DARK, THEME_LIGHT
 
         captured = []
         responses = [
@@ -175,6 +423,18 @@ class _SmokeCharEdit:
         self.assertEqual(captured[0].direction, "Y")
         self.assertEqual(win._context.work_layer, "gbo")
         self.assertIn("gbo", win._header_subtitle_label.text())
+        self._check_char_bar_feedback(win, captured, compact_size, controls, heights)
+
+        # 上次成功参数已持久化记忆，新开窗自动回填
+        reopened = self._track(CharEditWindow(_StubCharEditService()))
+        self.assertEqual(_values(reopened), (1.2, 0.15, 0.2))
+        self.assertEqual(reopened.current_direction(), "Y")
+
+    def _check_char_bar_feedback(self, win, captured, compact_size, controls, heights):
+        from PyQt5.QtWidgets import QApplication
+        from xytd_cam.ui.tools.char_controls import _SelectionBar
+        from xytd_cam.ui.theme.liquid_theme import get_theme_manager
+        from xytd_cam.ui.theme.tokens import THEME_DARK, THEME_LIGHT
 
         # 进入右上角悬浮连续框选栏
         win.btn_select.click()
@@ -230,11 +490,3 @@ class _SmokeCharEdit:
             self.assertEqual([widget.height() for widget in controls], heights)
         finally:
             mgr.apply_theme(THEME_LIGHT, persist=False)
-
-        # 上次成功参数已持久化记忆，新开窗自动回填
-        reopened = self._track(CharEditWindow(_StubCharEditService()))
-        self.assertEqual(
-            (reopened.height_spin.value(), reopened.dot_spin.value(), reopened.spacing_spin.value()),
-            (1.2, 0.15, 0.2),
-        )
-        self.assertEqual(reopened.current_direction(), "Y")

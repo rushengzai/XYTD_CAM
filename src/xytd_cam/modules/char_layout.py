@@ -1,9 +1,11 @@
-"""字符编辑多组自动拆分、任意角度拟合、逐组排版与旋转复核。"""
+"""字符编辑单组校验、任意角度拟合、排版与旋转复核。"""
 
 from __future__ import annotations
 
 import math
+from bisect import bisect_left, bisect_right
 from dataclasses import dataclass, replace
+from itertools import accumulate
 from statistics import median
 from typing import Dict, List, Optional, Sequence, Tuple
 
@@ -13,7 +15,7 @@ from xytd_cam.modules.origin.translation import LayerSnapshot, layer_snapshot
 from .char_geometry import (
     DEFAULT_DOT_DIAMETER, DEFAULT_SPACING, _CharBox, _FeatureGeom, _TextMeta,
     _char_boxes_from_features, _connected_boxes, _group_uniform_scale, _parse_feature_geoms,
-    _plan_rearrange_moves, _safe_select_rect, _scale_box, _union_boxes, rotate_coords_cw, rotate_point_cw,
+    _plan_rearrange_moves, _safe_select_rect, _scale_box, _union_boxes, rotate_coords_cw,
 )
 
 
@@ -69,10 +71,8 @@ def _pca_axis_deg(points: Sequence[Tuple[float, float]]) -> Optional[float]:
 
 
 def _dominant_stroke_mod90(geoms: Sequence[_FeatureGeom], indices: Sequence[int]) -> Optional[float]:
-    """用直笔画方向 mod 90° 的长度加权圆均值精修倾斜角（范围 (-45, 45]）。"""
-    sum_cos = 0.0
-    sum_sin = 0.0
-    total_len = 0.0
+    """仅在模 90° 的最强方向峰内求圆均值，避免斜笔画抵消正交骨架。"""
+    samples = []
     for idx in indices:
         geom = geoms[idx]
         if geom.kind == "A":
@@ -81,13 +81,33 @@ def _dominant_stroke_mod90(geoms: Sequence[_FeatureGeom], indices: Sequence[int]
             length = math.hypot(x2 - x1, y2 - y1)
             if length < 0.02:
                 continue
-            theta = math.atan2(y2 - y1, x2 - x1)
-            sum_cos += length * math.cos(4.0 * theta)
-            sum_sin += length * math.sin(4.0 * theta)
-            total_len += length
-    if total_len <= 1e-9 or math.hypot(sum_cos, sum_sin) < total_len * 0.25:
+            angle = math.degrees(math.atan2(y2 - y1, x2 - x1)) % 90.0
+            samples.append((angle, length))
+    if not samples:
         return None
-    return math.degrees(math.atan2(sum_sin, sum_cos)) / 4.0
+
+    # 展开跨 0° 的邻域，用前缀和统计窗口长度，避免逐对比较所有笔画。
+    samples.sort()
+    ring = [(a - 90, w) for a, w in samples if a >= 87] + samples + [
+        (a + 90, w) for a, w in samples if a <= 3
+    ]
+    angles, weights = zip(*ring)
+    prefix = list(accumulate(weights, initial=0.0))
+    best = 0.0
+    start = stop = 0
+    for angle, _ in samples:
+        left = bisect_left(angles, angle - 3.0)
+        right = bisect_right(angles, angle + 3.0)
+        weight = prefix[right] - prefix[left]
+        if weight > best:
+            best, start, stop = weight, left, right
+    if best < math.fsum(w for _, w in samples) * 0.25:
+        return None
+    peak = ring[start:stop]
+    x = math.fsum(w * math.cos(math.radians(4 * a)) for a, w in peak)
+    y = math.fsum(w * math.sin(math.radians(4 * a)) for a, w in peak)
+    result = math.degrees(math.atan2(y, x)) / 4.0
+    return 45.0 if result == -45.0 else result
 
 
 def _refine_line_angle(raw_deg: float, stroke_mod90: Optional[float]) -> float:
@@ -158,24 +178,14 @@ def _merge_overlapping_components(components: Sequence[_CharBox]) -> Tuple[_Char
     return tuple(current)
 
 
-def _split_component_groups(
-    components: Sequence[_CharBox],
-    *,
-    dot_diameter: float,
-    spacing: float,
-) -> List[List[int]]:
-    """按最近邻共线链式分组，将单次框选拆分为 1..N 组独立文字行。"""
-    n = len(components)
-    if n <= 1:
-        return [list(range(n))] if n == 1 else []
-
+def _attach_small_components(components: Sequence[_CharBox], dot_diameter: float):
     spans = [max(b.ink_width, b.ink_height) for b in components]
     sorted_spans = sorted(spans)
     ref_size = max(median(sorted_spans[len(sorted_spans) // 2:]), dot_diameter, 0.2)
 
     # 先识别附着在主字旁的小分体笔画（如 i 的点、:、.、短横），防止干扰主轴拟合。
     small_limit = ref_size * 0.55
-    attach_gap = max(0.08, ref_size * 0.35)
+    attach_gap = max(0.08, ref_size * 0.6)
     mains: List[int] = []
     smalls: List[int] = []
     for idx, span in enumerate(spans):
@@ -184,7 +194,7 @@ def _split_component_groups(
         else:
             mains.append(idx)
     if not mains:
-        mains = list(range(n))
+        mains = list(range(len(components)))
         smalls = []
 
     attached: Dict[int, List[int]] = {i: [i] for i in mains}
@@ -199,6 +209,21 @@ def _split_component_groups(
         mains.append(s_idx)
         attached[s_idx] = [s_idx]
 
+    return ref_size, mains, attached
+
+
+def _split_component_groups(
+    components: Sequence[_CharBox],
+    *,
+    dot_diameter: float,
+    spacing: float,
+) -> List[List[int]]:
+    """按最近邻共线链式分组，将单次框选拆分为 1..N 组独立文字行。"""
+    n = len(components)
+    if n <= 1:
+        return [list(range(n))] if n == 1 else []
+
+    ref_size, mains, attached = _attach_small_components(components, dot_diameter)
     if len(mains) <= 1:
         return [[idx for m in mains for idx in attached[m]]]
 
@@ -397,10 +422,7 @@ def plan_char_groups(
         return ()
 
     mode = (direction or "AUTO").strip().upper()
-    if mode in ("X", "Y"):
-        groups = [list(range(len(components)))]
-    else:
-        groups = _split_component_groups(components, dot_diameter=dot_diameter, spacing=spacing)
+    groups = _split_component_groups(components, dot_diameter=dot_diameter, spacing=spacing)
 
     plans: List[_CharGroupPlan] = []
     for comp_ids in groups:
@@ -500,24 +522,6 @@ class _CharArrangeMixin:
                 f"第 {index + 1} 个字符{stage_desc}选区不符（预期 {len(box.members)}，实际 {selected}），已中止。"
             )
 
-    def _clear_layer(self, job: str, step: str, layer: str, errors: List[str]) -> None:
-        com = self._client.checked_com
-        with self._client.isolated_layer_scope(
-            layer, work_layer=layer, clear_selection=True, restore_state=False, errors=errors,
-        ):
-            self._require_isolated(job, step, layer)
-            com("filter_reset", filter_name="popup")
-            com(
-                "filter_area_end",
-                filter_name="popup",
-                operation="select",
-                area_type="none",
-                inside_area="no",
-                intersect_area="no",
-            )
-            if _parse_count(com("get_select_count")) > 0:
-                com("sel_delete")
-
     def _rotate_layer(
         self,
         job: str,
@@ -560,95 +564,6 @@ class _CharArrangeMixin:
                 x_offset=0,
                 y_offset=0,
             )
-            com("sel_clear_feat")
-
-    def _isolate_aligned_group(
-        self,
-        job: str,
-        step: str,
-        layer: str,
-        plan: _CharGroupPlan,
-        all_plans: Sequence[_CharGroupPlan],
-        geoms: Sequence[_FeatureGeom],
-        dot_diameter: float,
-        errors: List[str],
-        *,
-        select_radius: Optional[float] = None,
-    ) -> None:
-        """在已旋转摆正的 layer 中精准选中本组，反选删除其他组，避免斜放组水平框选压角。"""
-        rot = plan.rotate_to_align_deg
-        ax, ay = plan.anchor_x, plan.anchor_y
-
-        def rotated_box(box: _CharBox) -> _CharBox:
-            xs: List[float] = []
-            ys: List[float] = []
-            ink_xmin = ink_ymin = float("inf")
-            ink_xmax = ink_ymax = float("-inf")
-            for idx in box.members:
-                geom = geoms[idx]
-                radius = dot_diameter / 2.0 if geom.kind in ("L", "A", "P", "T", "B") else 0.0
-                for px, py in geom.points:
-                    rx, ry = rotate_point_cw(px, py, ax, ay, rot) if abs(rot) >= 1e-4 else (px, py)
-                    xs.append(rx)
-                    ys.append(ry)
-                    ink_xmin = min(ink_xmin, rx - radius)
-                    ink_xmax = max(ink_xmax, rx + radius)
-                    ink_ymin = min(ink_ymin, ry - radius)
-                    ink_ymax = max(ink_ymax, ry + radius)
-            xmin, xmax, ymin, ymax = min(xs), max(xs), min(ys), max(ys)
-            return _CharBox(
-                xmin, xmax, ymin, ymax, box.members,
-                pad_left=max(0.0, xmin - ink_xmin),
-                pad_right=max(0.0, ink_xmax - xmax),
-                pad_bottom=max(0.0, ymin - ink_ymin),
-                pad_top=max(0.0, ink_ymax - ymax),
-            )
-
-        target_boxes = [rotated_box(b) for b in plan.component_boxes]
-        other_boxes = [
-            rotated_box(b)
-            for other in all_plans if other is not plan
-            for b in other.component_boxes
-        ]
-        all_boxes = target_boxes + other_boxes
-        total_features = sum(len(p.member_indices) for p in all_plans)
-
-        com = self._client.checked_com
-        with self._client.isolated_layer_scope(
-            layer, work_layer=layer, clear_selection=True, restore_state=False, errors=errors,
-        ):
-            self._require_isolated(job, step, layer)
-            com("filter_reset", filter_name="popup")
-            com("sel_clear_feat")
-            total = 0
-            for idx, box in enumerate(target_boxes):
-                xmin, ymin, xmax, ymax = _safe_select_rect(box, all_boxes, idx, max_pad=select_radius)
-                com("filter_area_strt")
-                com("filter_area_xy", x=round(xmin, 6), y=round(ymin, 6))
-                com("filter_area_xy", x=round(xmax, 6), y=round(ymax, 6))
-                com(
-                    "filter_area_end",
-                    filter_name="popup",
-                    operation="select",
-                    inside_area="yes",
-                    intersect_area="no",
-                    area_type="rectangle",
-                )
-                total += len(box.members)
-                selected = _parse_count(com("get_select_count"))
-                if selected != total:
-                    raise RuntimeError(
-                        f"多组字符拆分选区不符（预期 {total}，实际 {selected}），已中止，原图形未改动。"
-                    )
-            com("sel_reverse")
-            expected_other = total_features - len(plan.member_indices)
-            actual_other = _parse_count(com("get_select_count"))
-            if actual_other != expected_other:
-                raise RuntimeError(
-                    f"多组字符反选数量不符（预期 {expected_other}，实际 {actual_other}），已中止，原图形未改动。"
-                )
-            if actual_other > 0:
-                com("sel_delete")
             com("sel_clear_feat")
 
     def _arrange(
@@ -739,14 +654,13 @@ class _CharArrangeMixin:
         plan: _CharGroupPlan,
         errors: List[str],
         *,
-        already_rotated: bool = False,
         select_radius: Optional[float] = None,
     ) -> Tuple[int, LayerSnapshot]:
         """在独立隔离层完成单组的摆正旋转、整组缩放排版与逆旋转还原。"""
         client = self._client
         job, step = request.job.strip(), request.step.strip()
         rot = plan.rotate_to_align_deg
-        if abs(rot) >= 1e-4 and not already_rotated:
+        if abs(rot) >= 1e-4:
             self._rotate_layer(job, step, layer, rot, plan.anchor_x, plan.anchor_y, errors)
 
         aligned_text = client.do_info_text(f"-t layer -e {base}/{layer} -d FEATURES", units="mm")

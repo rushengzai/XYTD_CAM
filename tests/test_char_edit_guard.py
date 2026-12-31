@@ -67,6 +67,16 @@ class _LateChange(_SimGenesisClient):
 class CharEditGuardTests(unittest.TestCase):
     request = CharEditRequest("job1", "edit", "gto", direction="X")
 
+    def test_polling_never_reads_features_from_another_page(self):
+        for job, step in (("job2", "edit"), ("job1", "pnl"), ("", "")):
+            with self.subTest(job=job, step=step):
+                client = _SimGenesisClient(job=job, step=step)
+                info = CharEditService(client).inspect_selection("job1", "edit")
+                self.assertEqual(info.status, "unsupported")
+                self.assertTrue(info.message)
+                self.assertEqual((info.height, info.dot_diameter, info.spacing), (None, None, None))
+                self.assertEqual(client.calls, [("get_active_context", {"live": True})])
+
     def test_changed_inputs_after_cover_abort_before_delete(self):
         for fault in ("selection", "count", "background", "ceorg", "cestg", "step", "read"):
             with self.subTest(fault=fault):

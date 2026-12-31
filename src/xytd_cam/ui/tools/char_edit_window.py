@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import threading
+import weakref
+from contextlib import suppress
+from dataclasses import replace
 from typing import Any, Callable, Optional, Tuple
 
-from PyQt5.QtCore import Qt
+from PyQt5.QtCore import QEvent, QSignalBlocker, Qt, QTimer, pyqtSignal
 from PyQt5.QtGui import QCursor
 from PyQt5.QtWidgets import (
     QApplication,
@@ -17,13 +21,16 @@ from PyQt5.QtWidgets import (
     QWidget,
 )
 
-from ..widgets.base_dialog import BaseToolDialog, SegmentedControl, StatusBanner, make_help_badge
-from xytd_cam.contracts import CharEditContext, CharEditRequest, CharEditResult
+from ..widgets.base_dialog import BaseToolDialog, SegmentedControl, StatusBanner, make_help_badge, repolish
+from xytd_cam.contracts import CharEditContext, CharEditRequest, CharEditResult, CharSelectionInfo
+from xytd_cam.core.rpc_bridge import RpcServiceProxy
 from ..theme.liquid_theme import load_dock_prefs, save_dock_prefs
 from ..theme.tokens import MOTION, SPACING, module_version
 from ..widgets.window_utils import CollapsibleReveal, bring_to_front, ensure_qt_app
 
-from .char_controls import _DotMatrixPreview, _mm_spin, _SelectionBar, _SelectionBarMixin, _TIPS
+from .char_controls import (
+    _DotMatrixPreview, _lock_check, _MeasuredStrip, _mm_spin, _SelectionBar, _SelectionBarMixin, _TIPS,
+)
 
 
 __all__ = ["CharEditWindow"]
@@ -62,8 +69,11 @@ def _load_saved_params() -> Tuple[float, float, float, str]:
         direction,
     )
 
+
 class CharEditWindow(_SelectionBarMixin, BaseToolDialog):
     """转圆点字主窗体：参数配置 + 单次确定 / 右上角悬浮连续框选模式。"""
+
+    _selection_ready = pyqtSignal(int, object)
 
     def __init__(
         self,
@@ -78,7 +88,26 @@ class CharEditWindow(_SelectionBarMixin, BaseToolDialog):
         self._context: CharEditContext = resolved
         self._selection_bar: Optional[_SelectionBar] = None
         self._done_count = 0
+        self._poll_pending = False
+        self._poll_epoch = 0
+        self._poll_stopped = False
+        self._last_token = ""
+        self._display_token: Optional[str] = None
         self._build_layout()
+        self._apply_selection(resolved.selection)
+        self._selection_ready.connect(self._finish_poll, Qt.QueuedConnection)
+        self._selection_timer = QTimer(self)
+        self._selection_timer.timeout.connect(self._poll_selection)
+        self._selection_timer.setInterval(650)
+        owner = weakref.ref(self)
+
+        def stop_polling() -> None:
+            window = owner()
+            if window is not None:
+                window._stop_polling()
+
+        self._app.aboutToQuit.connect(stop_polling)
+        self.destroyed.connect(stop_polling)
         self.bind_standard_shortcuts(on_confirm=self._on_confirm, on_cancel=self._on_cancel)
         self.finalize_window(420, min_w=360, min_h=280, auto_height=True)
         self._compact_height = self.minimumHeight()
@@ -169,7 +198,7 @@ class CharEditWindow(_SelectionBarMixin, BaseToolDialog):
         card_layout.setSpacing(SPACING.md)
 
         dimensions = QVBoxLayout()
-        dimensions.setSpacing(6)
+        dimensions.setSpacing(SPACING.xs)
         heading = QHBoxLayout()
         heading.setSpacing(SPACING.xs)
         title = QLabel("参数设置", card)
@@ -177,13 +206,18 @@ class CharEditWindow(_SelectionBarMixin, BaseToolDialog):
         heading.addWidget(title)
         heading.addWidget(make_help_badge("\n".join(_TIPS), card))
         heading.addStretch(1)
+        self.lock_check = _lock_check(card)
+        self.lock_check.toggled.connect(self._refresh_measurements)
+        heading.addWidget(self.lock_check)
         dimensions.addLayout(heading)
+        self.measured_strip = _MeasuredStrip(card)
+        dimensions.addWidget(self.measured_strip)
 
         self.height_spin = _mm_spin(card, init_h, maximum=_HEIGHT_RANGE[1], minimum=_HEIGHT_RANGE[0])
         self.dot_spin = _mm_spin(card, init_d, maximum=_DOT_RANGE[1], minimum=_DOT_RANGE[0])
         self.spacing_spin = _mm_spin(card, init_s, maximum=_SPACING_RANGE[1], minimum=_SPACING_RANGE[0])
         fields = QGridLayout()
-        fields.setSpacing(6)
+        fields.setSpacing(SPACING.xs)
         for column, (label, spin) in enumerate((
             ("字符高度 (mm)", self.height_spin),
             ("字符 D 码 (mm)", self.dot_spin),
@@ -205,7 +239,7 @@ class CharEditWindow(_SelectionBarMixin, BaseToolDialog):
         if init_dir != "AUTO":
             self.direction_control.setCurrentData(init_dir, animate=False)
         direction_row = QHBoxLayout()
-        direction_row.setSpacing(6)
+        direction_row.setSpacing(SPACING.xs)
         direction_label = QLabel("字符方向", card)
         direction_label.setProperty("role", "secondary")
         direction_row.addWidget(direction_label)
@@ -216,7 +250,7 @@ class CharEditWindow(_SelectionBarMixin, BaseToolDialog):
         self.btn_select.setAutoDefault(False)
         self.btn_select.setCursor(QCursor(Qt.PointingHandCursor))
         self.btn_select.setObjectName("charEditSelect")
-        self.btn_select.setToolTip("隐藏主窗并弹出置顶悬浮栏，在 Genesis 中连续框选多组文字")
+        self.btn_select.setToolTip("隐藏主窗并弹出置顶悬浮栏，在 Genesis 中逐组框选文字")
         self.btn_select.clicked.connect(self._on_select)
         card_layout.addWidget(self.btn_select)
 
@@ -226,12 +260,142 @@ class CharEditWindow(_SelectionBarMixin, BaseToolDialog):
         return str(self.direction_control.currentData() or "AUTO").upper()
 
     def _on_params_changed(self, *_args) -> None:
+        self._sync_params()
+        self._clear_banners()
+
+    def _sync_params(self) -> None:
         self.preview_bar.set_params(
             self.height_spin.value(),
             self.dot_spin.value(),
             self.spacing_spin.value(),
         )
-        self._clear_banners()
+        bar = self._selection_bar
+        if bar is not None:
+            for source, target in self._spin_pairs(bar):
+                if source.value() != target.value():
+                    with QSignalBlocker(target):
+                        target.setValue(source.value())
+            bar.set_active_preset(self.height_spin.value())
+            bar.set_summary(self._params_summary())
+
+    def _spin_pairs(self, bar: _SelectionBar):
+        return (
+            (self.height_spin, bar.height_spin),
+            (self.dot_spin, bar.dot_spin),
+            (self.spacing_spin, bar.spacing_spin),
+        )
+
+    def _refresh_measurements(self) -> None:
+        locked = self.lock_check.isChecked()
+        self.measured_strip.set_selection(self._context.selection, locked)
+        bar = self._selection_bar
+        if bar is not None:
+            with QSignalBlocker(bar.lock_check):
+                bar.lock_check.setChecked(locked)
+            repolish(bar.lock_check, active="true" if locked else "false")
+            bar.measured_strip.set_selection(self._context.selection, locked)
+
+    def _stop_polling(self) -> None:
+        if self._poll_stopped:
+            return
+        self._poll_stopped = True
+        self._poll_epoch += 1
+        self._poll_pending = False
+        with suppress(RuntimeError):
+            self._selection_timer.stop()
+
+    def _sync_poll_timer(self) -> None:
+        if self._poll_stopped or self._closed or QApplication.closingDown():
+            return
+        bar = self._selection_bar
+        if self.isVisible() or (bar is not None and bar.isVisible()):
+            if not self._selection_timer.isActive():
+                self._selection_timer.start()
+        elif self._selection_timer.isActive():
+            self._selection_timer.stop()
+            self._poll_epoch += 1
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        self._sync_poll_timer()
+
+    def hideEvent(self, event) -> None:
+        super().hideEvent(event)
+        self._sync_poll_timer()
+
+    def eventFilter(self, watched, event) -> bool:
+        if watched is getattr(self, "_selection_bar", None) and event.type() in (QEvent.Show, QEvent.Hide):
+            self._sync_poll_timer()
+        return super().eventFilter(watched, event)
+
+    def _poll_selection(self) -> None:
+        bar = self._selection_bar
+        if self._closed or self._poll_stopped or self._busy or self._poll_pending or QApplication.closingDown():
+            return
+        if not self.isVisible() and not (bar and bar.isVisible()):
+            return
+        inspect = getattr(self._service, "inspect_selection", None)
+        if not callable(inspect):
+            return
+        self._poll_pending = True
+        job, step, token = self._context.job, self.current_step(), self._last_token
+        # Runner 与工作台均从首参 DTO 核验目标工单；本地服务保留字符串接口。
+        target = CharEditRequest(job, step) if isinstance(self._service, RpcServiceProxy) else job
+        epoch = self._poll_epoch
+        owner = weakref.ref(self)
+
+        # 后台测值不进入交互任务队列，避免周期性闪烁忙碌指示或阻止关闭。
+        def _read() -> None:
+            try:
+                info = inspect(target, step, token)
+            except Exception:
+                info = CharSelectionInfo(status="unsupported", message="无法读取选区，请核对当前编辑页")
+            window = owner()
+            if window is None or window._closed or window._poll_stopped:
+                return
+            if epoch != window._poll_epoch or QApplication.closingDown():
+                # 旧请求不再发信号；释放占位，恢复显示或执行完成后可以继续轮询。
+                window._poll_pending = False
+                return
+            with suppress(RuntimeError):  # 非模态窗口可能已由 Qt 销毁。
+                window._selection_ready.emit(epoch, info)
+
+        threading.Thread(target=_read, daemon=True).start()
+
+    def _finish_poll(self, epoch: int, info: CharSelectionInfo) -> None:
+        self._poll_pending = False
+        if self._closed or self._poll_stopped or self._busy or epoch != self._poll_epoch:
+            return
+        if isinstance(info, CharSelectionInfo) and info.changed:
+            self._apply_selection(info)
+
+    def _apply_selection(self, info: Optional[CharSelectionInfo]) -> None:
+        if info is None:
+            self._last_token = ""
+            self._refresh_measurements()
+            return
+        if not info.changed:
+            return
+        self._last_token = info.selection_token
+        # 执行后重新读取完整测值；同一选区不得冲掉刚提交的目标值。
+        new_selection = self._display_token != info.selection_token
+        if info.selection_token:
+            self._display_token = info.selection_token
+        self._context = replace(
+            self._context, selection=info, work_layer=info.work_layer, selected_count=info.selected_count,
+        )
+        self._update_header_subtitle()
+        if self._selection_bar is not None:
+            self._selection_bar.set_work_layer(info.work_layer)
+        if new_selection and info.status == "ok" and not self.lock_check.isChecked():
+            for spin, value in (
+                (self.height_spin, info.height), (self.dot_spin, info.dot_diameter), (self.spacing_spin, info.spacing),
+            ):
+                if value is not None:
+                    with QSignalBlocker(spin):
+                        spin.setValue(max(spin.minimum(), min(spin.maximum(), value)))
+            self._sync_params()
+        self._refresh_measurements()
 
     def _sync_window_min_height(self, reveal_height: int) -> None:
         layout = self.layout()
@@ -271,6 +435,8 @@ class CharEditWindow(_SelectionBarMixin, BaseToolDialog):
         self.status_label.setToolTip(text if tooltip is None else tooltip)
 
     def _set_busy(self, busy: bool, text: str = "") -> None:
+        if busy:
+            self._poll_epoch += 1
         self.set_busy_controls(
             busy,
             self.step_combo,
@@ -278,6 +444,7 @@ class CharEditWindow(_SelectionBarMixin, BaseToolDialog):
             self.height_spin,
             self.dot_spin,
             self.spacing_spin,
+            self.lock_check,
             self.direction_control,
             self.btn_select,
             self.btn_cancel,
@@ -300,14 +467,7 @@ class CharEditWindow(_SelectionBarMixin, BaseToolDialog):
     def _sync_work_layer_display(self, work_layer: str) -> None:
         cleaned = (work_layer or "").strip()
         if cleaned and cleaned != self._context.work_layer:
-            self._context = CharEditContext(
-                job=self._context.job,
-                step=self._context.step,
-                layers=self._context.layers,
-                steps=self._context.steps,
-                work_layer=cleaned,
-                selected_count=self._context.selected_count,
-            )
+            self._context = replace(self._context, work_layer=cleaned)
             self._update_header_subtitle()
         if self._selection_bar is not None:
             self._selection_bar.set_work_layer(self._context.work_layer)
@@ -324,9 +484,13 @@ class CharEditWindow(_SelectionBarMixin, BaseToolDialog):
 
     def _reload_context(self, step: Optional[str]) -> None:
         self._clear_banners()
+        previous = self._context.job, self._context.step
 
         def _loaded(context: CharEditContext) -> None:
+            if previous != (context.job, context.step):
+                self._display_token = None
             self._update_header_subtitle(context)
+            self._apply_selection(context.selection)
             self.step_combo.setToolTip(self.step_combo.currentText())
             self._set_status(
                 f"已刷新：{context.job}/{context.step} · 层 {context.work_layer or '未设定'}"
@@ -343,8 +507,9 @@ class CharEditWindow(_SelectionBarMixin, BaseToolDialog):
         if self._busy:
             return
         self._clear_banners()
-        self._open_selection_bar(
+        bar = self._open_selection_bar(
             self._params_summary(),
+            char_edit=True,
             work_layer=self._context.work_layer,
             on_execute=self._on_selection_execute,
             on_cancel=self._on_selection_cancel,
@@ -354,6 +519,13 @@ class CharEditWindow(_SelectionBarMixin, BaseToolDialog):
             active_preset=self.height_spin.value(),
             on_preset_selected=self._on_hud_height_preset,
         )
+        bar.installEventFilter(self)
+        self._sync_poll_timer()
+        self._sync_params()
+        self._refresh_measurements()
+        for main_spin, bar_spin in self._spin_pairs(bar):
+            bar_spin.valueChanged.connect(main_spin.setValue)
+        bar.lock_check.toggled.connect(self.lock_check.setChecked)
 
     def _on_hud_height_preset(self, value: object) -> None:
         try:
@@ -398,6 +570,8 @@ class CharEditWindow(_SelectionBarMixin, BaseToolDialog):
         self._restore_from_selection(self._selection_exit_summary(self._done_count))
 
     def _cleanup_on_close(self) -> None:
+        # BaseToolDialog.closeEvent 和 done 均在确认允许关闭后调用此钩子。
+        self._stop_polling()
         self._close_selection_bar()
         super()._cleanup_on_close()
 
@@ -407,6 +581,11 @@ class CharEditWindow(_SelectionBarMixin, BaseToolDialog):
         self.preview_bar.update()
         self.feedback_banner.refresh()
         self._refresh_selection_bar_theme()
+        self._refresh_measurements()
+        repolish(self.lock_check)
+        repolish(self.measured_strip)
+        if self._selection_bar is not None:
+            repolish(self._selection_bar.measured_strip)
 
     def _run_char_edit(
         self,
@@ -430,6 +609,7 @@ class CharEditWindow(_SelectionBarMixin, BaseToolDialog):
         self._set_busy(True, "正在编辑字符…")
 
         def _on_ok(result: CharEditResult) -> None:
+            self._last_token = ""
             if result.ok:
                 self._save_current_params()
             if result.work_layer:
@@ -442,6 +622,7 @@ class CharEditWindow(_SelectionBarMixin, BaseToolDialog):
                 self._show_feedback(result.ok, message)
 
         def _on_err(exc: Exception) -> None:
+            self._last_token = ""
             detail = str(exc).strip() or exc.__class__.__name__
             self._set_busy(False)
             if on_done is not None:

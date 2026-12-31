@@ -10,7 +10,7 @@ from .artwork import (
     LineCheckLocateRequest, LineCheckLocateResult, AlignFrameLine, AlignFrameContext, AlignFrameRequest,
     AlignFrameResult, MarkSmtCorner, MarkSmtLayerTarget, AddMarkSmtContext, AddMarkSmtRequest,
     AddMarkSmtResult, StretchEdgeContext, StretchEdgeRequest, StretchEdgeResult, CharEditContext,
-    CharEditRequest, CharEditResult, OriginContext, OriginRequest, OriginResult,
+    CharEditRequest, CharEditResult, CharSelectionInfo, OriginContext, OriginRequest, OriginResult,
 )
 from .copper import (
     DEFAULT_SUFFIX, DEFAULT_GRID_WIDTH, DEFAULT_GRID_SPACING, DEFAULT_HOLE_THRESHOLD,

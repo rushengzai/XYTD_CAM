@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import List, Optional, Tuple
 from xytd_cam.contracts import (
-    CharEditContext, CharEditRequest, CharEditResult, CopperContext, CopperRequest, CopperResult,
+    CharEditContext, CharEditRequest, CharEditResult, CharSelectionInfo, CopperContext, CopperRequest, CopperResult,
     LayerMeta,
     DrillAnalysisContext, DrillAnalysisRequest, DrillAnalysisResult, DrillGapPlace,
     DrillResizeContext, DrillResizeLayerInfo, DrillResizeRequest, DrillResizeResult,
@@ -213,6 +213,14 @@ class _PreviewCopperScriptService:
 class _PreviewCharEditService:
     """无 Genesis 环境下的转圆点字离线预览服务。"""
 
+    def inspect_selection(self, job: str = "", step: str = "", last_token: str = "") -> CharSelectionInfo:
+        token = "gto:12:0123abcd"
+        return CharSelectionInfo(
+            work_layer="gto", selected_count=12, selection_token=token, changed=last_token != token,
+            status="ok", source_kind="strokes", char_count=4, group_count=1,
+            height=0.8, dot_diameter=0.12, spacing=0.1, orientation_label="横排 0°",
+        )
+
     def load_context(self, step: Optional[str] = None) -> CharEditContext:
         layers = (
             LayerMeta("gto", "board", "silk_screen", "top"),
@@ -227,6 +235,7 @@ class _PreviewCharEditService:
             steps=("orig", "edit", "set", "pnl"),
             work_layer="gto",
             selected_count=12,
+            selection=self.inspect_selection(),
         )
 
     def run(self, request: CharEditRequest) -> CharEditResult:

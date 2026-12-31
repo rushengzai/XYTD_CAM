@@ -128,8 +128,8 @@ class RunnerTests(unittest.TestCase):
         self.assertIn("makedwg 缺少动作 load_context", stderr.getvalue())
         self.client.assert_not_called()
 
-    def test_dispatches_all_allowed_tools_and_actions_and_keeps_stdout_clear(self):
-        job, step, output = "工单", "pnl", "D:/导出"
+    @staticmethod
+    def _dispatch_cases(job, step, output):
         cases = (
             ("makedwg", MakeDwgService, "",
              dto.MakeDwgRequest(job, step, ("ct",)),
@@ -161,7 +161,8 @@ class RunnerTests(unittest.TestCase):
             ("align_frame", AlignFrameService, "", dto.AlignFrameRequest(job, step), {}),
             ("add_mark_smt", AddMarkSmtService, "", dto.AddMarkSmtRequest(job, step), {}),
             ("stretch_edge", StretchEdgeService, "", dto.StretchEdgeRequest(job, step, "ct"), {}),
-            ("char_edit", CharEditService, "", dto.CharEditRequest(job, step, "gto"), {}),
+            ("char_edit", CharEditService, "", dto.CharEditRequest(job, step, "gto"),
+             {"inspect_selection": (dto.CharEditRequest(job, step), step, "gto:0")}),
             ("gold_area", GoldAreaService, "", None,
              {"compute": (dto.GoldAreaRequest(job, step),)}),
             ("slot_add_one", SlotAddOneService, "", None,
@@ -195,6 +196,11 @@ class RunnerTests(unittest.TestCase):
             request = dto.OriginRequest(job, step, name)
             cls = OriginGeometryService if name in dto.GEOMETRY_TOOLS else OriginOperationsService
             cases += ((name, cls, "", request, {"preview": (request,), "locate": (request,)}),)
+        return cases
+
+    def test_dispatches_all_allowed_tools_and_actions_and_keeps_stdout_clear(self):
+        job, step, output = "工单", "pnl", "D:/导出"
+        cases = self._dispatch_cases(job, step, output)
         self.assertEqual(set(app_runner.TOOL_SPECS), {case[0] for case in cases})
         for tool_id, service_type, mode, run_request, extra in cases:
             tool = app_runner.TOOL_SPECS[tool_id]

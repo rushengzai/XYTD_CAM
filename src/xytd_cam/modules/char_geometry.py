@@ -153,12 +153,32 @@ class _FeatureGeom:
     bbox: Tuple[float, float, float, float]
     segments: Tuple[Tuple[float, float, float, float], ...]
     points: Tuple[Tuple[float, float], ...]
+    symbol: str = ""
 
 
 def _bbox_from_points(points: Sequence[Tuple[float, float]]) -> Tuple[float, float, float, float]:
     xs = [p[0] for p in points]
     ys = [p[1] for p in points]
     return min(xs), max(xs), min(ys), max(ys)
+
+
+def _stroke_geometry(kind: str, tokens: Sequence[str]) -> Optional[_FeatureGeom]:
+    size = {"L": 4, "A": 6}.get(kind, 2)
+    nums = _parse_floats(tokens, size)
+    if nums is None:
+        return None
+    symbol = tokens[size] if len(tokens) > size else ""
+    if kind == "L":
+        xs, ys, xe, ye = nums
+        pts = ((xs, ys), (xe, ye))
+        return _FeatureGeom(kind, _bbox_from_points(pts), ((xs, ys, xe, ye),), pts, symbol)
+    if kind == "A":
+        pts = _arc_points(*nums, _detect_arc_cw(tokens[6:]))
+        ordered = (pts[0], *pts[2:], pts[1])
+        segs = tuple((*p, *q) for p, q in zip(ordered, ordered[1:]))
+        return _FeatureGeom(kind, _bbox_from_points(pts), segs, pts, symbol)
+    x, y = nums
+    return _FeatureGeom(kind, (x, x, y, y), (), ((x, y),), symbol)
 
 
 def _parse_feature_geoms(text: str) -> Tuple[_FeatureGeom, ...]:
@@ -204,88 +224,29 @@ def _parse_feature_geoms(text: str) -> Tuple[_FeatureGeom, ...]:
             contour_cursor = None
             continue
 
-        if kind == "L":
-            nums = _parse_floats(tokens, 4)
-            if nums is None:
-                continue
-            xs, ys, xe, ye = nums
-            pts = ((xs, ys), (xe, ye))
-            geoms.append(_FeatureGeom("L", _bbox_from_points(pts), ((xs, ys, xe, ye),), pts))
+        if kind in ("L", "A", "P", "T", "B"):
+            geom = _stroke_geometry(kind, tokens)
+            if geom is not None:
+                geoms.append(geom)
             continue
-
-        if kind == "A":
-            nums = _parse_floats(tokens, 6)
-            if nums is None:
-                continue
-            xs, ys, xe, ye, xc, yc = nums
-            cw = _detect_arc_cw(tokens[6:])
-            pts = _arc_points(xs, ys, xe, ye, xc, yc, cw)
-            # 用弦/分段折线近似弧段连通，确保端点和弧身均能参与邻近判断。
-            ordered_pts = [pts[0]]
-            if len(pts) > 2:
-                ordered_pts.extend(pts[2:])
-            ordered_pts.append(pts[1])
-            segs = tuple(
-                (p[0], p[1], q[0], q[1]) for p, q in zip(ordered_pts, ordered_pts[1:])
-            )
-            geoms.append(_FeatureGeom("A", _bbox_from_points(pts), segs, pts))
+        if kind not in ("OB", "OS", "OC"):
             continue
-
-        if kind in ("P", "T", "B"):
-            nums = _parse_floats(tokens, 2)
-            if nums is None:
-                continue
-            x, y = nums
-            pts = ((x, y),)
-            geoms.append(_FeatureGeom(kind, (x, x, y, y), (), pts))
+        nums = _parse_floats(tokens, 4 if kind == "OC" else 2)
+        if nums is None:
             continue
-
-        if kind in ("OB", "OS", "OC"):
-            if kind == "OC":
-                nums = _parse_floats(tokens, 4)
-                if nums is None:
-                    continue
-                xe, ye, xc, yc = nums
-                cw = _detect_arc_cw(tokens[4:])
-                if contour_cursor is not None:
-                    arc_pts = _arc_points(contour_cursor[0], contour_cursor[1], xe, ye, xc, yc, cw)
-                else:
-                    arc_pts = ((xe, ye),)
-                if in_surface:
-                    if contour_cursor is not None:
-                        surface_segments.append((contour_cursor[0], contour_cursor[1], xe, ye))
-                    surface_points.extend(arc_pts)
-                else:
-                    segs = (
-                        ((contour_cursor[0], contour_cursor[1], xe, ye),)
-                        if contour_cursor is not None else ()
-                    )
-                    geoms.append(_FeatureGeom("OC", _bbox_from_points(arc_pts), segs, arc_pts))
-                contour_cursor = (xe, ye)
-            else:
-                nums = _parse_floats(tokens, 2)
-                if nums is None:
-                    continue
-                x, y = nums
-                if kind == "OB":
-                    contour_cursor = (x, y)
-                    if in_surface:
-                        surface_points.append((x, y))
-                    else:
-                        geoms.append(_FeatureGeom("OB", (x, x, y, y), (), ((x, y),)))
-                else:
-                    if in_surface:
-                        if contour_cursor is not None:
-                            surface_segments.append((contour_cursor[0], contour_cursor[1], x, y))
-                        surface_points.append((x, y))
-                    else:
-                        segs = (
-                            ((contour_cursor[0], contour_cursor[1], x, y),)
-                            if contour_cursor is not None else ()
-                        )
-                        pts = ((contour_cursor, (x, y)) if contour_cursor is not None else ((x, y),))
-                        geoms.append(_FeatureGeom("OS", _bbox_from_points(pts), segs, pts))
-                    contour_cursor = (x, y)
+        end = nums[0], nums[1]
+        start = None if kind == "OB" else contour_cursor
+        segs = ((*start, *end),) if start else ()
+        if kind == "OC" and start:
+            pts = _arc_points(*start, *nums, _detect_arc_cw(tokens[4:]))
+        else:
+            pts = (start, end) if start and not in_surface else (end,)
+        if in_surface:
+            surface_points.extend(pts)
+            surface_segments.extend(segs)
+        else:
+            geoms.append(_FeatureGeom(kind, _bbox_from_points(pts), segs, pts))
+        contour_cursor = end
 
     if in_surface:
         flush_surface()
@@ -298,6 +259,10 @@ class _TextMeta:
     y: float
     angle_deg: float
     mirror: bool = False
+    x_size: float = 0.0
+    y_size: float = 0.0
+    w_factor: float = 0.0
+    text: str = ""
 
 
 def _parse_text_metas(text: str) -> Tuple[_TextMeta, ...]:
@@ -322,12 +287,15 @@ def _parse_text_metas(text: str) -> Tuple[_TextMeta, ...]:
             if not math.isfinite(angle):
                 continue
             mirror = tokens[5].upper() == "Y"
-            metas.append(_TextMeta(xy[0], xy[1], angle % 360.0, mirror))
-            continue
-        if raw_orient.isdigit():
+            start = 6
+        elif raw_orient.isdigit() and 0 <= int(raw_orient) <= 7:
             code = int(raw_orient)
-            if 0 <= code <= 7:
-                metas.append(_TextMeta(xy[0], xy[1], _ORIENT_ANGLES[code], code >= 4))
+            angle, mirror, start = _ORIENT_ANGLES[code], code >= 4, 5
+        else:
+            continue
+        dims = _parse_floats(tokens[start:], 3) or (0.0, 0.0, 0.0)
+        value = line.partition("'")[2].rpartition("'")[0].strip()
+        metas.append(_TextMeta(*xy, angle % 360.0, mirror, *dims, value))
     return tuple(metas)
 
 
@@ -600,6 +568,7 @@ def _connected_boxes(
     geoms: Sequence[_FeatureGeom],
     *,
     dot_diameter: float = DEFAULT_DOT_DIAMETER,
+    radii: Optional[Sequence[float]] = None,
 ) -> Tuple[_CharBox, ...]:
     """按旋转不变的欧氏连通距离构建独立笔画组件包围盒。"""
     if not geoms:
@@ -608,6 +577,8 @@ def _connected_boxes(
     point_tol = max(0.02, dot_diameter + 0.01)
 
     n = len(geoms)
+    if radii is not None:
+        point_tol = max(point_tol, 2 * max(radii) + 0.01)
     groups = _Components(n)
     for i, j in _geometry_pairs(geoms, max(point_tol, seg_tol)):
         # 同一直接父节点足以确定已连通，其他情况仍按原几何精判。
@@ -615,6 +586,10 @@ def _connected_boxes(
             continue
         gi, gj = geoms[i], geoms[j]
         tol = point_tol if (not gi.segments and not gj.segments) else seg_tol
+        if radii is not None:
+            diameter = radii[i] + radii[j]
+            tol = (max(0.02, diameter + 0.01) if not gi.segments and not gj.segments
+                   else max(0.02, min(diameter * 0.35, 0.04)))
         if _geoms_connected(gi, gj, tol):
             groups.union(i, j)
 
@@ -625,6 +600,8 @@ def _connected_boxes(
     def feature_box(i: int) -> _CharBox:
         geom = geoms[i]
         radius = dot_diameter / 2.0 if geom.kind in ("L", "A", "P", "T", "B") else 0.0
+        if radii is not None:
+            radius = radii[i]
         return _CharBox(*geom.bbox, (i,), radius, radius, radius, radius)
 
     return tuple(_union_boxes([feature_box(i) for i in items]) for items in components.values())

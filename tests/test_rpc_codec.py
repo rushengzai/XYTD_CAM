@@ -50,24 +50,13 @@ class RpcCodecTests(unittest.TestCase):
                 decode_value(data)
             resolve.assert_called_once_with(dto.LayerMeta)
 
-    def test_all_tool_dataclasses_survive_json_round_trip(self):
-        layer = dto.LayerMeta("ct", "board", "solder_mask", "top")
-        job, step, directory = "工单", "pnl", "D:/导出"
+    @staticmethod
+    def _drawing_and_export_samples(job, step, layer, directory):
         pair = dto.FengbianLayerStatus("ct", "ct++", "ct-pnl", target_exists=False)
         dxf = dto.DxfLayerOption("gko", mirror=True)
         gerber = dto.GerberLayerOption("ct", angle=90)
         mismatch = dto.NetlistMismatchGroup("short", ("net-a", "net-b"), ("net-c",))
         report = dto.NetlistCompareReport("orig", step, 1, 0, (mismatch,), "短路", True)
-        hole = dto.EndholePlacement("r500", 500, 20.5, -1)
-        line = dto.AlignFrameLine(0, 3.5, 4, 60, True)
-        target = dto.MarkSmtLayerTarget("copper", "gtl", True, "r1000", "r800", True)
-        corner = dto.MarkSmtCorner("BR", "4", 13, 7, 14, 9, True)
-        slot_layer = dto.SlotLayerInfo("drl", 3, 1)
-        slot_tool = dto.SlotTool(3, "slot", 500, 501, 502)
-        spacing_place = dto.LineCheckPlace("Circuit to circuit", "gtl", "7.5498", "16.3389", index=2,
-                                          job=job, step=step, size_mm="0.064", span_mm="0.064")
-        width_place = dto.LineCheckPlace("r99.611", "gtl", "9.0160", "16.3340",
-                                        job=job, step=step, size_mm="2.530", span_mm="10.0000")
         preview_cell = dto.MakeDwgPreviewCell("gtl", 0.0, 0.0, 100.0, 55.0, True, False, "线路层")
 
         standard = dto.MakeDwgStandard("ct", "正面开窗", "top")
@@ -76,9 +65,7 @@ class RpcCodecTests(unittest.TestCase):
         unit = dto.MakeDwgUnit(("ct",), "正面开窗", "top")
         label = dto.MakeDwgLabel("正面开窗", 1, 2, 23, 2, 4)
         edit = dto.MakeDwgOverride("ct", "新名称")
-        gap_place = dto.DrillGapPlace("drl", "drl2", "0.875", "2", "1.125", "2", 250.0)
-        ruler = "xytd_lr_ab12cd34"
-        samples = (
+        return (
             standard, material, rules, unit, label, edit,
             dto.MakeDwgRequest(job, step, ("ct",), rules=rules, overrides=(edit,)),
             dto.MakeDwgResult(True, units=(unit,), labels=(label,)),
@@ -112,17 +99,15 @@ class RpcCodecTests(unittest.TestCase):
             dto.NetlistCompareResult(True, "orig", "edit", "通过", report=report),
             dto.OutputDrlContext(job, step, (step,), (layer,)), dto.OutputDrlRequest(job, step, directory, ("drl",)),
             dto.OutputDrlResult(True),
-            hole, dto.EndholeContext(job, step, (step,), (layer,), "drl", (500.0,)),
-            dto.EndholeRequest(job, step, "drl"), dto.EndholeResult(True, "drl", (hole,)),
-            line, dto.AlignFrameContext(job, step, vertical_lines=(line,)),
-            dto.AlignFrameRequest(job, step, pcs_count=None), dto.AlignFrameResult(True),
-            corner, target, dto.AddMarkSmtContext(job, step, targets=(target,)),
-            dto.AddMarkSmtRequest(job, step), dto.AddMarkSmtResult(True, corners=(corner,)),
-            dto.StretchEdgeContext(job, step, layers=(layer,)), dto.StretchEdgeRequest(job, step, "ct"),
-            dto.StretchEdgeResult(True, modified_boxes=2),
-            dto.GoldAreaContext(job, step, (step,), (layer,), True, active_sides=(("gtl", "ct"),)),
-            dto.GoldAreaRequest(job, step),
-            dto.GoldAreaResult(True, step, 1234.56, 0.123456, "mm2", "1234.56", ("已清理辅助层",)),
+        )
+
+    @staticmethod
+    def _drill_samples(job, step, layer):
+        slot_layer = dto.SlotLayerInfo("drl", 3, 1)
+        slot_tool = dto.SlotTool(3, "slot", 500, 501, 502)
+        gap_place = dto.DrillGapPlace("drl", "drl2", "0.875", "2", "1.125", "2", 250.0)
+        ruler = "xytd_lr_ab12cd34"
+        return (
             slot_layer, slot_tool,
             dto.SlotAddOneContext(job, step, (step,), (slot_layer,), ("drl",)),
             dto.SlotAddOneRequest(job, step, ("drl",)),
@@ -151,6 +136,38 @@ class RpcCodecTests(unittest.TestCase):
             dto.DrillAnalysisResult(True, step, message="已定位最小孔距。", ruler_layer=ruler),
             dto.DrillAnalysisResult(True, step, 250, "pth2pth", "PTH to PTH", "drl", "1.0000", "2.0000", 1,
                                     (dto.DrillSpacingFinding("pth2pth", "PTH to PTH", "drl", "1.0000", "2.0000", 250, 1),)),
+        )
+
+    def test_all_tool_dataclasses_survive_json_round_trip(self):
+        layer = dto.LayerMeta("ct", "board", "solder_mask", "top")
+        job, step, directory = "工单", "pnl", "D:/导出"
+        selection = dto.CharSelectionInfo(
+            work_layer="gto", selected_count=4, selection_token="gto:4:1234abcd", status="ok",
+            source_kind="strokes", char_count=4, group_count=1, height=0.8, dot_diameter=0.12,
+            spacing=0.1, orientation_label="横排 0°",
+        )
+        hole = dto.EndholePlacement("r500", 500, 20.5, -1)
+        line = dto.AlignFrameLine(0, 3.5, 4, 60, True)
+        target = dto.MarkSmtLayerTarget("copper", "gtl", True, "r1000", "r800", True)
+        corner = dto.MarkSmtCorner("BR", "4", 13, 7, 14, 9, True)
+        spacing_place = dto.LineCheckPlace("Circuit to circuit", "gtl", "7.5498", "16.3389", index=2,
+                                          job=job, step=step, size_mm="0.064", span_mm="0.064")
+        width_place = dto.LineCheckPlace("r99.611", "gtl", "9.0160", "16.3340",
+                                        job=job, step=step, size_mm="2.530", span_mm="10.0000")
+        samples = (
+            *self._drawing_and_export_samples(job, step, layer, directory),
+            hole, dto.EndholeContext(job, step, (step,), (layer,), "drl", (500.0,)),
+            dto.EndholeRequest(job, step, "drl"), dto.EndholeResult(True, "drl", (hole,)),
+            line, dto.AlignFrameContext(job, step, vertical_lines=(line,)),
+            dto.AlignFrameRequest(job, step, pcs_count=None), dto.AlignFrameResult(True),
+            corner, target, dto.AddMarkSmtContext(job, step, targets=(target,)),
+            dto.AddMarkSmtRequest(job, step), dto.AddMarkSmtResult(True, corners=(corner,)),
+            dto.StretchEdgeContext(job, step, layers=(layer,)), dto.StretchEdgeRequest(job, step, "ct"),
+            dto.StretchEdgeResult(True, modified_boxes=2),
+            dto.GoldAreaContext(job, step, (step,), (layer,), True, active_sides=(("gtl", "ct"),)),
+            dto.GoldAreaRequest(job, step),
+            dto.GoldAreaResult(True, step, 1234.56, 0.123456, "mm2", "1234.56", ("已清理辅助层",)),
+            *self._drill_samples(job, step, layer),
             dto.SmtBom((("位号", "规格"), ("C1", "0201")), (), "Sheet1!A1:B2"),
             dto.OriginContext(job, step, (step,), target="PCS"),
             dto.OriginRequest(job, step, "prepare_origin", outline="gko", stages=("zero_point",)),
@@ -172,7 +189,8 @@ class RpcCodecTests(unittest.TestCase):
             dto.CopperRequest(job, step, "mesh_to_copper", "whole", "gtl", ("gtl",), hole_threshold="500"),
             dto.CopperResult(True, "完成", action="mesh_to_copper", mode="whole", work_layer="gtl",
                              selected_count=12, cleanup_notes=("已清理临时层",)),
-            dto.CharEditContext(job, step, (layer,), (step,), "gto", 4),
+            selection,
+            dto.CharEditContext(job, step, (layer,), (step,), "gto", 4, selection=selection),
             dto.CharEditRequest(job, step, "gto", 0.8, 0.12, 0.1, "X", 4),
             dto.CharEditResult(True, "gto", 4, "r120", "字符编辑完成", ("已清理临时层",)),
         )
