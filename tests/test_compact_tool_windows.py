@@ -27,7 +27,7 @@ class CompactToolWindowTests(unittest.TestCase):
     controls = {
         "output_gerber": ("prefix_input", "netlist_cur_combo"),
         "output_drl": ("machine_input", "opt_mirror"),
-        "add_mark_smt": ("edge_x_spin", "labels_toggle"),
+        "add_mark_smt": ("edge_x_spin", "gko_frame_toggle"),
         "endhole": ("x_spin", "dir_combo"),
         "makedwg": ("search_input", "btn_frame_settings"),
         "makedwg_smt": ("btn_preview", "btn_frame_settings"),
@@ -187,10 +187,10 @@ class CompactToolWindowTests(unittest.TestCase):
             self._visible(window.status_banner.label, self.compact)
             self._footer(window, self.compact)
             for scroll in window.findChildren(QScrollArea):
-                if scroll.isVisible() and scroll.isAncestorOf(window.labels_toggle):
+                if scroll.isVisible() and scroll.isAncestorOf(window.gko_frame_toggle):
                     self.assertEqual(scroll.horizontalScrollBar().maximum(), 0,
                                      "收球后可用宽度足够，竖滚动条不应挤出横向滚动")
-            self._reach(window.labels_toggle, self.compact)
+            self._reach(window.gko_frame_toggle, self.compact)
             self._reach(window.btn_reset, self.compact)
             self._footer(window, self.compact)
 

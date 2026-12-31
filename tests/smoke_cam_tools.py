@@ -15,6 +15,8 @@ from xytd_cam.ui.widgets.base_dialog import BaseToolDialog, build_error_dialog, 
 from xytd_cam.contracts import (
     GoldAreaContext, GoldAreaRequest, GoldAreaResult, LayerMeta,
 )
+from PyQt5.QtCore import Qt
+from PyQt5.QtTest import QTest
 from PyQt5.QtWidgets import QLabel
 from xytd_cam.ui.tools.gold_area_window import GoldAreaWindow
 from xytd_cam.ui.previews.preview import (
@@ -27,6 +29,29 @@ from tests.temp_paths import temp_dir
 
 
 class _SmokeCamTools:
+    def test_add_mark_smt_gko_frame_submission_and_reset(self):
+        service = _PreviewAddMarkSmtService("set")
+        dlg = self._track(AddMarkSmtWindow(service)).dialog
+        toggle = dlg.gko_frame_toggle
+        for enabled, count in ((True, 80), (False, 76)):
+            if not enabled:
+                QTest.keyClick(toggle, Qt.Key_Space)
+            self.assertIs(toggle.is_checked(), enabled)
+            tips = [dlg._chips_grid.itemAt(i).widget().toolTip() for i in range(dlg._chips_grid.count())]
+            self.assertEqual(sum("r1 外形框" in tip for tip in tips), int(enabled))
+            with patch.object(service, "run", wraps=service.run) as run:
+                dlg.btn_ok.click()
+                self.assertTrue(dlg.wait_for_idle())
+                run.assert_called_once()
+                request = run.call_args.args[0]
+                self.assertIs(request.include_labels, True)
+                self.assertIs(request.add_gko_frame, enabled)
+            self.assertIn(f"{count} 个图元", dlg.status_label.text())
+            self.assertEqual("gko 外形框" in dlg.status_label.text(), enabled)
+        dlg.btn_reset.click()
+        self.assertTrue(toggle.is_checked())
+        self.assertTrue(dlg._build_request().add_gko_frame)
+
     def test_align_frame_step_switch_and_text_controls(self):
         self.assertEqual(
             format_spec_preview(250.0, 645.0, 10, "250*200*0PCS/PNL $$yyyy -$$mm -$$dd  FW"),

@@ -49,6 +49,7 @@ class TargetTests(unittest.TestCase):
         self.assertEqual(tuple(target.layer_name for target in targets), _NAMES)
         self.assertTrue(all(target.exists for target in targets))
         self.assertEqual(tuple((t.role, t.smt_symbol, t.mark_symbol, t.add_labels) for t in targets), _STANDARDS)
+        self.assertEqual([t.layer_name for t in targets if t.add_frame], ["gko"])
 
     def test_falls_back_to_first_drill_type_only(self):
         targets = resolve_targets((
@@ -239,6 +240,7 @@ class AddMarkSmtTests(unittest.TestCase):
             (["f01", "t"], ["document", "signal"], "f01"),
             (["mk", "pth", "t"], ["drill", "drill", "signal"], "mk"),
             (["f01", "MK"], ["drill", "drill"], "MK"),
+            (["f01", "GKO", "t"], ["drill", "drill", "signal"], "GKO"),
             (["pth", "ct", "t"], ["drill", "drill", "signal"], "ct"),
         ):
             with self.subTest(names=names), patch("xytd_cam.modules.add_mark_smt.logger"):
@@ -303,7 +305,8 @@ class AddMarkSmtTests(unittest.TestCase):
                                                               iconic="no", job="board")])
 
     def test_step_switch_stops_mark_writes_and_cross_page_cleanup(self):
-        for after, count in (("open_entity", 0), ("cur_atr_reset", 0), ("add_pad", 1), ("add_text", 13)):
+        for after, count in (("open_entity", 0), ("cur_atr_reset", 0), ("add_pad", 1),
+                             ("add_text", 13), ("add_line", 77)):
             active = ("board", "set")
             foreign = []
 
@@ -321,6 +324,9 @@ class AddMarkSmtTests(unittest.TestCase):
                 self.calls.get_active_context.side_effect = lambda *, live=False: active if live else ("board", "set")
                 result = self.service.run(self.request)
                 self.assertEqual((result.ok, result.total_features), (False, count), result.message)
+                if after == "add_line":
+                    self.assertEqual(result.written_layers, _NAMES[:-1])
+                    self.assertEqual(sum(c.args[0] == "add_line" for c in self.calls.com.call_args_list), 1)
                 self.assertEqual(foreign, [], "切页后不得向新页面写图、重置属性、图层或单位")
 
     def test_conflict_after_a_valid_preview_blocks_all_layers(self):
@@ -335,8 +341,31 @@ class AddMarkSmtTests(unittest.TestCase):
         self.names = ("gko",)
         result = self.service.run(self.request)
         self.assertTrue(result.ok, result.message)
-        self.assertEqual((result.written_layers, result.total_features), (("gko",), 8))
+        self.assertEqual((result.written_layers, result.total_features), (("gko",), 12))
         self.assertIn("f01", result.skipped_layers)
+
+    def test_disabled_frame_keeps_all_eight_gko_pads(self):
+        self.names = ("gko",)
+        result = self.service.run(replace(self.request, add_gko_frame=False))
+        self.assertTrue(result.ok, result.message)
+        self.assertEqual((result.written_layers, result.total_features), (("gko",), 8))
+        features = [c for c in self.calls.com.call_args_list if c.args[0].startswith("add_")]
+        self.assertEqual([(c.args[0], c.kwargs["symbol"]) for c in features],
+                         [("add_pad", "r2000")] * 4 + [("add_pad", "r1000")] * 4)
+
+    def test_uppercase_gko_uses_matrix_name_and_offset_profile(self):
+        self.names = ("GKO",)
+        self.profile = profile((-10.25, 20, 229.75, 655))
+        self.assertEqual([t.layer_name for t in resolve_targets([LayerMeta("GKO")]) if t.add_frame], ["GKO"])
+        result = self.service.run(self.request)
+        self.assertTrue(result.ok, result.message)
+        self.assertEqual((result.written_layers, result.total_features), (("GKO",), 12))
+        self.calls.com.assert_any_call("work_layer", name="GKO")
+        lines = [c.kwargs for c in self.calls.com.call_args_list if c.args[0] == "add_line"]
+        self.assertEqual([(p["xs"], p["ys"], p["xe"], p["ye"]) for p in lines], [
+            ("-10.25", "20", "229.75", "20"), ("229.75", "20", "229.75", "655"),
+            ("229.75", "655", "-10.25", "655"), ("-10.25", "655", "-10.25", "20"),
+        ])
 
     def test_unconfirmed_units_or_snapshot_cannot_write_any_layer(self):
         for failed in ("get_units", "units", "get_work_layer", "get_affect_layer", "get_disp_layers"):
@@ -352,7 +381,7 @@ class AddMarkSmtTests(unittest.TestCase):
                 self.assertFalse(result.ok)
                 self.assertEqual(result.total_features, 0)
                 self.assertEqual(self.units, "inch")
-                self.assertFalse(any(c.args[0] in ("clear_layers", "add_pad", "add_text")
+                self.assertFalse(any(c.args[0] in ("clear_layers", "add_pad", "add_text", "add_line")
                                      for c in self.calls.com.call_args_list))
 
     def test_resolve_context_and_info_errors_return_context(self):
@@ -371,7 +400,7 @@ class AddMarkSmtTests(unittest.TestCase):
     def test_full_workflow_writes_expected_commands_symbols_and_labels(self):
         result = self.service.run(self.request)
         self.assertTrue(result.ok)
-        self.assertEqual((result.written_layers, result.skipped_layers, result.total_features), (_NAMES, (), 84))
+        self.assertEqual((result.written_layers, result.skipped_layers, result.total_features), (_NAMES, (), 88))
         pad_symbols = {item.kwargs["symbol"] for item in self.calls.com.call_args_list if item.args[0] == "add_pad"}
         self.assertEqual(pad_symbols, {"r1000", "r1500", "r2000", "r2500", "donut_r2000x1000", "donut_r3200x2900"})
         self.calls.aux.assert_called_once_with("set_group", group="12")
@@ -411,15 +440,22 @@ class AddMarkSmtTests(unittest.TestCase):
                         "add_text", attributes="no", type="string", x=x, y=y, text=text, x_size=size, y_size=size,
                         w_factor=factor, polarity="positive", angle=0, mirror="no", fontname="simple", ver=1,
                     ))
+            if name == "gko":
+                for xs, ys, xe, ye in (("0", "0", "240", "0"), ("240", "0", "240", "635"),
+                                       ("240", "635", "0", "635"), ("0", "635", "0", "0")):
+                    expected.append(call("add_line", attributes="no", xs=xs, ys=ys, xe=xe, ye=ye,
+                                         symbol="r1", polarity="positive"))
             expected.append(call("affected_layer", affected="no", mode="all"))
         expected.extend(_RESTORE_EDITOR_CALLS)
         self.assertEqual(self.calls.com.call_args_list, expected)
 
-    def test_disabling_labels_writes_68_pads_only(self):
+    def test_disabling_labels_keeps_68_pads_and_frame(self):
         result = self.service.run(replace(self.request, include_labels=False))
         self.assertTrue(result.ok)
-        self.assertEqual(result.total_features, 68)
-        self.assertNotIn("add_text", [item.args[0] for item in self.calls.com.call_args_list])
+        self.assertEqual(result.total_features, 72)
+        commands = [item.args[0] for item in self.calls.com.call_args_list]
+        self.assertEqual((commands.count("add_pad"), commands.count("add_line")), (68, 4))
+        self.assertNotIn("add_text", commands)
 
     def test_single_sided_board_skips_missing_and_refreshes_profile_at_execution(self):
         context = self.service.load_context()
@@ -431,6 +467,7 @@ class AddMarkSmtTests(unittest.TestCase):
         self.assertEqual(result.written_layers, self.names[:-1])
         self.assertEqual(result.skipped_layers, ("b", "cb", "ym-2", "gko"))
         self.assertEqual(result.total_features, 44)
+        self.assertFalse(any(c.args[0] in ("add_line", "create_layer") for c in self.calls.com.call_args_list))
         self.assertEqual((result.corners[0].smt_x, result.corners[0].smt_y), (-7.5, 22.5))
         self.assertEqual(self.calls.do_info.call_count, 5)
         self.assertEqual(self.calls.do_info.call_args_list[-1],
@@ -478,8 +515,8 @@ class AddMarkSmtTests(unittest.TestCase):
         ):
             result = self.service.run(self.request)
         self.assertFalse(result.ok)
-        self.assertEqual((result.written_layers, result.total_features), (_NAMES, 84))
-        for message in ("收尾失败", "无法重置属性", "无法恢复单位", "共 84 个图元"):
+        self.assertEqual((result.written_layers, result.total_features), (_NAMES, 88))
+        for message in ("收尾失败", "无法重置属性", "无法恢复单位", "共 88 个图元"):
             self.assertIn(message, result.message)
         expected = _RESTORE_EDITOR_CALLS[:-1]  # 恢复命令已明确失败，无需回读。
         self.assertEqual(self.calls.com.call_args_list[-len(expected):], expected)
@@ -495,5 +532,5 @@ class AddMarkSmtTests(unittest.TestCase):
             result = self.service.run(self.request)
         self.assertFalse(result.ok)
         self.assertIn("恢复 Genesis 单位", result.message)
-        self.assertEqual((result.written_layers, result.total_features), (_NAMES, 84))
+        self.assertEqual((result.written_layers, result.total_features), (_NAMES, 88))
         self.assertEqual(self.calls.com.call_args_list[-2:], [call("units", type="inch"), call("get_units")])

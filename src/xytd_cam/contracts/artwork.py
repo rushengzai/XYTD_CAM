@@ -435,6 +435,7 @@ class MarkSmtLayerTarget:
     smt_symbol: str
     mark_symbol: str = ""
     add_labels: bool = False
+    add_frame: bool = False
 
 
 @dataclass(frozen=True)
@@ -482,6 +483,7 @@ class AddMarkSmtRequest:
     mark_spacing_mm: float = 5.0
     asymmetric_offset_mm: float = 5.0
     include_labels: bool = True
+    add_gko_frame: bool = True
 
 
 @dataclass(frozen=True)
