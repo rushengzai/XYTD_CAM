@@ -21,6 +21,7 @@ from xytd_cam.modules.fengbian import FengbianService
 from xytd_cam.modules.gold_area import GoldAreaService
 from xytd_cam.modules.line_check.service import LineCheckService
 from xytd_cam.modules.makedwg import MakeDwgService
+from xytd_cam.modules.netlist_compare import NetlistCompareService
 from xytd_cam.modules.drl.service import OutputDrlService
 from xytd_cam.modules.output_dxf import OutputDxfService
 from xytd_cam.modules.output_gerber import OutputGerberService
@@ -153,6 +154,8 @@ class RunnerTests(unittest.TestCase):
             ("output_drl", OutputDrlService, "",
              dto.OutputDrlRequest(job, step, output, ("drl",), board_layers=("drl", "aux"), manual_omissions=("aux",)),
              {"empty_drill_layers": (dto.OutputDrlRequest(job, step, output, ("drl", "aux")),)}),
+            ("netlist_compare", NetlistCompareService, "",
+             dto.NetlistCompareRequest(job, "orig", "edit"), {}),
             ("endhole", EndholeService, "", None,
              {"load_tools": (job, step, "drl"), "apply": (dto.EndholeRequest(job, step, "drl"),)}),
             ("align_frame", AlignFrameService, "", dto.AlignFrameRequest(job, step), {}),
@@ -273,7 +276,7 @@ class RunnerTests(unittest.TestCase):
         for tool_id, action, message in (
             ("recorder", "load_context", "未知的 RPC 工具"),
             ("drill_big_small", "run", "未知的 RPC 工具"),
-            ("netlist_compare", "run", "未知的 RPC 工具"),
+            ("netlist_legacy", "run", "未知的 RPC 工具"),
             ("makedwg", "__getattribute__", "不支持 RPC 动作"),
             ("endhole", "run", "不支持 RPC 动作"),
             ("output_dxf", "export_dwg", "不支持 RPC 动作"),

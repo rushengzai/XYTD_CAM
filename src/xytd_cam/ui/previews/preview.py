@@ -15,8 +15,8 @@ from xytd_cam.contracts import (
 )
 
 from .preview_exports import (
-    _PreviewEndholeService, _PreviewFengbianService, _PreviewOutputDrlService, _PreviewOutputDxfService,
-    _PreviewOutputGerberService, _PreviewOutputTgzService,
+    _PreviewEndholeService, _PreviewFengbianService, _PreviewNetlistCompareService, _PreviewOutputDrlService,
+    _PreviewOutputDxfService, _PreviewOutputGerberService, _PreviewOutputTgzService,
 )
 from .preview_artwork import (
     _PreviewAddMarkSmtService, _PreviewAlignFrameService, _PreviewGoldAreaService,
@@ -46,6 +46,7 @@ __all__ = [
     "_PreviewInstallerService",
     "_PreviewLineCheckService",
     "_PreviewMockService",
+    "_PreviewNetlistCompareService",
     "_PreviewOutputDrlService",
     "_PreviewOutputDxfService",
     "_PreviewOutputGerberService",
@@ -242,6 +243,7 @@ class _PreviewDockService:
             "output_dxf": _PreviewOutputDxfService,
             "output_gerber": _PreviewOutputGerberService,
             "output_drl": _PreviewOutputDrlService,
+            "netlist_compare": _PreviewNetlistCompareService,
             "stretch_edge": _PreviewStretchEdgeService,
             "char_edit": _PreviewCharEditService,
             "align_frame": _PreviewAlignFrameService,

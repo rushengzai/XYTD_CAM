@@ -8,7 +8,8 @@ from xytd_cam.modules.export_format import build_dxf_output_suffix, build_gerber
 from xytd_cam.modules.drl.basics import build_drill_filename as format_drill_filename
 from xytd_cam.contracts import (
     EndholeContext, EndholeRequest, EndholeResult, FengbianContext, FengbianLayerStatus, FengbianRequest,
-    FENGBIAN_TITLES, FengbianResult, LayerMeta, NetlistCompareReport, NetlistMismatchGroup, OutputDrlContext,
+    FENGBIAN_TITLES, FengbianResult, LayerMeta, NetlistCompareContext, NetlistCompareReport,
+    NetlistCompareRequest, NetlistCompareResult, NetlistMismatchGroup, OutputDrlContext,
     OutputDrlRequest, OutputDrlResult, OutputDxfContext, OutputDxfRequest, OutputDxfResult,
     OutputGerberContext, OutputGerberRequest, OutputGerberResult, OutputTgzContext, OutputTgzRequest,
     OutputTgzResult,
@@ -185,6 +186,31 @@ class _PreviewOutputGerberService:
             message="预览导出完成（网络检测通过）" if report is not None else "预览导出完成",
             netlist_report=report,
         )
+
+
+class _PreviewNetlistCompareService:
+    """无 Genesis 环境下的网络对比预览服务。"""
+
+    def load_context(self, step: Optional[str] = None) -> NetlistCompareContext:
+        return NetlistCompareContext("4s43456a0", step or "edit", ("orig", "edit", "set", "pnl"))
+
+    def run(self, request: NetlistCompareRequest) -> NetlistCompareResult:
+        defect = os.environ.get("XYTD_PREVIEW_NETLIST_DEFECT") == "1"
+        if defect:
+            report = NetlistCompareReport(
+                request.ref_step, request.target_step, 3, 0,
+                (
+                    NetlistMismatchGroup("short", ("NET00000", "NET00004"), ("NET00000",)),
+                    NetlistMismatchGroup("short", ("NET00002", "NET00005"), ("NET00001",)),
+                    NetlistMismatchGroup("short", ("NET00001", "NET00003"), ("NET00002",)),
+                ),
+                genesis_page_opened=True,
+            )
+            message = "网络对比完成：短路 3 处，开路 0 处。已在 Genesis 打开 Netlist Compare 高亮视图。"
+        else:
+            report = NetlistCompareReport(request.ref_step, request.target_step)
+            message = f"网络对比通过：{request.ref_step} ↔ {request.target_step}，0 短路 / 0 开路。"
+        return NetlistCompareResult(True, request.ref_step, request.target_step, message, report)
 
 
 class _PreviewOutputDrlService:

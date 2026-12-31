@@ -51,7 +51,7 @@ class DockTests(unittest.TestCase):
                           "align_frame", "add_mark_smt", "fengbian_set", "endhole", "fengbian_pnl",
                           "fengbian_mesh_pnl", "fengbian_vent_pnl", "fengbian_complex", "gold_area",
                           "slot_add_one", "delete_dup_hole", "drill_resize",
-                          "line_check",
+                          "line_check", "netlist_compare",
                           "linear_separate", "surface_separate", "copper_to_mesh", "mesh_to_copper",
                           "fill_gap", "teardrop", "chamfer", "smooth_copper", "char_edit"])
         self.assertEqual(tools[0].name, "一键整理")
@@ -104,6 +104,11 @@ class DockTests(unittest.TestCase):
                          ("单片线宽线距", "单片处理", module_version("line_check")))
         self.assertIn("线距", line_check.keywords)
         self.assertIn("最小线宽", line_check.description)
+        netlist = next(tool for tool in tools if tool.tool_id == "netlist_compare")
+        self.assertEqual((netlist.name, netlist.group, netlist.badge),
+                         ("网络对比", "单片处理", module_version("netlist_compare")))
+        self.assertIn("网络", netlist.keywords)
+        self.assertIn("短路", netlist.description)
         dup = next(tool for tool in tools if tool.tool_id == "delete_dup_hole")
         self.assertEqual((dup.name, dup.group, dup.badge),
                          ("删除重孔", "钻孔处理", module_version("delete_dup_hole")))
@@ -129,7 +134,7 @@ class DockTests(unittest.TestCase):
              for group in self.service.list_groups()},
             {
                 "原稿处理": ['一键整理', '整理外形', '图形归零', '建立 Profile', '焊盘转 PAD', '全选 PAD', '原稿线宽线距', '删除+++层', '创建单片'],
-                "单片处理": ["生成单体图", "生成贴片图", "批量拉边", "单片线宽线距",
+                "单片处理": ["生成单体图", "生成贴片图", "批量拉边", "单片线宽线距", "网络对比",
                              "分离线性铜皮", "分离面铜", "铜皮转网格", "网格转铜皮", "填充网络间隙",
                              "加泪滴", "倒角", "铜皮平滑", "字符编辑"],
                 "钻孔处理": ["槽刀 +2μm", "删除重孔", "钻孔取整"],
@@ -220,7 +225,7 @@ class DockTests(unittest.TestCase):
         bridge = Mock(spec=GenesisRpcBridge)
         service = DockService(self.gateway, bridge=bridge)
         tools = service.list_tools()
-        self.assertEqual(len(tools), 38)
+        self.assertEqual(len(tools), 39)
         proxies = [service.create_tool_service(tool.tool_id) for tool in tools]
         bridge._call.assert_not_called()
         bridge.call.assert_not_called()

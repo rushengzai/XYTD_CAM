@@ -167,6 +167,7 @@ _WINDOW_FACTORY_SPECS: Dict[str, Tuple[str, str]] = {
     "output_dxf": ("..tools.output_dxf_window", "OutputDxfWindow"),
     "output_gerber": ("..tools.output_gerber_window", "OutputGerberWindow"),
     "output_drl": ("..tools.output_drl_window", "OutputDrlWindow"),
+    "netlist_compare": ("..tools.netlist_compare_window", "NetlistCompareWindow"),
     "stretch_edge": ("..tools.stretch_edge_window", "StretchEdgeWindow"),
     "char_edit": ("..tools.char_edit_window", "CharEditWindow"),
     "align_frame": ("..tools.align_frame_window", "AlignFrameWindow"),

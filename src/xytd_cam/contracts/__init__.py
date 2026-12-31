@@ -29,8 +29,8 @@ from .drill import (
 from .exports import (
     OutputTgzContext, OutputTgzRequest, OutputTgzResult, DxfLayerOption, OutputDxfContext,
     OutputDxfRequest, OutputDxfResult, GerberLayerOption, NetlistMismatchGroup, NetlistCompareReport,
-    OutputGerberContext, OutputGerberRequest, OutputGerberResult, OutputDrlContext, OutputDrlRequest,
-    OutputDrlResult,
+    OutputGerberContext, OutputGerberRequest, OutputGerberResult, NetlistCompareContext,
+    NetlistCompareRequest, NetlistCompareResult, OutputDrlContext, OutputDrlRequest, OutputDrlResult,
 )
 from .tools import (
     APP_VERSION, MODULE_VERSIONS, RECORDER_VERSION, module_version,

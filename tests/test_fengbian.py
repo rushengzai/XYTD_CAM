@@ -12,12 +12,14 @@ from xytd_cam.modules.fengbian import FengbianService
 from xytd_cam.contracts import FengbianRequest, FengbianResult
 
 
-def _sr_fill_command(margin: float) -> str:
+def _sr_fill_command(mode: str) -> str:
+    x, y = (0.15, 0.15) if mode == "set" else (1, 1.5)
     return (
-        "COM sr_fill,polarity=positive,step_margin_x=1,step_margin_y=1.5,"
-        f"step_max_dist_x=2540,step_max_dist_y=2540,sr_margin_x={margin},sr_margin_y={margin},"
+        f"COM sr_fill,polarity=positive,step_margin_x={x},step_margin_y={y},"
+        "step_max_dist_x=2540,step_max_dist_y=2540,sr_margin_x=0.3,sr_margin_y=0.3,"
         "sr_max_dist_x=0,sr_max_dist_y=0,nest_sr=yes,stop_at_steps=,consider_feat=no,"
         "consider_drill=no,consider_rout=no,dest=affected_layers,attributes=no,use_profile=use_profile"
+        + (",fill_overlap_areas=no" if mode == "set" else "")
     )
 
 
@@ -39,7 +41,6 @@ class FengbianTests(PanelCase):
         backups = [name for name in self.transport.created if name.startswith("xytd_fbak_")]
         self.assertEqual(len(backups), len(targets))
         anchor = sources[0]
-        margin = 0.3 if mode == "pnl" else 0.2
         expected = [
             "VOF", f"COM open_entity,name={step},type=step,iconic=no,job=JobX", "AUX set_group,group=7",
             "COM get_units", *(["COM units,type=mm", "COM get_units"] if original_units == "inch" else []),
@@ -71,7 +72,7 @@ class FengbianTests(PanelCase):
             "std_indent=odd,break_partial=yes,cut_prims=no,outline_draw=no,outline_width=0,outline_invert=no",
             "COM affected_layer,affected=no,mode=all",
             *(f"COM affected_layer,affected=yes,mode=single,name={stage}" for stage in stages),
-            "COM sel_clear_feat", "COM get_affect_layer", _sr_fill_command(margin),
+            "COM sel_clear_feat", "COM get_affect_layer", _sr_fill_command(mode),
             *(f"COM merge_layers,source_layer={tmp},dest_layer={stage},invert=yes"
               for tmp, stage in reversed(list(zip(temps, stages)))),
             "COM sel_clear_feat", "COM affected_layer,affected=no,mode=all",

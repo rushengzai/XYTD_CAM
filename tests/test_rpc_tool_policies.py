@@ -12,7 +12,7 @@ from xytd_cam.core.step_naming import ROLE_SET
 _READONLY = set("""
     output_tgz output_dxf output_gerber output_drl
     prepare_origin zero_point tidy_outline build_profile construct_pads copy_edit
-    endhole slot_add_one delete_dup_hole line_check analyze_width_spacing
+    endhole slot_add_one delete_dup_hole line_check analyze_width_spacing netlist_compare
     align_frame add_mark_smt gold_area fengbian_vent_pnl fengbian_complex
     fengbian_set fengbian_pnl fengbian_mesh_pnl
     linear_separate surface_separate copper_to_mesh mesh_to_copper
@@ -42,8 +42,8 @@ _CONTEXTS = {
 
 class RpcToolPolicyTests(unittest.TestCase):
     def test_all_policy_fields(self):
-        self.assertEqual(len(_READONLY), 31)
-        self.assertEqual(len(_TOOLS), 38)
+        self.assertEqual(len(_READONLY), 32)
+        self.assertEqual(len(_TOOLS), 39)
         self.assertEqual(set(TOOL_SPECS), _TOOLS)
         self.assertEqual(set(RPC_TOOL_POLICIES), _TOOLS)
         for tool in sorted(_TOOLS):

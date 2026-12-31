@@ -140,6 +140,29 @@ class OutputGerberResult:
 
 
 @dataclass(frozen=True)
+class NetlistCompareContext:
+    job: str
+    step: str
+    steps: Tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class NetlistCompareRequest:
+    job: str
+    ref_step: str = "orig"
+    target_step: str = "edit"
+
+
+@dataclass(frozen=True)
+class NetlistCompareResult:
+    ok: bool
+    ref_step: str = ""
+    target_step: str = ""
+    message: str = ""
+    report: Optional[NetlistCompareReport] = None
+
+
+@dataclass(frozen=True)
 class OutputDrlContext:
     job: str
     step: str

@@ -186,11 +186,11 @@ class StepSwitchContextTests(unittest.TestCase):
             prepare_origin zero_point tidy_outline build_profile construct_pads copy_edit
             endhole slot_add_one delete_dup_hole line_check analyze_width_spacing
             align_frame add_mark_smt gold_area fengbian_vent_pnl fengbian_complex
-            fengbian_set fengbian_pnl fengbian_mesh_pnl
+            fengbian_set fengbian_pnl fengbian_mesh_pnl netlist_compare
             linear_separate surface_separate copper_to_mesh mesh_to_copper
             fill_gap teardrop chamfer smooth_copper
         """.split())
-        self.assertEqual(len(readonly), 31)
+        self.assertEqual(len(readonly), 32)
         self.assertEqual({tool for tool, policy in RPC_TOOL_POLICIES.items() if policy.readonly_load}, readonly)
         for tool in sorted(readonly):
             with self.subTest(tool=tool):
