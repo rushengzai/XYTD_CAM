@@ -536,6 +536,23 @@ class StretchEdgeResult:
 
 
 @dataclass(frozen=True)
+class CharSelectionInfo:
+    work_layer: str = ""
+    selected_count: int = 0
+    selection_token: str = ""
+    changed: bool = True
+    status: str = "empty"
+    source_kind: str = ""
+    char_count: int = 0
+    group_count: int = 0
+    height: Optional[float] = None
+    dot_diameter: Optional[float] = None
+    spacing: Optional[float] = None
+    orientation_label: str = ""
+    message: str = ""
+
+
+@dataclass(frozen=True)
 class CharEditContext:
     job: str
     step: str
@@ -543,6 +560,7 @@ class CharEditContext:
     steps: Tuple[str, ...] = ()
     work_layer: str = ""
     selected_count: int = 0
+    selection: Optional[CharSelectionInfo] = None
 
 
 @dataclass(frozen=True)

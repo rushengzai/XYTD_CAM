@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import hashlib
 import unittest
 from itertools import combinations
 from typing import List
@@ -23,6 +24,83 @@ if __package__:
     from .char_edit_fake import _make_rect_char_lines, _SimFeature, _SimGenesisClient
 else:
     from char_edit_fake import _make_rect_char_lines, _SimFeature, _SimGenesisClient
+
+
+class CharSelectionTests(unittest.TestCase):
+    def test_empty_and_no_work_layer_skip_features(self):
+        for work in ("gto", ""):
+            with self.subTest(work=work):
+                client = _SimGenesisClient(work_layer=work, selected_source_features=[])
+                service = CharEditService(client)
+                info = service.inspect_selection()
+                self.assertEqual((info.status, info.selection_token, info.selected_count), ("empty", f"{work}:0", 0))
+                self.assertFalse(service.inspect_selection(last_token=info.selection_token).changed)
+                self.assertFalse(any(cmd == "do_info_text" for cmd, _ in client.calls))
+
+    def test_readonly_content_token_and_same_count_reselection(self):
+        features = [_SimFeature("L", (x, 0, x, 0.68), "r120") for x in (0, 0.22, 0.50)]
+        client = _SimGenesisClient(selected_source_features=features)
+        service = CharEditService(client)
+        info = service.inspect_selection("job1", "edit")
+        raw = "\n".join(f.to_feature_line(i) for i, f in enumerate(features, 1))
+        self.assertEqual(info.selection_token, "gto:3:" + hashlib.sha1(raw.encode()).hexdigest()[:8])
+        self.assertEqual((info.status, info.source_kind, info.char_count, info.group_count), ("ok", "strokes", 3, 1))
+        self.assertEqual((info.height, info.dot_diameter, info.spacing), (0.8, 0.12, 0.13))
+        self.assertIn("横排", info.orientation_label)
+        same = service.inspect_selection(last_token=info.selection_token)
+        self.assertFalse(same.changed)
+        self.assertEqual((same.selection_token, same.selected_count), (info.selection_token, 3))
+        self.assertIsNone(same.height)
+        client.layers["gto"][2].coords = (0.44, 0, 0.44, 0.68)
+        other = service.inspect_selection(last_token=info.selection_token)
+        self.assertTrue(other.changed)
+        self.assertNotEqual(other.selection_token, info.selection_token)
+        self.assertEqual(other.spacing, 0.1)
+        allowed = {"get_active_context", "get_work_layer", "get_select_count", "do_info_text"}
+        self.assertFalse({cmd for cmd, _ in client.calls} - allowed)
+        self.assertEqual(client._selected, [("gto", i) for i in range(3)])
+        for cmd, params in client.calls:
+            if cmd == "do_info_text":
+                self.assertEqual(params, {"args": "-t layer -e job1/edit/gto -d FEATURES -o select", "units": "mm"})
+
+    def test_each_symbol_contributes_its_own_ink_radius(self):
+        features = [
+            _SimFeature("L", (0, 0, 0, 0.68), "s120"),
+            _SimFeature("L", (0.24, 0, 0.24, 0.68), "r160"),
+            _SimFeature("L", (0.48, 0, 0.48, 0.68), "r120"),
+        ]
+        info = CharEditService(_SimGenesisClient(selected_source_features=features)).inspect_selection()
+        self.assertEqual((info.height, info.dot_diameter, info.spacing), (0.84, 0.12, 0.1))
+        self.assertIn("多种", info.message)
+        tie = CharEditService(_SimGenesisClient(selected_source_features=features[:2])).inspect_selection()
+        self.assertEqual(tie.dot_diameter, 0.14)
+
+    def test_single_pad_and_decimal_symbol(self):
+        client = _SimGenesisClient(selected_source_features=[_SimFeature("P", (0, 0), "r120.8")])
+        info = CharEditService(client).inspect_selection()
+        self.assertEqual((info.char_count, info.height, info.dot_diameter, info.spacing), (1, 0.121, 0.121, None))
+        self.assertIn("单字", info.message)
+
+    def test_arc_includes_curve_extremum_and_symbol(self):
+        arcs = [_SimFeature("A", (x - 1, 0, x + 1, 0, x, 0), "r120") for x in (0, 2.32)]
+        info = CharEditService(_SimGenesisClient(selected_source_features=arcs)).inspect_selection()
+        self.assertEqual((info.height, info.dot_diameter, info.spacing), (1.12, 0.12, 0.2))
+
+    def test_native_text_inspects_size_factor_and_angle_without_breaking(self):
+        feat = _SimFeature("T", (1, 2), "standard", text=" AB12 ", text_angle=45, x_size=0.4, y_size=0.8038, w_factor=0.4)
+        client = _SimGenesisClient(selected_source_features=[feat])
+        info = CharEditService(client).inspect_selection()
+        self.assertEqual((info.status, info.source_kind, info.char_count), ("ok", "text", 4))
+        self.assertEqual((info.height, info.dot_diameter, info.spacing), (0.804, 0.122, None))
+        self.assertIn("45", info.orientation_label)
+        self.assertIn("未打散", info.message)
+        self.assertFalse(any(cmd == "sel_break" for cmd, _ in client.calls))
+
+    def test_context_survives_inspection_failure(self):
+        service = CharEditService(_SimGenesisClient())
+        with patch.object(service, "inspect_selection", side_effect=EOFError("读取中断")):
+            ctx = service.load_context()
+        self.assertEqual((ctx.work_layer, ctx.selected_count, ctx.selection), ("gto", 1, None))
 
 
 class CharEditPureFunctionTests(unittest.TestCase):
@@ -323,6 +401,7 @@ class CharEditServiceSafetyTests(unittest.TestCase):
         ctx = CharEditService(client).load_context()
         self.assertEqual((ctx.job, ctx.step, ctx.work_layer, ctx.selected_count), ("job1", "edit", "gto", 1))
         self.assertIn("edit", ctx.steps)
+        self.assertEqual((ctx.selection.status, ctx.selection.source_kind), ("ok", "text"))
 
     def test_dynamic_work_layer_prevents_cross_layer_corruption(self):
         """回归缺陷 1：连续框选期间用户切换到 gbo，必须按实时工作层 gbo 处理并回传，绝不串改旧 gto。"""

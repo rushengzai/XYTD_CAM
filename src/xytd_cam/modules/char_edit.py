@@ -12,6 +12,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import logging
 from dataclasses import dataclass, field
 from typing import List, Optional, Tuple
@@ -30,6 +31,7 @@ from xytd_cam.modules.origin.common import (
 )
 from xytd_cam.contracts import (
     CharEditContext,
+    CharSelectionInfo,
     CharEditRequest,
     CharEditResult,
 )
@@ -37,6 +39,7 @@ from xytd_cam.contracts import (
 from .char_geometry import (
     _TEMP_KINDS, _TextMeta, _parse_feature_geoms, _parse_text_metas, dot_symbol, validate_params,
 )
+from .char_measure import measure_selection
 from .char_layout import _CharArrangeMixin, _parse_count, plan_char_groups
 
 
@@ -88,13 +91,21 @@ class CharEditService(_CharArrangeMixin):
             client, job, active_step, preferred=step or "",
         )
         layers = client.list_layers(job)
-        status_w, raw_work = client.com("get_work_layer")
-        work_layer = raw_work.strip() if status_w == "0" else ""
+        try:
+            selection = self.inspect_selection(job, resolved_step)
+        except Exception:
+            logger.debug("首屏选区测量失败", exc_info=True)
+            selection = None
+        if selection is None:
+            status_w, raw_work = client.com("get_work_layer")
+            work_layer = raw_work.strip() if status_w == "0" else ""
+            status_c, raw_count = client.com("get_select_count")
+            selected = _parse_count(raw_count) if status_c == "0" else 0
+        else:
+            work_layer, selected = selection.work_layer, selection.selected_count
         if work_layer:
             name_map = {layer.name.casefold(): layer.name for layer in layers}
             work_layer = name_map.get(work_layer.casefold(), work_layer)
-        status_c, raw_count = client.com("get_select_count")
-        selected = _parse_count(raw_count) if status_c == "0" else 0
         return CharEditContext(
             job=job,
             step=resolved_step,
@@ -102,7 +113,31 @@ class CharEditService(_CharArrangeMixin):
             steps=tuple(steps),
             work_layer=work_layer,
             selected_count=selected,
+            selection=selection,
         )
+
+    def inspect_selection(self, job: str = "", step: str = "", last_token: str = "") -> CharSelectionInfo:
+        """只读查询当前工作层选区。相同内容仅返回标识和计数。"""
+        client = self._client
+        # 工单绑定的 RPC 入口需要携带 job / step 的请求对象。
+        if isinstance(job, CharEditRequest):
+            job, step = job.job, job.step
+        live_job, live_step = client.get_active_context(live=True)
+        if (not live_job or not live_step
+                or (job and live_job.casefold() != job.strip().casefold())
+                or (step and live_step.casefold() != step.strip().casefold())):
+            return CharSelectionInfo(status="unsupported", message="活动料号或 Step 已切换，请刷新或切回。")
+        work = client.checked_com("get_work_layer").strip()
+        selected = _parse_count(client.checked_com("get_select_count"))
+        if not work or selected <= 0:
+            token = f"{work}:0"
+            return CharSelectionInfo(work_layer=work, selection_token=token, changed=token != last_token)
+
+        raw = client.do_info_text(f"-t layer -e {live_job}/{live_step}/{work} -d FEATURES -o select", units="mm")
+        signature = hashlib.sha1(raw.encode("utf-8"), usedforsecurity=False).hexdigest()[:8]
+        token = f"{work}:{selected}:{signature}"
+        info = CharSelectionInfo(work, selected, token, changed=token != last_token)
+        return measure_selection(raw, info) if info.changed else info
 
     def _create_temp_layer(self, layer: str) -> None:
         self._client.checked_com(
@@ -216,6 +251,10 @@ class CharEditService(_CharArrangeMixin):
         selected_copy = layer_snapshot(selected_raw, f"{base}/{work}")
         if selected_copy.count != selected:
             raise RuntimeError(f"{base}/{work} 选区图元数量与回读不一致，已停止操作。")
+        # 直接使用待备份的同一份原始选区，防止目标 D 码、间距或打散改变分组结论。
+        measured = measure_selection(selected_raw, CharSelectionInfo(work, selected))
+        if measured.status == "multi_group":
+            raise RuntimeError(measured.message)
         selected_digest = snapshot_digest(selected_copy)
         retained = remaining_snapshot(
             original, selected_copy,
@@ -246,7 +285,7 @@ class CharEditService(_CharArrangeMixin):
         com = client.checked_com
         job, step, base = edit.job, edit.step, edit.base
         src, stage = edit.src, edit.stage
-        created_temps, cleanup_errors = edit.created_temps, edit.cleanup_errors
+        cleanup_errors = edit.cleanup_errors
         # 6) 在隔离作用域内打散原文字；加工期先换极细符号 r10 防密排粗 D 码中间态粘连，
         #    完整保留 surface 实体，待全部缩放与间距拉开后再统一换回目标 D 码。
         with client.isolated_layer_scope(
@@ -269,7 +308,7 @@ class CharEditService(_CharArrangeMixin):
                 job, step, src, work_symbol, has_surface, cleanup_errors,
             )
 
-        # 7) 自动拆分组并识别每组角度与排向，逐组隔离加工与复核。
+        # 7) 打散后再次校验单组，按指定方向排版。
         src_text = client.do_info_text(f"-t layer -e {base}/{src} -d FEATURES", units="mm")
         src_snapshot = layer_snapshot(src_text, src)
         plans = plan_char_groups(
@@ -282,46 +321,14 @@ class CharEditService(_CharArrangeMixin):
         if not plans or not src_snapshot.count:
             raise RuntimeError("未能从打散后的选中文字读取有效图元坐标，无法重建字符。")
 
-        if len(plans) == 1:
-            self._copy_layer(src, stage)
-            if self._digest(base, stage) != snapshot_digest(src_snapshot):
-                raise RuntimeError("打散图元与排版副本不一致，已中止。")
-            edit.processed, product = self._process_group_layer(
-                request, base, stage, plans[0], cleanup_errors,
-                select_radius=work_radius,
-            )
-        else:
-            (grp_layer,) = temporary_names(client, job, ("cegrp",))
-            self._create_temp_layer(grp_layer)
-            created_temps.append(grp_layer)
-            src_geoms = _parse_feature_geoms(src_text)
-            stage_items = []
-            for idx, plan in enumerate(plans):
-                if idx > 0:
-                    self._clear_layer(job, step, grp_layer, cleanup_errors)
-                self._copy_layer(src, grp_layer)
-                if abs(plan.rotate_to_align_deg) >= 1e-4:
-                    self._rotate_layer(
-                        job, step, grp_layer, plan.rotate_to_align_deg,
-                        plan.anchor_x, plan.anchor_y, cleanup_errors,
-                    )
-                self._isolate_aligned_group(
-                    job, step, grp_layer, plan, plans, src_geoms,
-                    request.dot_diameter, cleanup_errors,
-                    select_radius=work_radius,
-                )
-                count_g, group_product = self._process_group_layer(
-                    request, base, grp_layer, plan, cleanup_errors,
-                    already_rotated=True,
-                    select_radius=work_radius,
-                )
-                edit.processed += count_g
-                stage_items.extend(group_product.geometry)
-                self._copy_layer(grp_layer, stage)
-            expected_stage = LayerSnapshot(len(stage_items), tuple(stage_items))
-            product = self._snapshot(base, stage)
-            if cleanup_errors or not expected_stage.matches(product):
-                raise RuntimeError("多组文字汇总复核失败，原字未删除。")
+        if len(plans) > 1:
+            raise RuntimeError(f"检测到 {len(plans)} 组不同位置字符，请每次只框选一组文字后再执行。")
+        self._copy_layer(src, stage)
+        if self._digest(base, stage) != snapshot_digest(src_snapshot):
+            raise RuntimeError("打散图元与排版副本不一致，已中止。")
+        edit.processed, product = self._process_group_layer(
+            request, base, stage, plans[0], cleanup_errors, select_radius=work_radius,
+        )
 
         if has_stroke and work_symbol != symbol:
             pre_sym = product
@@ -394,6 +401,40 @@ class CharEditService(_CharArrangeMixin):
             raise RuntimeError("写回图元与预期不一致。")
         edit.replacement_pending = False
 
+    def _execute_edit(self, edit: _CharEditRun, request: CharEditRequest, direction: str, symbol: str) -> None:
+        client = self._client
+        job, step, work, orig = edit.job, edit.step, edit.work, edit.orig
+        cleanup_errors = edit.cleanup_errors
+        created_temps = edit.created_temps
+
+        def check_page():
+            require_active(client, job, step)
+
+        with client.metric_units(cleanup_errors, guard=check_page):
+            with client.preserve_editor_state(
+                cleanup_errors, guard=check_page, strict_snapshot=True,
+            ):
+                try:
+                    original, retained, selected_digest, text_metas = self._backup_selection(edit)
+                    product = self._build_product(edit, request, direction, symbol, text_metas)
+                    self._replace_selection(edit, original, retained, selected_digest, product)
+                finally:
+                    if edit.replacement_pending:
+                        created_temps.remove(orig)
+                        cleanup_errors.append(
+                            f"{edit.base}/{work} 写回未确认，已保留原字备份 {orig}，请人工核对恢复，不要重复执行。"
+                        )
+                    if created_temps:
+                        try:
+                            require_active(client, job, step)
+                            cleanup_errors.extend(
+                                client.delete_layers_quietly(created_temps, known_existing=created_temps)
+                            )
+                        except (RuntimeError, ValueError, OSError, EOFError) as exc:
+                            cleanup_errors.append(f"请核对临时层 {'、'.join(created_temps)}：{exc}")
+
+            client.checked_com("zoom_refresh")
+
     def run(self, request: CharEditRequest) -> CharEditResult:
         job = (request.job or "").strip()
         step = (request.step or "").strip()
@@ -427,11 +468,7 @@ class CharEditService(_CharArrangeMixin):
 
             raw_work = com("get_work_layer").strip()
             if not raw_work:
-                return CharEditResult(
-                    False,
-                    work_layer="",
-                    message="未检测到当前活动工作层，请先在 Genesis 设定工作层并选中文字。",
-                )
+                return CharEditResult(False, message="未检测到当前活动工作层，请先在 Genesis 设定工作层并选中文字。")
 
             layer_map = {layer.name.casefold(): layer.name for layer in client.list_layers(job)}
             work = layer_map.get(raw_work.casefold(), "")
@@ -445,44 +482,12 @@ class CharEditService(_CharArrangeMixin):
             # 2) 在不破坏用户选区的前提下校验选区数量。
             selected = _parse_count(com("get_select_count"))
             if selected <= 0:
-                return CharEditResult(
-                    False,
-                    work_layer=work,
-                    message=f"工作层 {work} 当前未选中任何文字，请先在 Genesis 中框选一组文字。",
-                )
+                return CharEditResult(False, work_layer=work, message=f"工作层 {work} 当前未选中任何文字，请先在 Genesis 中框选一组文字。")
 
             # 3) 分配独立临时层名（src / stage / orig，绝不使用固定前缀，也无无用 unit 死层）。
             src, stage, orig = self._allocate_temp_layers(job)
             edit = _CharEditRun(job, step, work, selected, src, stage, orig, cleanup_errors)
-            created_temps = edit.created_temps
-
-            def check_page():
-                require_active(client, job, step)
-
-            with client.metric_units(cleanup_errors, guard=check_page):
-                with client.preserve_editor_state(
-                    cleanup_errors, guard=check_page, strict_snapshot=True,
-                ):
-                    try:
-                        original, retained, selected_digest, text_metas = self._backup_selection(edit)
-                        product = self._build_product(edit, request, direction, symbol, text_metas)
-                        self._replace_selection(edit, original, retained, selected_digest, product)
-                    finally:
-                        if edit.replacement_pending:
-                            created_temps.remove(orig)
-                            cleanup_errors.append(
-                                f"{edit.base}/{work} 写回未确认，已保留原字备份 {orig}，请人工核对恢复，不要重复执行。"
-                            )
-                        if created_temps:
-                            try:
-                                require_active(client, job, step)
-                                cleanup_errors.extend(
-                                    client.delete_layers_quietly(created_temps, known_existing=created_temps)
-                                )
-                            except (RuntimeError, ValueError, OSError, EOFError) as exc:
-                                cleanup_errors.append(f"请核对临时层 {'、'.join(created_temps)}：{exc}")
-
-                com("zoom_refresh")
+            self._execute_edit(edit, request, direction, symbol)
         except Exception as exc:
             logger.exception("字符编辑失败")
             notes = tuple(cleanup_errors)

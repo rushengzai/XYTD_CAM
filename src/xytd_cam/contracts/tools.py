@@ -11,7 +11,7 @@ from xytd_cam.core.step_naming import PRESET_ORIG_EDIT, ROLE_SET
 from .copper import COPPER_TOOLS, FENGBIAN_TITLES
 
 
-APP_VERSION = "V3.81"
+APP_VERSION = "V3.82"
 RECORDER_VERSION = "V1.10"
 MODULE_VERSIONS = {
     "prepare_origin": "V1.1",
@@ -52,7 +52,7 @@ MODULE_VERSIONS = {
     "teardrop": "V1.1",
     "chamfer": "V1.1",
     "smooth_copper": "V1.1",
-    "char_edit": "V1.22",
+    "char_edit": "V1.23",
 }
 
 
@@ -206,7 +206,7 @@ TOOL_SPECS = {
     "align_frame": ToolSpec("xytd_cam.modules.align_frame", "AlignFrameService", _RUN_ACTIONS),
     "add_mark_smt": ToolSpec("xytd_cam.modules.add_mark_smt", "AddMarkSmtService", _RUN_ACTIONS),
     "stretch_edge": ToolSpec("xytd_cam.modules.stretch_edge", "StretchEdgeService", _RUN_ACTIONS),
-    "char_edit": ToolSpec("xytd_cam.modules.char_edit", "CharEditService", _RUN_ACTIONS),
+    "char_edit": ToolSpec("xytd_cam.modules.char_edit", "CharEditService", (*_RUN_ACTIONS, "inspect_selection")),
     "gold_area": ToolSpec("xytd_cam.modules.gold_area", "GoldAreaService", ("load_context", "compute")),
     "slot_add_one": ToolSpec("xytd_cam.modules.slot_add_one", "SlotAddOneService", _TOOL_ACTIONS),
     "delete_dup_hole": ToolSpec("xytd_cam.modules.delete_dup_hole", "DeleteDupHoleService", _RUN_ACTIONS),
