@@ -389,7 +389,7 @@ class DockUxTests(unittest.TestCase):
         export = dock._stage_buttons["资料导出"]
         self.assertLessEqual(dock.stage_rail.height() - export.geometry().bottom(), 6)
         self.assertGreater(export.y() - dock._stage_buttons["PNL 处理"].geometry().bottom(), 10)
-        self.assertEqual(len(dock._tool_buttons), 39)
+        self.assertEqual(len(dock._tool_buttons), 40)
         self.assertEqual(sum(btn.direct for btn in dock._tool_buttons.values()), 6)
         for group, stage in dock._stage_buttons.items():
             stage.click()
@@ -417,7 +417,7 @@ class DockUxTests(unittest.TestCase):
                 self.assertLessEqual(visible[1].y() - visible[0].geometry().bottom(), 7)
                 visible = visible[4:]
             if group == "单片处理":
-                self.assertEqual(len(visible), 14)
+                self.assertEqual(len(visible), 15)
             if len(visible) % 2:
                 self.assertEqual(grid.getItemPosition(grid.indexOf(visible[-1]))[1:], (0, 1, 1))
                 self.assertIsNone(grid.itemAtPosition(grid.rowCount() - 1, 1))
@@ -486,7 +486,7 @@ class DockUxTests(unittest.TestCase):
         self._app.processEvents()
         overlay = dock._overlay
         self.assertTrue(overlay.isVisible())
-        self.assertEqual(overlay.results.count(), 39)
+        self.assertEqual(overlay.results.count(), 40)
         overlay.search_edit.setText("line_check")
         self.assertEqual(overlay.results.currentItem().data(Qt.UserRole), "line_check")
         self._send_search_key(dock, Qt.Key_Escape)

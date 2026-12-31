@@ -32,6 +32,7 @@ from .exports import (
     OutputGerberContext, OutputGerberRequest, OutputGerberResult, NetlistCompareContext,
     NetlistCompareRequest, NetlistCompareResult, OutputDrlContext, OutputDrlRequest, OutputDrlResult,
 )
+from .impedance import ImpedanceContext, ImpedancePlace, ImpedanceRequest, ImpedanceResult
 from .tools import (
     APP_VERSION, MODULE_VERSIONS, RECORDER_VERSION, module_version,
     DockToolItem, GenesisConnectionStatus, DockLaunchResult, InstallerContext, InstallRequest,

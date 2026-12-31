@@ -1,4 +1,4 @@
-"""按 E105 命令顺序复现编辑页识别、组恢复与关页故障。"""
+"""按 E105 命令顺序复现编辑页识别、组恢复、关页及临时层回读。"""
 
 from contextlib import nullcontext
 from datetime import datetime
@@ -17,6 +17,8 @@ from xytd_cam.core.job_scope import RunnerJob
 LOGS = Path(__file__).parent / "fixtures" / "e105_logs"
 JOB = "demo_board"
 OTHER = "demo_board_4l"
+IMPEDANCE_LOG = "14_vm_real_e105_impedance_staging_readback.log"
+SELECTION_LOG = "15_vm_real_e105_impedance_selection_lost.log"
 CASES = {
     "01_set_panel_start_no_group.log": ("set", "2"),
     "02_netlist_recalc_virtual_group.log": ("pnl", "1"),
@@ -31,6 +33,9 @@ CASES = {
     "11_vm_real_e105_cross_job_switch_back_existing_group.log": ("edit", "4", OTHER),
     "12_vm_real_e105_close_dual_jobs_empty_state.log": ("", None, ""),
     "13_vm_real_e105_script_copy_edit_and_zoom_home_promote.log": ("edit", "9"),
+    # 只有脚本内的图层查询和清理，没有开页记录，不引入模拟显示回执。
+    IMPEDANCE_LOG: ("", None, None, False),
+    SELECTION_LOG: ("", None, None, False),
 }
 VM_CASES = [name for name in CASES if "07" <= name[:2] <= "12"]
 SIX = (("5", (OTHER, "set")), ("4", (OTHER, "edit")), ("3", (OTHER, "orig")),
@@ -63,14 +68,15 @@ class E105LogReplayTests(unittest.TestCase):
         view = EditorWindows((100, 11, 17), frozenset({20}), frozenset())
         self.enterContext(patch.object(genesis_context, "window_view", return_value=view))
 
-    def replay(self, text, step, group, job=None):
+    def replay(self, text, step, group, job=None, allow_display=True):
         timeline = parse_group_timeline(text, self.instance)
         jobs = (JOB,) if job is None else (JOB, OTHER)
         expected_job = (job or JOB) if step else ""
         self.assertEqual(timeline.active, (expected_job, step) if step else None)
         choices = tuple((name, ("orig", "edit", "set", "pnl")) for name in jobs)
         with patch.object(genesis_context, "read_instance_log", return_value=text):
-            page = genesis_context.resolve_editor(self.instance, jobs, choices, self.gateway, LOGS)
+            page = genesis_context.resolve_editor(self.instance, jobs, choices, self.gateway, LOGS,
+                                                  allow_display=allow_display)
         source = "log_group" if group else "log_open" if step else ""
         self.assertEqual((page.job, page.step, page.group, page.source), (expected_job, step, group, source))
         return timeline
@@ -88,6 +94,43 @@ class E105LogReplayTests(unittest.TestCase):
                     self.assertTrue(header.startswith("***********COMMAND"))
                     self.assertRegex(command, r"^[a-z_]+.* \(-?\d+\)$")
                 self.replay(vm_log(int(name[:2])) if name in VM_CASES else text, *CASES[name])
+
+    def test_impedance_staging_readback_then_only_temporary_layer_removed(self):
+        text = (LOGS / IMPEDANCE_LOG).read_text(encoding="ascii")
+        self.assertFalse(self.replay(text, *CASES[IMPEDANCE_LOG]).groups)
+        self.gateway.probe_editor.assert_not_called()
+        commands = text.splitlines()[1::2]
+        self.assertEqual(commands[0], "work_layer,name=zk_auto (0)")
+        temporary = "xytd_ipnew_00000001"
+        self.assertEqual([s for s in commands if " -t layer " in s], [
+            f"info,out_file=info_csh.txt,write_mode=replace,units=mm,args= -t layer -e {JOB}/edit/{temporary} -d {d} (0)"
+            for d in ("FEATURES", "FEAT_HIST") * 2
+        ])
+        self.assertEqual([s for s in commands if s.startswith(("sel_delete", "delete_layer", "sel_copy_other"))],
+                         [f"delete_layer,layer={temporary} (0)"])
+        self.assertEqual(commands[-2], f"delete_layer,layer={temporary} (0)")
+        self.assertIn(" -t matrix ", commands[-1])
+
+    def test_impedance_after_backup_rechecks_selection_before_restoring_display(self):
+        text = (LOGS / SELECTION_LOG).read_text(encoding="ascii")
+        self.assertFalse(self.replay(text, *CASES[SELECTION_LOG]).groups)
+        self.gateway.probe_editor.assert_not_called()
+        # (0) 是来源组号。46 → 0 由 trial06 报告确认，日志不提供计数回执。
+        commands = text.splitlines()[1::2]
+        self.assertEqual([s for s in commands if not s.startswith("display_get_conf,")], [
+            "affected_layer,affected=no,mode=all (0)",
+            "display_layer,number=1,name=zk_auto,display=yes (0)",
+            "work_layer,name=zk_auto (0)",
+            "affected_layer,affected=yes,mode=single,name=zk_auto (0)",
+            "get_select_count (0)",
+            "get_work_layer (0)",
+            "get_affect_layer (0)",
+            "get_units (0)",
+            f"info,out_file=info_csh.txt,write_mode=replace,units=mm,args= -t layer -e {JOB}/edit/zk_auto"
+            " -d FEATURES -o select (0)",
+            "affected_layer,affected=no,mode=all (0)",
+            "clear_layers (0)",
+        ])
 
     def test_vm_reopen_before_script_group_correction(self):
         self.assertEqual(self.replay(vm_log(7), "set", "5", OTHER).groups, SIX)

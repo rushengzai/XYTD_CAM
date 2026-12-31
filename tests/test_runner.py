@@ -19,6 +19,7 @@ from xytd_cam.modules.drill.resize import DrillResizeService
 from xytd_cam.modules.endhole import EndholeService
 from xytd_cam.modules.fengbian import FengbianService
 from xytd_cam.modules.gold_area import GoldAreaService
+from xytd_cam.modules.impedance.service import ImpedanceService
 from xytd_cam.modules.line_check.service import LineCheckService
 from xytd_cam.modules.makedwg import MakeDwgService
 from xytd_cam.modules.netlist_compare import NetlistCompareService
@@ -161,6 +162,9 @@ class RunnerTests(unittest.TestCase):
             ("align_frame", AlignFrameService, "", dto.AlignFrameRequest(job, step), {}),
             ("add_mark_smt", AddMarkSmtService, "", dto.AddMarkSmtRequest(job, step), {}),
             ("stretch_edge", StretchEdgeService, "", dto.StretchEdgeRequest(job, step, "ct"), {}),
+            ("impedance_adjust", ImpedanceService, "",
+             dto.ImpedanceRequest(job, step, "diff", "selected", 55, 95),
+             {"locate": (dto.ImpedancePlace(job, step, "diff", 12., 3.4, "此段仅改宽"),)}),
             ("char_edit", CharEditService, "", dto.CharEditRequest(job, step, "gto"),
              {"inspect_selection": (dto.CharEditRequest(job, step), step, "gto:0")}),
             ("gold_area", GoldAreaService, "", None,

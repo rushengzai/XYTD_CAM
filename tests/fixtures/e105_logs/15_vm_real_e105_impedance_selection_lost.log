@@ -1,0 +1,34 @@
+***********COMMAND    31Dec2026.150007.688 GFX 42 1 03.05(187654)(05) Windows
+affected_layer,affected=no,mode=all (0)
+***********COMMAND    31Dec2026.150007.688 GFX 42 1 03.05(187654)(05) Windows
+display_get_conf,file=disp_conf.txt (0)
+***********COMMAND    31Dec2026.150007.688 GFX 42 1 03.05(187654)(05) Windows
+display_layer,number=1,name=zk_auto,display=yes (0)
+***********COMMAND    31Dec2026.150007.688 GFX 42 1 03.05(187654)(05) Windows
+display_get_conf,file=disp_conf.txt (0)
+***********COMMAND    31Dec2026.150007.688 GFX 42 1 03.05(187654)(05) Windows
+work_layer,name=zk_auto (0)
+***********COMMAND    31Dec2026.150007.688 GFX 42 1 03.05(187654)(05) Windows
+display_get_conf,file=disp_conf.txt (0)
+***********COMMAND    31Dec2026.150007.688 GFX 42 1 03.05(187654)(05) Windows
+affected_layer,affected=yes,mode=single,name=zk_auto (0)
+***********COMMAND    31Dec2026.150007.703 GFX 42 1 03.05(187654)(05) Windows
+get_select_count (0)
+***********COMMAND    31Dec2026.150007.703 GFX 42 1 03.05(187654)(05) Windows
+display_get_conf,file=disp_conf.txt (0)
+***********COMMAND    31Dec2026.150007.703 GFX 42 1 03.05(187654)(05) Windows
+get_work_layer (0)
+***********COMMAND    31Dec2026.150007.703 GFX 42 1 03.05(187654)(05) Windows
+get_affect_layer (0)
+***********COMMAND    31Dec2026.150007.703 GFX 42 1 03.05(187654)(05) Windows
+get_units (0)
+***********COMMAND    31Dec2026.150007.703 GFX 42 1 03.05(187654)(05) Windows
+info,out_file=info_csh.txt,write_mode=replace,units=mm,args= -t layer -e demo_board/edit/zk_auto -d FEATURES -o select (0)
+***********COMMAND    31Dec2026.150007.719 GFX 42 1 03.05(187654)(05) Windows
+display_get_conf,file=disp_conf.txt (0)
+***********COMMAND    31Dec2026.150007.719 GFX 42 1 03.05(187654)(05) Windows
+affected_layer,affected=no,mode=all (0)
+***********COMMAND    31Dec2026.150007.719 GFX 42 1 03.05(187654)(05) Windows
+display_get_conf,file=disp_conf.txt (0)
+***********COMMAND    31Dec2026.150007.719 GFX 42 1 03.05(187654)(05) Windows
+clear_layers (0)

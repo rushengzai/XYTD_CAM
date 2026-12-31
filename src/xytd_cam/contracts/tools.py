@@ -43,6 +43,7 @@ MODULE_VERSIONS = {
     "delete_dup_hole": "V1.8",
     "drill_resize": "V1.6",
     "line_check": "V1.25",
+    "impedance_adjust": "V1.0",
     "netlist_compare": "V1.1",
     "linear_separate": "V1.11",
     "surface_separate": "V1.1",
@@ -213,6 +214,7 @@ TOOL_SPECS = {
     "drill_resize": ToolSpec("xytd_cam.modules.drill.resize", "DrillResizeService", (*_TOOL_ACTIONS, "locate", "clear_ruler")),
     "line_check": ToolSpec("xytd_cam.modules.line_check.service", "LineCheckService",
                            (*_RUN_ACTIONS, "locate", "close_results", "clear_ruler")),
+    "impedance_adjust": ToolSpec("xytd_cam.modules.impedance.service", "ImpedanceService", (*_RUN_ACTIONS, "locate")),
     "netlist_compare": ToolSpec("xytd_cam.modules.netlist_compare", "NetlistCompareService", _RUN_ACTIONS),
     **{name: ToolSpec("xytd_cam.modules.copper.dfm", "CopperScriptService",
                       _RUN_ACTIONS, {"action": name}) for name in COPPER_TOOLS},
@@ -242,7 +244,8 @@ class RpcToolPolicy:
         return getattr(import_module(self.proxy_module), self.proxy_class_name)
 
 
-_ACTIVE_EDITOR_TOOLS = {"select_pad", "delete_plus_layers"}
+_ORIGIN_EDITOR_TOOLS = {"select_pad", "delete_plus_layers"}
+_ACTIVE_EDITOR_TOOLS = _ORIGIN_EDITOR_TOOLS | {"impedance_adjust"}
 _READONLY_LOAD_TOOLS = {
     "output_tgz", "output_dxf", "output_gerber", "output_drl",
     "prepare_origin", "zero_point", "tidy_outline", "build_profile", "construct_pads", "copy_edit",
@@ -258,14 +261,15 @@ _ROLE_TOOLS = (set(GEOMETRY_TOOLS) | set(OPERATION_TOOLS) | {
 }) - _ACTIVE_EDITOR_TOOLS
 _DRAWING_TOOLS = {"makedwg", "makedwg_smt"}
 _CONTEXT_TYPES = {
-    **dict.fromkeys(_ACTIVE_EDITOR_TOOLS, "OriginContext"),
+    **dict.fromkeys(_ORIGIN_EDITOR_TOOLS, "OriginContext"),
+    "impedance_adjust": "ImpedanceContext",
     **dict.fromkeys(_DRAWING_TOOLS, "MakeDwgContext"),
     "add_mark_smt": "AddMarkSmtContext",
     "align_frame": "AlignFrameContext",
     "output_drl": "OutputDrlContext",
 }
 _PROXY_CLASSES = {
-    **dict.fromkeys(_ACTIVE_EDITOR_TOOLS, "OriginEditorRpcProxy"),
+    **dict.fromkeys(_ORIGIN_EDITOR_TOOLS, "OriginEditorRpcProxy"),
     **dict.fromkeys(_DRAWING_TOOLS, "DrawingRpcProxy"),
     "output_drl": "OutputDrlRpcProxy",
 }

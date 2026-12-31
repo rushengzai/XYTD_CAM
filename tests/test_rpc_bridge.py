@@ -12,6 +12,7 @@ from xytd_cam.core.rpc_codec import decode_request, encode_response
 from xytd_cam.modules import dock
 from xytd_cam.contracts import (
     EndholeRequest, GoldAreaRequest, LayerMeta, MakeDwgContext, MakeDwgExportRequest, MakeDwgRequest,
+    ImpedanceContext, ImpedancePlace, ImpedanceRequest, ImpedanceResult,
     OutputDrlContext, OutputDrlRequest, SlotAddOneRequest,
 )
 from tests.temp_paths import temp_dir as make_temp_dir
@@ -75,6 +76,33 @@ class GenesisRpcBridgeTests(_RpcTransportCases, unittest.TestCase):
         self.gateway.run_script.side_effect = exchange
         self.assertEqual(self.loaded_proxy("makedwg").run(request_value, extra=True), result_value)
         self.assertEqual(list(self.rpc_dir.iterdir()), [])
+
+    def test_impedance_requires_existing_active_page_for_selection_write_and_locate(self):
+        proxy = create_rpc_service("impedance_adjust", self.bridge)
+        context = ImpedanceContext("job", "edit", "diff", "selection", 46, 4)
+        request = ImpedanceRequest("job", "edit", "diff", context.selection, 55, 95)
+        place = ImpedancePlace("job", "edit", "diff", 12., 15., "此段仅改宽")
+        result = ImpedanceResult(True, "部分调整", (place,))
+        replies = {"load_context": ((), context), "run": ((request,), result), "locate": ((place,), "已定位")}
+
+        def exchange(script, params, timeout, **options):
+            source, response = rpc_paths(params)
+            tool, action, args, kwargs = decode_request(source.read_text(encoding="utf-8"))
+            self.assertEqual(tool, "impedance_adjust")
+            self.assertEqual(kwargs["_job_scope"], ("1@HOST", "job", "edit", "1", "strict_existing"))
+            expected_args, reply = replies[action]
+            self.assertEqual(args, expected_args)
+            response.write_text(encode_response(True, reply), encoding="utf-8")
+            return 0, ""
+
+        self.gateway.run_script.side_effect = exchange
+        self.assertEqual(proxy.load_context(), context)
+        self.assertEqual(proxy.run(request), result)
+        self.assertEqual(proxy.locate(place), "已定位")
+        with scoped_context("job", "pnl", ("edit", "pnl")):
+            with self.assertRaisesRegex(RpcError, "活动页已切换"):
+                proxy.run(request)
+        self.assertEqual(self.gateway.run_script.call_count, 3)
 
     def test_output_drl_forwards_only_selected_layer_types_across_runner_calls(self):
         self.enterContext(scoped_context("JobX", "pnl", ("pnl", "pnl-2")))

@@ -23,7 +23,7 @@ else:
 
 ROOT = Path(__file__).resolve().parents[1]
 UI = ROOT / "src" / "xytd_cam" / "ui"
-TOOLS = ("line_check", "makedwg", "output_drl", "output_gerber", "drill_resize", "fengbian_pnl")
+TOOLS = ("line_check", "impedance_adjust", "makedwg", "output_drl", "output_gerber", "drill_resize", "fengbian_pnl")
 
 
 def _luminance(color: str) -> float:
@@ -107,6 +107,13 @@ def _update(window, tool):
     message = "预览检查完成，请核对结果"
     if tool == "dock":
         window._show_feedback(message, is_error=False)
+    elif tool == "impedance_adjust":
+        window.width_edit.setText("55")
+        window.gap_edit.setText("95")
+        window.btn_ok.click()
+        _settle(window)
+        if not window.btn_locate.isVisible() or not window.btn_locate.isEnabled():
+            raise RuntimeError("调整后未显示异常位置入口")
     elif tool in ("output_drl", "output_gerber"):
         window.show_result_banner(message, "")
     elif tool.startswith("fengbian_"):

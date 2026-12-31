@@ -115,7 +115,7 @@ _PIN_NAMES = {
     "fengbian_vent_pnl": "排气边", "fengbian_complex": "复杂边", "gold_area": "金面积", "slot_add_one": "槽刀",
     "delete_dup_hole": "删重孔", "drill_resize": "孔取整", "line_check": "线距", "linear_separate": "线性铜",
     "surface_separate": "面铜", "copper_to_mesh": "转网格", "mesh_to_copper": "转铜皮", "fill_gap": "填间隙",
-    "smooth_copper": "平滑", "char_edit": "字符",
+    "smooth_copper": "平滑", "char_edit": "字符", "impedance_adjust": "阻抗线",
 }
 
 
@@ -259,7 +259,9 @@ class _ToolButton(_DockPressButton):
         self.setProperty("hovered", "false")
         self.setEnabled(tool.enabled)
         self.setCursor(QCursor(Qt.PointingHandCursor if tool.enabled else Qt.ArrowCursor))
-        self.setFixedHeight(30 if kind in ("single", "pin") else 38)
+        # 单片有八行磁贴，矮屏显示反馈条时允许收至单步按钮高度。
+        self.setMinimumHeight(30)
+        self.setMaximumHeight(30 if kind in ("single", "pin") else 38)
         self.setToolTip("\n".join(p for p in (f"{tool.name} {tool.badge}".strip(), tool.description) if p))
 
         self.setAccessibleName(tool.name)
@@ -292,10 +294,10 @@ class _ToolButton(_DockPressButton):
         return QFontMetrics(self._title_font())
 
     def sizeHint(self):
-        return QSize(0, self.height())
+        return QSize(0, self.maximumHeight())
 
     def minimumSizeHint(self):
-        return self.sizeHint()
+        return QSize(0, self.minimumHeight())
 
     @property
     def _text_rect(self):

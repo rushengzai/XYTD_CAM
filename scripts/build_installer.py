@@ -71,7 +71,7 @@ assets.append((str(root / 'assets/XYTD_DWG_Rules.json'), 'assets'))
 # 供站点按原字节核对，冻结程序仍从 PYZ 导入模块。
 assets.extend((str(src / 'xytd_cam/modules/drl' / name), 'xytd_cam/modules/drl')
               for name in ('drl_machine_hook.py', 'drl_machine.py', 'drl_machine_input.py'))
-contracts = ('artwork', 'copper', 'drill', 'exports', 'tools')
+contracts = ('artwork', 'copper', 'drill', 'exports', 'impedance', 'tools')
 ui = (
     'apps.recorder_layout', 'dock.dock_ball', 'dock.dock_controls', 'dock.dock_job_picker',
     'dock.dock_layout', 'dock.dock_menu', 'dock.dock_overlays', 'dock.dock_status', 'dock.dock_window', 'dock.line_check_placement',
@@ -82,7 +82,7 @@ ui = (
     'tools.copper_script_layout', 'tools.copper_script_window', 'tools.delete_dup_hole_window',
     'tools.drill_resize_cards', 'tools.drill_resize_layout', 'tools.drill_resize_rows',
     'tools.drill_resize_window', 'tools.endhole_diagram', 'tools.endhole_window', 'tools.fengbian_controls',
-    'tools.fengbian_window', 'tools.gold_area_window', 'tools.line_check_layout', 'tools.line_check_report',
+    'tools.fengbian_window', 'tools.gold_area_window', 'tools.impedance_window', 'tools.line_check_layout', 'tools.line_check_report',
     'tools.line_check_state', 'tools.line_check_window', 'tools.makedwg_controls', 'tools.makedwg_panels',
     'tools.makedwg_preview', 'tools.makedwg_preview_params', 'tools.makedwg_progress',
     'tools.makedwg_rules_dialog', 'tools.makedwg_smt_window', 'tools.makedwg_window',
@@ -110,6 +110,7 @@ modules = (
     'drill.table', 'drill.resize', 'drill.analysis',
     'copper.common', 'copper.dfm', 'copper.separate', 'copper.mesh_smooth',
     'origin.common', 'origin.geometry', 'origin.operations', 'origin.translation', 'origin.pads',
+    'impedance.service', 'impedance.model', 'impedance.pairing', 'impedance.planner', 'impedance.routing', 'impedance.writeback',
     'line_check.service', 'line_check.actions', 'line_check.analysis', 'line_check.geometry',
     'line_check.width', 'line_check.width_mesh', 'line_check.spacing', 'line_check.spacing_edges',
 )
