@@ -114,8 +114,12 @@ class Board:
             if not self.recovery:
                 self.recovery = [self.group, "718001"]
             self.group = "718001"
+        elif name == "netlist_ref_update":
+            require(p["job"] == JOB and p["source"] == "cur" and p["step"] in ("orig", "edit")
+                    and p["radius"] == "0" and p["reduce"] == "yes", "参考网络更新参数异常")
         elif name == "netlist_compare":
             require(self.group == "718001" and (p["step1"], p["step2"]) == ("orig", "edit"), "网表目标异常")
+            require((p["type1"], p["type2"]) == ("ref", "ref"), "网表比对类型异常")
         elif name == "create_layer":
             self.layers[p["layer"]] = LayerMeta(p["layer"])
         elif name == "delete_layer":

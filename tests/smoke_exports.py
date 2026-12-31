@@ -229,6 +229,7 @@ class _SmokeExports:
         self.assertEqual(captured[0].netlist_cur_step, "edit")
         self.assertEqual(len(shown_errors), 1)
         self.assertIn("阻止导出", shown_errors[0][0])
+        self.assertIn("orig (ref) ↔ edit (ref)", shown_errors[0][1])
         self.assertIn("短路 2 处 · 开路 1 处", shown_errors[0][1])
         self.assertIn("NET0, NET4", shown_errors[0][1])
         self.assertIn("NET9, NET12", shown_errors[0][1])

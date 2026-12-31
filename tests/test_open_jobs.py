@@ -75,6 +75,23 @@ class OpenJobsTests(unittest.TestCase):
                         query()
                     self.assertEqual(list(self.folder.iterdir()), [])
 
+    def test_duplicate_jobs_show_variants_counts_and_recovery(self):
+        self.payload = JOBS + b"a.1 1@host.host\nA.1 1@host.host\nb-2 1@host.host\n"
+        for query in (self._jobs, self._runner_jobs):
+            with self.subTest(query=query.__name__), self.assertRaises(RuntimeError) as caught:
+                query()
+            self.assertEqual(str(caught.exception), (
+                "检测到同一工单被重复打开：A.1/a.1（3 次）、b-2（2 次）。请关闭多余的 Genesis 窗口或实例，"
+                "只保留一个该工单的编辑窗口后重新加载。"
+            ))
+
+    def test_duplicate_steps_identify_only_conflicting_names(self):
+        self.payload = b"set gSTEPS_LIST = ('orig' 'edit' 'EDIT' 'edit')\n"
+        with self.assertRaises(RuntimeError) as caught:
+            self._steps()
+        self.assertEqual(str(caught.exception),
+                         "Genesis 返回的 Step 清单存在同名 Step：edit/EDIT（3 次），请核对工单的 Step 清单。")
+
     def test_bad_gateway_status_overrides_even_complete_files(self):
         for code, stdout, stderr in ((0, "0", "err"), (1, "0", ""), (0, "123", ""), (0, "0\n0", "")):
             self.reply = subprocess.CompletedProcess([], code, stdout, stderr)

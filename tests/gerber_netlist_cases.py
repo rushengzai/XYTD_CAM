@@ -65,11 +65,15 @@ class _GerberNetlistCases:
         return paths
 
     def _netlist_commands(self, ref_step, target_step, *, show_page=False):
-        netlists = dict(job1="JobX", step1=ref_step, type1="cur", job2="JobX", step2=target_step, type2="cur")
+        netlists = dict(job1="JobX", step1=ref_step, type1="ref", job2="JobX", step2=target_step, type2="ref")
         commands = [call("netlist_page_open", set="check", **netlists)] if show_page else []
         return commands + [
             call("netlist_recalc", job="JobX", step=ref_step, type="cur", display="top", layer_list=""),
+            call("netlist_ref_update", job="JobX", source="cur", step=ref_step, radius="0", reduce="yes"),
             call("netlist_recalc", job="JobX", step=target_step, type="cur", display="bottom", layer_list=""),
+            call("netlist_ref_update", job="JobX", source="cur", step=target_step, radius="0", reduce="yes"),
+            call("netlist_recalc", job="JobX", step=ref_step, type="ref", display="top", layer_list=""),
+            call("netlist_recalc", job="JobX", step=target_step, type="ref", display="bottom", layer_list=""),
             call("netlist_compare", **netlists, display="yes" if show_page else "no",
                  filter_ignore_net_names="no", filter_cad_problem="no", filter_nfp="no", filter_attr_diff="no",
                  filter_extra_on_pad="no", filter_backdrill="no"),
@@ -88,11 +92,12 @@ class _GerberNetlistCases:
         self.assertTrue(path.as_posix().isascii())
         self.assertFalse(path.parent.exists())
         commands = self.client.com.call_args_list
-        self.assertEqual(commands[:5], self._netlist_commands("before", "after") + [
+        expected_netlist = self._netlist_commands("before", "after") + [
             call("netlist_save_compare_results", output="file", out_file=path.as_posix()),
             call("open_entity", name="pnl", type="step", iconic="no", job="JobX"),
-        ])
-        self.assertFalse(any(item.args[0].startswith("netlist_") for item in commands[5:]))
+        ]
+        self.assertEqual(commands[:len(expected_netlist)], expected_netlist)
+        self.assertFalse(any(item.args[0].startswith("netlist_") for item in commands[len(expected_netlist):]))
         self.client.do_info.assert_has_calls([
             call("-t job -e JobX -d STEPS_LIST", units="mm"),
             call("-t matrix -e JobX/matrix -d ROW -p name+context+layer_type+side", units="mm"),
@@ -211,8 +216,20 @@ class _GerberNetlistCases:
         self.assertIn("未能显示 Genesis 比对高亮", result.message)
         self.assertEqual(list(self.target.iterdir()), [])
         self.assertEqual([item.args[0] for item in self.client.com.call_args_list], [
-            "netlist_recalc", "netlist_recalc", "netlist_compare", "netlist_save_compare_results", "netlist_page_open",
+            "netlist_recalc", "netlist_ref_update", "netlist_recalc", "netlist_ref_update",
+            "netlist_recalc", "netlist_recalc", "netlist_compare", "netlist_save_compare_results",
+            "netlist_page_open",
         ])
+
+    def test_failed_ref_update_blocks_export_before_compare(self):
+        self._mock_netlist_report(CLEAN_REPORT.encode("utf-8"), failing_command="netlist_ref_update")
+        with self.assertLogs("xytd_cam.modules.output_gerber", "ERROR"):
+            result = self.service.run(replace(self.request, netlist_check=True))
+        self.assertFalse(result.ok)
+        self.assertIsNone(result.netlist_report)
+        self.assertEqual(result.exported_files, ())
+        self.assertFalse(self.target.exists())
+        self.assertEqual(self.client.com.call_args_list, self._netlist_commands("orig", "edit")[:2])
 
     def test_unavailable_or_malformed_report_blocks_export(self):
         for report_bytes, message in ((None, "无法读取网络检测报告"), (b"Mismatch Type: Shorted\nTotal : 0", "Broken")):
@@ -228,6 +245,7 @@ class _GerberNetlistCases:
                 path, = paths
                 self.assertFalse(path.parent.exists())
                 self.assertEqual([item.args[0] for item in self.client.com.call_args_list], [
+                    "netlist_recalc", "netlist_ref_update", "netlist_recalc", "netlist_ref_update",
                     "netlist_recalc", "netlist_recalc", "netlist_compare", "netlist_save_compare_results",
                 ])
 

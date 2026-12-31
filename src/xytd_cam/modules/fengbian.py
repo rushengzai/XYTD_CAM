@@ -40,6 +40,10 @@ _SR_FILL = dict(
     consider_drill="no", consider_rout="no", dest="affected_layers", attributes="no",
     use_profile="use_profile",
 )
+_SET_SR_FILL = dict(
+    _SR_FILL, step_margin_x=0.15, step_margin_y=0.15, sr_margin_x=0.3, sr_margin_y=0.3,
+    fill_overlap_areas="no",
+)
 _MESH_SR_FILL = dict(_SR_FILL, step_margin_x=1.5)
 _MESH_MESH_FILL = dict(
     type="standard", origin_type="datum", solid_type="surface", std_type="cross",
@@ -85,8 +89,7 @@ def _mode_config(mode: str):
 
 
 def _sr_fill_params(mode: str) -> dict:
-    margin = 0.2 if mode == "set" else 0.3
-    return dict(_SR_FILL, sr_margin_x=margin, sr_margin_y=margin)
+    return dict(_SET_SR_FILL if mode == "set" else _SR_FILL)
 
 
 def _vent_fill_params(angle: str) -> dict:

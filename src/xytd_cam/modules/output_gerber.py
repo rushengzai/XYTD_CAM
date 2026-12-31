@@ -4,10 +4,7 @@ from __future__ import annotations
 
 import logging
 import math
-import re
-import tempfile
 from contextlib import ExitStack
-from dataclasses import replace
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
@@ -19,9 +16,9 @@ from xytd_cam.core.step_naming import ROLE_PNL, is_step_role
 from xytd_cam.modules.export_format import (
     build_gerber_output_suffix, format_netlist_mismatch_lines, is_scale_active,
 )
+from xytd_cam.modules.netlist_compare import check_netlist, compare_netlists, parse_netlist_compare_report
 from xytd_cam.contracts import (
-    GerberLayerOption, NetlistCompareReport, NetlistMismatchGroup, OutputGerberContext, OutputGerberRequest,
-    OutputGerberResult,
+    GerberLayerOption, NetlistCompareReport, OutputGerberContext, OutputGerberRequest, OutputGerberResult,
 )
 
 logger = logging.getLogger(__name__)
@@ -51,51 +48,6 @@ def _gerber_output_names(request: OutputGerberRequest, base_suffix: str) -> Tupl
     return expected, compact_names
 
 
-def parse_netlist_compare_report(text: str, ref_step: str, target_step: str) -> NetlistCompareReport:
-    """读取短路、开路区块的权威计数和网络映射。"""
-    totals: Dict[str, int] = {}
-    groups: Dict[Tuple[str, str], Dict[str, None]] = {}
-    section = ""
-    previous_ref = previous_target = ""
-    for line in text.splitlines():
-        line = line.strip()
-        heading = re.fullmatch(r"Mismatch\s+Type\s*:\s*(.*)", line, re.IGNORECASE)
-        if heading:
-            section = heading[1].casefold()
-            previous_ref = previous_target = ""
-            continue
-        if section not in ("shorted", "broken"):
-            continue
-        total = re.fullmatch(r"Total\s*:\s*(.*)", line, re.IGNORECASE)
-        if total:
-            if section in totals or not re.fullmatch(r"[0-9]+", total[1]):
-                raise ValueError(f"网络检测报告区块 {section} 的 Total 无效或重复。")
-            totals[section] = int(total[1])
-            continue
-        if section in totals:
-            continue
-        row = re.fullmatch(r"(\S+)\s+-\s+(\S+)", line)
-        if row:
-            ref_net, target_net = row.groups()
-            previous_ref = previous_ref if ref_net == '"' else ref_net
-            previous_target = previous_target if target_net == '"' else target_net
-            if previous_ref and previous_target:
-                if section == "shorted":
-                    groups.setdefault(("short", previous_target), {})[previous_ref] = None
-                else:
-                    groups.setdefault(("broken", previous_ref), {})[previous_target] = None
-
-    for heading in ("Shorted", "Broken"):
-        if heading.casefold() not in totals:
-            raise ValueError(f"网络检测报告缺少 {heading} 区块的 Total。")
-    mismatches = tuple(
-        NetlistMismatchGroup(kind, tuple(nets), (anchor,)) if kind == "short"
-        else NetlistMismatchGroup(kind, (anchor,), tuple(nets))
-        for (kind, anchor), nets in groups.items()
-    )
-    return NetlistCompareReport(ref_step, target_step, totals["shorted"], totals["broken"], mismatches, text)
-
-
 class OutputGerberService(ExportService):
     _format = "GBR"
 
@@ -104,52 +56,10 @@ class OutputGerberService(ExportService):
         return OutputGerberContext(*data, f"{data[0].upper()}-" if is_step_role(data[1], ROLE_PNL) else "")
 
     def _compare_netlists(self, job: str, ref_step: str, target_step: str, *, show_page: bool) -> None:
-        client = self._client
-        netlists = dict(job1=job, step1=ref_step, type1="cur", job2=job, step2=target_step, type2="cur")
-        if show_page:
-            client.checked_com("netlist_page_open", set="check", **netlists)
-        client.checked_com("netlist_recalc", job=job, step=ref_step, type="cur", display="top", layer_list="")
-        client.checked_com("netlist_recalc", job=job, step=target_step, type="cur", display="bottom", layer_list="")
-        client.checked_com(
-            "netlist_compare", **netlists, display="yes" if show_page else "no",
-            filter_ignore_net_names="no", filter_cad_problem="no", filter_nfp="no", filter_attr_diff="no",
-            filter_extra_on_pad="no", filter_backdrill="no",
-        )
+        compare_netlists(self._client, job, ref_step, target_step, show_page=show_page)
 
     def _check_netlist(self, job: str, ref_step: str, target_step: str) -> NetlistCompareReport:
-        try:
-            with tempfile.TemporaryDirectory(prefix="xytd_net_") as directory:
-                path = Path(directory) / "compare_report.txt"
-                report_posix = path.as_posix()
-                if not report_posix.isascii() or "," in report_posix:
-                    raise RuntimeError("网络检测报告的临时路径必须使用不含逗号的英文路径。")
-                self._compare_netlists(job, ref_step, target_step, show_page=False)
-                self._client.checked_com("netlist_save_compare_results", output="file", out_file=report_posix)
-                data = path.read_bytes()
-        except OSError as exc:
-            raise RuntimeError(f"无法读取网络检测报告：{exc}") from exc
-
-        for encoding in ("utf-8-sig", "gbk"):
-            try:
-                text = data.decode(encoding)
-            except UnicodeDecodeError:
-                continue
-            break
-        else:
-            text = data.decode("latin-1")
-        try:
-            report = parse_netlist_compare_report(text, ref_step, target_step)
-        except ValueError as exc:
-            raise RuntimeError(str(exc)) from exc
-
-        if report.has_defects:
-            try:
-                self._compare_netlists(job, ref_step, target_step, show_page=True)
-            except RuntimeError as exc:
-                logger.warning("无法显示 Genesis 网络比对高亮，工单 %s，%s 与 %s：%s", job, ref_step, target_step, exc)
-            else:
-                report = replace(report, genesis_page_opened=True)
-        return report
+        return check_netlist(self._client, job, ref_step, target_step, log=logger)
 
     def _export(self, job: str, step: str, dir_path: str, base_suffix: str, request: OutputGerberRequest) -> None:
         groups: Dict[str, List[GerberLayerOption]] = {}

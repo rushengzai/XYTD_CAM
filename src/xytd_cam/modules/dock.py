@@ -85,7 +85,7 @@ TOOLS = (
     ),
     DockToolItem("fengbian_set", "SET封边", "SET 处理",
                  keywords=("set", "fb", "fengbian", "set封边", "封边", "自动封边", "连片"),
-                 description="在 SET（连片）Step 按实际层自动封边（2~10 层，间距 0.2 mm），整对缺层自动跳过",
+                 description="在 SET（连片）Step 按实际层自动封边（2~10 层，Step margin 0.15 mm、S&R margin 0.3 mm），整对缺层自动跳过",
                  badge=module_version("fengbian_set")),
     DockToolItem(
         tool_id="endhole", name="加尾孔", group="PNL 处理",
@@ -143,6 +143,12 @@ TOOLS = (
                   "线宽线距", "线宽线距检查", "最小线宽", "最小线距", "signal"),
         description="按 DFM 信号层检查表统计最小线距与最小线宽，报出数值与出现处数",
         badge=module_version("line_check"),
+    ),
+    DockToolItem(
+        tool_id="netlist_compare", name="网络对比", group="单片处理",
+        keywords=("netlist", "netcompare", "network", "wangluo", "网络", "网络对比", "网表", "开短路", "比对"),
+        description="重算并同步参考网络表（ref）后比对参考与目标 Step，统计短路与开路并定位到 Genesis 比对页",
+        badge=module_version("netlist_compare"),
     ),
     DockToolItem(
         tool_id="linear_separate", name="分离线性铜皮", group="单片处理",

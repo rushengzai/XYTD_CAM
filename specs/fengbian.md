@@ -1,6 +1,6 @@
 # 行为规格卡：PNL封边 / 网格PNL封边 / 排气槽PNL封边 / 复杂产品封边 / SET封边（Fengbian）
 
-2026-12-28 核对[封边服务](../src/xytd_cam/modules/fengbian.py)（拆分参数 [fengbian_params.py](../src/xytd_cam/modules/fengbian.py)、填铜与修剪 [fengbian_fill.py](../src/xytd_cam/modules/fengbian_fill.py)、文字分流与局部铜底 [fengbian_text.py](../src/xytd_cam/modules/fengbian_fill.py)，窗体见 [fengbian_window.py](../src/xytd_cam/ui/tools/fengbian_window.py) 与 [fengbian_controls.py](../src/xytd_cam/ui/tools/fengbian_controls.py)）。五种模式的当前版本见[工具清单](../README.md#工具清单)。
+2026-12-31 核对[封边服务](../src/xytd_cam/modules/fengbian.py)（拆分参数 [fengbian_params.py](../src/xytd_cam/modules/fengbian.py)、填铜与修剪 [fengbian_fill.py](../src/xytd_cam/modules/fengbian_fill.py)、文字分流与局部铜底 [fengbian_text.py](../src/xytd_cam/modules/fengbian_fill.py)，窗体见 [fengbian_window.py](../src/xytd_cam/ui/tools/fengbian_window.py) 与 [fengbian_controls.py](../src/xytd_cam/ui/tools/fengbian_controls.py)）。五种模式的当前版本见[工具清单](../README.md#工具清单)。
 
 - **对标旧脚本**：
   - 2 层封边：`C:\genesis\sys\C+F3-FB`（明文 24 行）
@@ -14,7 +14,7 @@
 | 网格PNL封边（`mesh_pnl`） | `fengbian_mesh_pnl` | 唯一 `ROLE_PNL` | 网格 `0.3` / 四周实心 `0` | 就绪直跑 | `t→gtl`, `2→l2` .. `9→l9`, `b→gbl` |
 | 排气槽PNL封边（`vent_pnl`） | `fengbian_vent_pnl` | 唯一 `ROLE_PNL` | `0.3 mm` | 始终弹窗 | `t→gtl`, `2→l2` .. `9→l9`, `b→gbl` |
 | 复杂产品封边（`complex`） | `fengbian_complex` | 唯一 `ROLE_PNL` | 按层样式复用 | 始终弹窗 | `t→gtl`, `2→l2` .. `9→l9`, `b→gbl` |
-| SET封边（`set`） | `fengbian_set` | 唯一 `ROLE_SET` | `0.2 mm` | 就绪直跑 | `t→gtl`, `2→l2` .. `9→l9`, `b→gbl` |
+| SET封边（`set`） | `fengbian_set` | 唯一 `ROLE_SET` | `0.3 mm` | 就绪直跑 | `t→gtl`, `2→l2` .. `9→l9`, `b→gbl` |
 
 - 按当前 Step 实际存在的层自动计算 `active_pairs`：源层与目标层整对缺失自动跳过；仅单端存在的不成对异常拦截报错；`active_pairs` 为空拦截报错。
 - 保留上下文映射中的 `t++`、`2++`..`9++`、`b++` 兼容字段；实际执行在事务内复用单次 Matrix 列表分配独立临时层（`fb/fs/fedge/fc/fl/fe/ff/fi/ft/ftxt/fx/fpool/ftest/fcu/fbase/fbox/fhole/fz/fbak`），既有同名层保持原样。
@@ -29,7 +29,8 @@
 
 ## 3. 各模式填铜、外扩与 PROFILE 修剪口径
 
-1. **SET封边（`set`）与 PNL封边（`pnl`）直通**：先统一下发实心 `fill_params`（防编辑器残留网格/斜线参数），再一次性对全部 `fs` 执行 `sr_fill`（`set` 为 `0.2 mm`、`pnl` 为 `0.3 mm`）并逆序直接 `merge_layers(fb→fs, invert=yes)`；不创建 PROFILE 裁剪层，不做 `contourize_layer` 与文字局部铜底。
+1. **SET封边（`set`）与 PNL封边（`pnl`）直通**：先统一下发实心 `fill_params`（防编辑器残留网格/斜线参数），再一次性对全部 `fs` 执行 `sr_fill`（两种模式的 `sr_margin_x/y` 均为 `0.3 mm`）并逆序直接 `merge_layers(fb→fs, invert=yes)`；不创建 PROFILE 裁剪层，不做 `contourize_layer` 与文字局部铜底。
+   - 仅 `set`（V1.5）将 `step_margin_x/y` 均设为 `0.15 mm`，并指定 `fill_overlap_areas=no` 跳过重叠区。其余四种模式沿用原参数。
 2. **网格PNL封边（`mesh_pnl`）**：
    - 先 45° 交叉网格 `fill_params`（`std_type=cross`、`std_line_width=200`、`std_step_dist=500`、`outline_draw=yes`、`outline_width=200`）+ `sr_fill`（`step_margin=1.5`、`sr_margin=0.3`、`nest_sr=yes`）。
    - **全局单层 `fedge` 四周实心铜复用**：切实心 `fill_params`，在单个独立空层 `fedge` 上执行锁死参数 `_MESH_SOLID_SR_FILL`（`step_margin=1.5/1.5`、`sr_margin=0/0`、`nest_sr=no`、`fill_overlap_areas=no`），校验非空后依次 `merge_layers(fedge→fs, invert=no)` 复用于全部网格层。

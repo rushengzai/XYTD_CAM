@@ -11,7 +11,7 @@ from xytd_cam.core.step_naming import PRESET_ORIG_EDIT, ROLE_SET
 from .copper import COPPER_TOOLS, FENGBIAN_TITLES
 
 
-APP_VERSION = "V3.80"
+APP_VERSION = "V3.81"
 RECORDER_VERSION = "V1.10"
 MODULE_VERSIONS = {
     "prepare_origin": "V1.1",
@@ -27,13 +27,13 @@ MODULE_VERSIONS = {
     "makedwg_smt": "V1.65",
     "output_tgz": "V1.11",
     "output_dxf": "V1.18",
-    "output_gerber": "V2.43",
+    "output_gerber": "V2.44",
     "output_drl": "V1.37",
     "fengbian_pnl": "V1.5",
     "fengbian_mesh_pnl": "V1.1",
     "fengbian_vent_pnl": "V1.1",
     "fengbian_complex": "V1.1",
-    "fengbian_set": "V1.4",
+    "fengbian_set": "V1.5",
     "align_frame": "V1.21",
     "add_mark_smt": "V1.13",
     "stretch_edge": "V1.8",
@@ -43,6 +43,7 @@ MODULE_VERSIONS = {
     "delete_dup_hole": "V1.8",
     "drill_resize": "V1.6",
     "line_check": "V1.25",
+    "netlist_compare": "V1.1",
     "linear_separate": "V1.11",
     "surface_separate": "V1.1",
     "copper_to_mesh": "V1.43",
@@ -212,6 +213,7 @@ TOOL_SPECS = {
     "drill_resize": ToolSpec("xytd_cam.modules.drill.resize", "DrillResizeService", (*_TOOL_ACTIONS, "locate", "clear_ruler")),
     "line_check": ToolSpec("xytd_cam.modules.line_check.service", "LineCheckService",
                            (*_RUN_ACTIONS, "locate", "close_results", "clear_ruler")),
+    "netlist_compare": ToolSpec("xytd_cam.modules.netlist_compare", "NetlistCompareService", _RUN_ACTIONS),
     **{name: ToolSpec("xytd_cam.modules.copper.dfm", "CopperScriptService",
                       _RUN_ACTIONS, {"action": name}) for name in COPPER_TOOLS},
 }
@@ -245,7 +247,7 @@ _READONLY_LOAD_TOOLS = {
     "output_tgz", "output_dxf", "output_gerber", "output_drl",
     "prepare_origin", "zero_point", "tidy_outline", "build_profile", "construct_pads", "copy_edit",
     "endhole", "slot_add_one", "delete_dup_hole",
-    "line_check", "analyze_width_spacing",
+    "line_check", "analyze_width_spacing", "netlist_compare",
     "align_frame", "add_mark_smt", "gold_area", "fengbian_vent_pnl", "fengbian_complex",
     "fengbian_set", "fengbian_pnl", "fengbian_mesh_pnl",
     "linear_separate", "surface_separate", "copper_to_mesh", "mesh_to_copper",

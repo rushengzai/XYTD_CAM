@@ -1,6 +1,6 @@
 # 鑫盈通达工程自动化（XYTD_CAM）
 
-XYTD_CAM 为 Genesis 2000 提供 38 个 CAM 工具，覆盖原稿、单片、钻孔、SET、PNL 处理和资料导出。安装后按 **F10** 打开工作台。需要记录操作流程时，可单独使用免安装的需求采集器。
+XYTD_CAM 为 Genesis 2000 提供 39 个 CAM 工具，覆盖原稿、单片、钻孔、SET、PNL 处理和资料导出。安装后按 **F10** 打开工作台。需要记录操作流程时，可单独使用免安装的需求采集器。
 
 [项目索引](PROJECT_INDEX.md) · [工具清单](#工具清单) · [开发与部署](docs/context/RUNBOOK.md) · [版本历史](docs/context/history/README.md)
 
@@ -8,7 +8,7 @@ XYTD_CAM 为 Genesis 2000 提供 38 个 CAM 工具，覆盖原稿、单片、钻
 
 | 组件 | 版本 | 构建产物 |
 | --- | --- | --- |
-| CAM 套件 | **V3.80** | `dist/XYTD_CAM_Setup_V3.80.exe` |
+| CAM 套件 | **V3.81** | `dist/XYTD_CAM_Setup_V3.81.exe` |
 | 需求采集器 | **V1.10** | `dist/XYTD_Recorder_V1.10.exe` |
 
 版本由 [contracts/tools.py](src/xytd_cam/contracts/tools.py) 定义，经 [ui/theme/tokens.py](src/xytd_cam/ui/theme/tokens.py) 导出。支持 Windows 10/11 x64，开发与构建使用 64 位 Python 3.12。表中列出预期文件名，同名旧包仍需按[构建记录](docs/context/RUNBOOK.md#构建与发布检查)核实来源。部署前核对[实机验证缺口](docs/context/RISKS.md)和[冒烟清单](specs/release_checklist.md)。
@@ -69,6 +69,7 @@ XYTD_CAM 为 Genesis 2000 提供 38 个 CAM 工具，覆盖原稿、单片、钻
 | 单片处理 | **生成贴片图** | `makedwg_smt` | **`V1.65`** | 仅列 `GW-GTP`/`GW-GTO`/`GW-GBP`/`GW-GBO` 四层，顶底两组各自同位置叠放，并按丝印/锡膏生成 `<STEP>-smt-silk`、`<STEP>-smt-paste` 两个独立工艺层（保留负片消除与全量可删预检）。支持 Excel BOM 自动识别、手动框选或预留空白；右侧 5 行工艺说明窄栏化（~27% 宽）并紧缩 BOM 行高，在「上表下宽图 / 左全高图+右表」之间按纸面图形最大自动择优，预览窗可手切位置。导出 `<JOB>-贴片图.dxf` 校验保留两个独立 DXF 图层属性与实体图元，可分拣至 `SMT` | [makedwg_smt.md](specs/makedwg_smt.md) |
 | 单片处理 | **批量拉边** | `stretch_edge` | **`V1.8`** | 按当前工作层预选闭合线框拉边。自动贴边或手动指定边，可参考 Profile 或图层。无参照时重复执行会累加位移。删除后逐段重绘，中断需核对现场 | [stretch_edge.md](specs/stretch_edge.md) |
 | 单片处理 | **单片线宽线距** | `line_check` | **`V1.25`** | 优先匹配单片 Step，与原稿共用测量和定位规则。多层并行测量，Genesis DFM 与本地计算同步进行。门禁默认留空，设置后按异网类别标红超限处数。保留孔环和 PTH to Copper 定位 | [line_check.md](specs/line_check.md) |
+| 单片处理 | **网络对比** | `netlist_compare` | **`V1.1`** | 按原稿与单片角色预选两个 Step，开始对比会更新双方参考网络表。按 `ref/ref` 统计短路与开路，检出缺陷时保留 Genesis 高亮页 | [netlist_compare.md](specs/netlist_compare.md) |
 | 单片处理 | **分离线性铜皮** | `linear_separate` | **`V1.11`** | 默认不选层，仅列信号/混合层。逐层独立隔离，预检输出层与 `+++` 占用后运行 `valor_dfm_fill_to_outline` 输出 `<层名><后缀>` 层，保留产物，核对覆盖、符号、孔洞与选区后才可回删。现场仍有非目标混入，生产停用 | [linear_separate.md](specs/linear_separate.md) |
 | 单片处理 | **分离面铜** | `surface_separate` | **`V1.1`** | 默认不选层，仅列信号/混合层。逐层独立隔离，预检输出层占用后移出 `surface` 至 `<层名><后缀>` 层并保留；开启「铜皮外框线」时同步移出被铜皮包络的 `line`/`arc` | [surface_separate.md](specs/surface_separate.md) |
 | 单片处理 | **铜皮转网格** | `copper_to_mesh` | **`V1.43`** | 无图层勾选列表：在 Genesis 当前激活工作层点选或框选目标铜皮图元（不限 `board`/`misc` 及图层属性，仅排除 `xytd_` 临时层，自动忽略其他图层残留选区），确认网格线宽与步距后点「确定」执行；单次 `sel_copy_other` 采集并 `copy_layer` 镜像复核，隔离临时层转为 45° 交叉网格后安全写回；支持右上角置顶「连续框选」悬浮栏 | [copper_to_mesh.md](specs/copper_to_mesh.md) |
@@ -82,7 +83,7 @@ XYTD_CAM 为 Genesis 2000 提供 38 个 CAM 工具，覆盖原稿、单片、钻
 | 钻孔处理 | **删除重孔** | `delete_dup_hole` | **`V1.8`** | 仅列钻孔层，默认全不勾，换料号刷新后清空。确认料号、Step 和所选层后执行 DFM 删除重孔。**不可撤销**，失败可能已部分执行，须核对现场及临时层 | [delete_dup_hole.md](specs/delete_dup_hole.md) |
 | 钻孔处理 | **钻孔取整** | `drill_resize` | **`V1.6`** | [钻孔分析](specs/drill_analysis.md)按严重度分档读取最小孔距后，顶部以 4:6 并排双仪表卡呈现 Genesis 最小孔距（含实体键帽定位、虚拟双端标尺及局部单点只读定位排查）与全部/单层[最大最小孔径](specs/drill_big_small.md)及预计值；主工作区左侧选钻孔层、右侧带列头与色阶行预览并支持任意有加工数圆孔刀直接编辑目标孔径，经动态扩径孔距门禁（≥ 0.100 mm）核验后按原刀号写回并复核 | [drill_resize.md](specs/drill_resize.md) |
 | SET 处理 | **加 MARK 点与定位孔** | `add_mark_smt` | **`V1.13`** | 顶栏支持切换 STEP 与一键刷新；`QPainter` 等比板框空间蓝图（实时绘制工艺边、SMT 铜环、MARK 靶点与右下角 `+5mm` 防呆标尺）+ 2×2 紧凑坐标矩阵 + 2 列目标层芯片网格；按连片 Step 角色识别并读取四角 `PROF_LIMITS` 精确生成 9 层标准 MARK 点与 SMT 定位孔，写入前后通过 `preserve_editor_state` / `isolated_layer_scope` 保护并恢复现场 | [add_mark_smt.md](specs/add_mark_smt.md) |
-| SET 处理 | **SET封边** | `fengbian_set` | **`V1.4`** | 自动定位唯一连片 Step，按 2~10 层实际存在层对自适应封边（整对缺层跳过，不成对拦截）。先复位实心填充参数后按 `sr_margin=0.2 mm` 批量填铜并逆序直通反相合并，先临时层试算再备份写回并复核 | [fengbian.md](specs/fengbian.md) |
+| SET 处理 | **SET封边** | `fengbian_set` | **`V1.5`** | 自动定位唯一连片 Step，按 2~10 层实际存在层对自适应封边（整对缺层跳过，不成对拦截）。先复位实心填充参数后按 X/Y 各 `step_margin=0.15 mm`、`sr_margin=0.3 mm` 批量填铜，跳过重叠区并逆序直通反相合并，先临时层试算再备份写回并复核 | [fengbian.md](specs/fengbian.md) |
 | PNL 处理 | **对齐模板框** | `align_frame` | **`V1.21`** | 五点定位兼容 `mb` 和 `mb+4`，支持宽度 `X` 与高度 `Y` 自动对齐（如 250→260 宽幅拉宽、缩窄及二次微调），界面提供二维左下锚点叠加预览与 X/Y 双轴常驻位移展示；无 `mk` 也可全层平移，自动避开底边文字与板外备件区并保持中部孔组相对位置，逐层核验并重绘完整横/竖框线，规格文字更新扫描全部矩阵图层（不限 `board`/`misc` 属性）并保留非钻孔层顶边打散 | [align_frame.md](specs/align_frame.md) |
 | PNL 处理 | **加尾孔** | `endhole` | **`V1.12`** | 仅列钻孔属性层，默认不选，换料号刷新后清空。按微米刀径本地预览。写入前自动将本层合法零长度尾孔线转为圆孔焊盘，回读核对孔位、刀径和原属性，再写入并复核新增尾孔。中断后先核对现场，勿重复写入 | [endhole.md](specs/endhole.md) |
 | PNL 处理 | **PNL封边** | `fengbian_pnl` | **`V1.5`** | 仅在角色唯一的拼板 Step 执行，按 2~10 层实际存在层对自适应封边（整对缺层跳过，不成对拦截）。复位实心填充参数后按 `sr_margin=0.3 mm` 批量填铜并逆序直通反相合并（零 PROFILE 裁剪与文字铜底冗余），先临时层试算再备份写回并复核 | [fengbian.md](specs/fengbian.md) |
@@ -92,5 +93,5 @@ XYTD_CAM 为 Genesis 2000 提供 38 个 CAM 工具，覆盖原稿、单片、钻
 | PNL 处理 | **计算金面积** | `gold_area` | **`V1.16`** | 仅 PNL 结果可作生产依据，其他 Step 结果待确认。按线路与阻焊配对计算，`1S` 料号 `gtl/ct` 齐全时只算顶面。自动清理本次确认的拍平层、填铜备份层和距离图，参与面辅助层重名时保留原层并停止计算 | [gold_area.md](specs/gold_area.md) |
 | 资料导出 | **导出 TGZ** | `output_tgz` | **`V1.11`** | 全工单 ODB++ 归档，默认导出前保存，可关闭。先在独立目录校验归档完整性，通过后自动替换同名旧件。开启自动分拣时交付至版本目录下的 `CAM` | [output_tgz.md](specs/output_tgz.md) |
 | 资料导出 | **导出 DXF** | `output_dxf` | **`V1.18`** | 默认不选层，底层默认镜像。可在临时层执行严格去重，并仅对开窗/阻焊/电磁膜/线路等面层在单片中转轮廓熔合，外形/补强/Mark 等纯线层保持原线条拓扑；遇同名临时层停止。旋转或翻转从属 Step 在源 Step 预处理，仅支持 1:1 导出。涨缩需切到源 Step 或非从属拼板。自动分拣至版本目录下的 `JG` | [output_dxf.md](specs/output_dxf.md) |
-| 资料导出 | **导出 GBR** | `output_gerber` | **`V2.43`** | 默认不选层，默认开启导出前网络检测。开短路或报告无法确认时停止。支持逐层镜像、正负片和固定涨缩，换料号刷新后重置选择和参数。核对本批文件后分拣 | [output_gerber.md](specs/output_gerber.md) |
+| 资料导出 | **导出 GBR** | `output_gerber` | **`V2.44`** | 默认不选层，默认开启导出前网络检测。通过 `netlist_ref_update` 更新两个 Step 的参考网络表后比对 `ref/ref`。开短路或报告无法确认时停止。支持逐层镜像、正负片和固定涨缩，换料号刷新后重置选择和参数。核对本批文件后分拣 | [output_gerber.md](specs/output_gerber.md)（[2 层与 4 层 E105 对照通过](specs/output_gerber.md#3-导出前网络检测门禁v12-新增)） |
 | 资料导出 | **导出钻带** | `output_drl` | **`V1.37`** | 普通导出在临时层打散钻字，层名不附加下划线，非镀钻字圆孔统一为 `r400`。默认不选层。「选主钻」选板层 `f01`，「选本步板层」排除已核实的空副钻，资料层可手选。默认 `lt_excellon` 依赖 AutoCAM.LT。常规双面板在隔离验证时[可选独立机台](specs/output_drl.md#常规双面板独立机台)。追溯实际源 Step（支持 `dwg` 等非标准命名 Step 独立导出，仅清理自身及 S&R 关联子板），清孔前核对会话和注册风险，无待同步从属 Step 时预检全部勾选层。清重孔**不可撤销**。展平临时层 `L_` 上自动将 399~401 µm 非镀 `.canned_text` 圆孔规范为标准 `r400`（不改动正式层），确认异常和证据不足均停止交付，本机留存同批复核依据，诊断包只含限长摘录。同步后逐层核验圆孔、有向直槽和横竖长圆焊盘槽，支持 `Plate`/`Nplate`/`Via` 镀别，刀表异常指出字段，同因提示合并，整批通过后直接覆盖同名文件 | [output_drl.md](specs/output_drl.md) |

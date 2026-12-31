@@ -291,7 +291,7 @@ class RpcProxyTests(unittest.TestCase):
                    "fengbian_mesh_pnl", "fengbian_vent_pnl", "fengbian_complex",
                    "output_drl", "endhole")
         step_aware = ("align_frame", "add_mark_smt", "stretch_edge",
-                      "delete_dup_hole", "line_check")
+                      "delete_dup_hole", "line_check", "netlist_compare")
         for tool in no_step + step_aware:
             with self.subTest(tool=tool):
                 proxy = create_rpc_service(tool, bridge)

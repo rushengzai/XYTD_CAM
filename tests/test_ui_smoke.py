@@ -86,6 +86,7 @@ from xytd_cam.ui.tools.char_edit_window import CharEditWindow
 from xytd_cam.ui.tools.copper_script_window import CopperScriptWindow
 from xytd_cam.ui.tools.delete_dup_hole_window import DeleteDupHoleWindow
 from xytd_cam.ui.tools.line_check_window import LineCheckWindow
+from xytd_cam.ui.tools.netlist_compare_window import NetlistCompareWindow
 from xytd_cam.ui.tools.gold_area_window import GoldAreaWindow
 from xytd_cam.ui.tools.slot_add_one_window import SlotAddOneWindow
 from xytd_cam.ui.apps.installer_window import InstallerWindow
@@ -308,6 +309,8 @@ class UiSmokeTests(
             ("makedwg_smt", self._track(MakeDwgSmtWindow(_PreviewMockService(frame_variant="smt")))),
             ("output_tgz", self._track(OutputTgzWindow(_PreviewOutputTgzService()))),
             ("output_gerber", self._track(OutputGerberWindow(_PreviewOutputGerberService()))),
+            ("netlist_compare", self._track(NetlistCompareWindow(
+                _PreviewDockService().create_tool_service("netlist_compare")))),
             ("endhole", self._track(EndholeWindow(_PreviewEndholeService()))),
             ("fengbian_pnl", self._track(FengbianWindow(_PreviewFengbianService("pnl")))),
             ("fengbian_set", self._track(FengbianWindow(_PreviewFengbianService("set")))),

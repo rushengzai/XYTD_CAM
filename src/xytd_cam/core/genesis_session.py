@@ -389,9 +389,21 @@ def _gateway_read(gateway, session: str, directory: Path, command: str) -> str:
     return _read_reply(directory, session, issue)
 
 
-def _unique(names: list[str]) -> tuple[str, ...]:
-    if len({name.casefold() for name in names}) != len(names):
-        raise RuntimeError("Genesis 返回重名的工单或 Step，无法唯一确认目标。")
+def _unique(names: list[str], kind: str = "Step") -> tuple[str, ...]:
+    groups: dict[str, list[str]] = {}
+    for name in names:
+        groups.setdefault(name.casefold(), []).append(name)
+    detail = "、".join(
+        f"{'/'.join(dict.fromkeys(group))}（{len(group)} 次）"
+        for group in groups.values() if len(group) > 1
+    )
+    if detail:
+        if kind == "工单":
+            raise RuntimeError(
+                f"检测到同一工单被重复打开：{detail}。请关闭多余的 Genesis 窗口或实例，"
+                "只保留一个该工单的编辑窗口后重新加载。"
+            )
+        raise RuntimeError(f"Genesis 返回的 Step 清单存在同名 Step：{detail}，请核对工单的 Step 清单。")
     return tuple(names)
 
 
@@ -402,7 +414,7 @@ def _jobs(text: str, session: str) -> tuple[str, ...]:
         if not fields or fields[2] != session:
             raise RuntimeError("已打开工单的会话不一致或清单无效，请重新核对。")
         jobs.append(validate_name(fields[1]))
-    return _unique(sorted(jobs, key=str.casefold))
+    return _unique(sorted(jobs, key=str.casefold), "工单")
 
 
 def gateway_jobs(gateway, session: str, directory: Path) -> tuple[str, ...]:
