@@ -12,7 +12,8 @@ from xytd_cam.core.step_naming import ROLE_EDIT, ROLE_ORIG, ROLE_PNL, ROLE_SET, 
 from xytd_cam.modules.dock import GROUP_ORDER
 from ..theme.tokens import COLORS, SPACING
 from ..theme.vector_icons import make_vector_icon, render_vector_pixmap
-from .dock_controls import STAGE_ICONS, _StageButton, _ToolButton
+from ..widgets.dock_layout import GROUP_ICONS, GROUP_LABELS, ORIGIN_SINGLES, STAGE_ICONS
+from .dock_controls import _StageButton, _ToolButton
 
 
 _PREVIOUS_GROUP_NAMES = {
@@ -21,10 +22,7 @@ _PREVIOUS_GROUP_NAMES = {
     "PNL 处理": "PNL处理",
     "资料导出": "资料输出",
 }
-_LABELS = dict(zip(GROUP_ORDER, ("原稿", "单片", "钻孔", "SET", "PNL", "导出")))
-_ICONS = dict(zip(GROUP_ORDER, STAGE_ICONS))
 _ROLE_GROUPS = {ROLE_ORIG: GROUP_ORDER[0], ROLE_EDIT: GROUP_ORDER[1], ROLE_SET: GROUP_ORDER[3], ROLE_PNL: GROUP_ORDER[4]}
-_SINGLES = ("tidy_outline", "zero_point", "build_profile")
 
 
 def _target_stage(step: str) -> str | None:
@@ -168,7 +166,7 @@ class _DockMenu:
                 line.setObjectName("dockRailDivider")
                 line.setFixedHeight(1)
                 column.addWidget(line)
-            button = _StageButton(_LABELS.get(group, group[:3]), _ICONS.get(group, STAGE_ICONS[0]), rail)
+            button = _StageButton(GROUP_LABELS.get(group, group[:3]), GROUP_ICONS.get(group, STAGE_ICONS[0]), rail)
             button.setToolTip(group)
             button.clicked.connect(lambda checked=False, g=group: self._select_stage(g))
             column.addWidget(button)
@@ -223,7 +221,7 @@ class _DockMenu:
             row += 1
             singles = QHBoxLayout()
             singles.setSpacing(SPACING.xs)
-            for key in _SINGLES:
+            for key in ORIGIN_SINGLES:
                 if key in remaining:
                     singles.addWidget(self._make_tile(remaining.pop(key), page, "single"), 1)
             if singles.count():
@@ -267,7 +265,7 @@ class _DockMenu:
             button.set_state(group == self._active_stage, group == self._live_stage, running)
 
     def _refresh_stage_icon(self) -> None:
-        icon = _ICONS.get(self._active_stage, STAGE_ICONS[0])
+        icon = GROUP_ICONS.get(self._active_stage, STAGE_ICONS[0])
         self.stage_icon.setPixmap(render_vector_pixmap(icon, 16, COLORS.brand_fg, stroke_width=1.5))
 
     def _refresh_stage_theme(self) -> None:

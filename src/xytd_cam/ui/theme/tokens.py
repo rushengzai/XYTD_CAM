@@ -23,7 +23,7 @@ __all__ = [
     "parse_theme_spec_from_prefs", "Colors", "build_colors_for_spec", "LIGHT_COLORS", "DARK_COLORS",
     "THEME_PALETTES", "normalize_theme", "get_active_theme", "get_active_theme_spec", "set_active_theme",
     "set_active_theme_spec", "get_theme_colors", "Radii", "Spacing", "Fonts", "Motion", "COLORS", "RADII",
-    "SPACING", "FONTS", "MOTION", "BRAND_NAME", "BRAND_SHORT", "APP_TITLE_DOCK", "APP_TITLE_MAKEDWG",
+    "SPACING", "FONTS", "MOTION", "DOCK_EXPANDED_WIDTH", "BRAND_NAME", "BRAND_SHORT", "APP_TITLE_DOCK", "APP_TITLE_MAKEDWG",
     "APP_TITLE_MAKEDWG_SMT", "build_app_stylesheet",
 ]
 
@@ -209,6 +209,7 @@ RADII = Radii()
 SPACING = Spacing()
 FONTS = Fonts()
 MOTION = Motion()
+DOCK_EXPANDED_WIDTH = 356
 
 BRAND_NAME = "鑫盈通达工程自动化"
 BRAND_SHORT = "鑫盈通达 CAM"

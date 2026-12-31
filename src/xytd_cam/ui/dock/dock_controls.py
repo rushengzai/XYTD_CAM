@@ -8,7 +8,7 @@ from PyQt5.QtCore import QEasingCurve, QElapsedTimer, QPointF, QRect, QRectF, QS
 from PyQt5.QtGui import QColor, QCursor, QFontMetrics, QPainter, QPen
 from PyQt5.QtWidgets import QSizePolicy, QLabel, QPushButton, QWidget
 from xytd_cam.contracts import DockToolItem
-from xytd_cam.modules.dock import GROUP_ORDER
+from ..widgets.dock_layout import GROUP_ICONS, STAGE_ICONS as STAGE_ICONS
 from ..theme.tokens import COLORS, FONTS, MOTION, RADII, SPACING
 from ..theme.window_effects import (
     PressAnimationMixin, is_reduced_motion_enabled, lerp_color, motion_duration, scroll_filter_for,
@@ -104,8 +104,6 @@ class _StatusDot(QLabel):
         painter.end()
 
 
-STAGE_ICONS = ("stage_origin", "stage_edit", "stage_drill", "stage_set", "stage_pnl", "stage_export")
-_GROUP_ICONS = dict(zip(GROUP_ORDER, STAGE_ICONS))
 _PIN_NAMES = {
     "prepare_origin": "整理", "tidy_outline": "外形", "zero_point": "归零", "build_profile": "Profile",
     "construct_pads": "转PAD", "select_pad": "选PAD", "analyze_width_spacing": "原线距", "delete_plus_layers": "删+++",
@@ -422,7 +420,7 @@ class _ToolButton(_DockPressButton):
             paint_spinner(painter, self._elapsed.elapsed() * .48 if moving else 0)
             return
         if self.kind == "pin":
-            icon = _GROUP_ICONS.get(self.tool.group, "pin")
+            icon = GROUP_ICONS.get(self.tool.group, "pin")
             painter.drawPixmap(indicator.x() + 1, indicator.y() + 1, _glyph(self, icon, 14, COLORS.brand_fg))
         if self._opened:
             _dot(painter, self.width() - 7, 6, 3)

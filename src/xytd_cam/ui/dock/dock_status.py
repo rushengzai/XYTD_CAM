@@ -17,11 +17,11 @@ from xytd_cam.contracts import DockLaunchResult, GenesisConnectionStatus
 from ..widgets.diagnostic_center import new_task
 from .dock_ball import BALL_DIAMETER, clamp_dock_position
 from .dock_controls import _StatusDot
-from ..theme.tokens import COLORS, RADII
+from ..theme.tokens import COLORS, DOCK_EXPANDED_WIDTH, RADII
 from ..widgets.window_utils import bring_to_front, repolish, set_window_topmost
 
 
-_EXPANDED_WIDTH = 356
+_EXPANDED_WIDTH = DOCK_EXPANDED_WIDTH
 _EDGE_MARGIN = 10
 _POLL_INTERVAL_ACTIVE_MS = 15000
 _POLL_INTERVAL_IDLE_MS = 45000

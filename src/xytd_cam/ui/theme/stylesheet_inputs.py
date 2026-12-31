@@ -144,7 +144,7 @@ def input_styles(c, r, f, brand_px, title_px, section_px, body_px, small_px, com
         background: transparent;
         border: none;
     }}
-    QLabel[role="mono"] {{
+    QLabel[role="mono"], QLineEdit[role="mono"] {{
         font-family: "{f.mono}", monospace;
         font-size: {body_px}px;
         color: {c.text_primary};

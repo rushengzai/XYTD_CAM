@@ -6,7 +6,7 @@ import math
 from typing import Any, Callable, List, Optional, Sequence, Tuple
 
 from PyQt5.QtCore import QEasingCurve, QRectF, QSize, Qt, QVariantAnimation, pyqtSignal
-from PyQt5.QtGui import QColor, QCursor, QPainter, QPen
+from PyQt5.QtGui import QColor, QCursor, QIcon, QPainter, QPen
 from PyQt5.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QSizePolicy, QVBoxLayout, QWidget
 
 from ..theme.liquid_theme import get_theme_manager
@@ -270,6 +270,10 @@ class SegmentedControl(QFrame):
         if 0 <= index < len(self._buttons):
             self._items[index] = (text, self._items[index][1])
             self._buttons[index].setText(text)
+
+    def setItemIcon(self, index: int, icon: QIcon) -> None:
+        if 0 <= index < len(self._buttons):
+            self._buttons[index].setIcon(icon)
 
     def setCurrentIndex(self, index: int, *, animate: bool = True, emit_signal: bool = True) -> None:
         if not (0 <= index < len(self._items)) or index == self._index:

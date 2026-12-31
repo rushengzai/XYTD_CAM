@@ -1,141 +1,61 @@
-"""外观与自定义换肤设置弹窗（档位 2：工程预设 + 任意主色 + 4 种画布氛围 + 实时预览）。"""
+"""外观与换肤设置，纸扇色卡与只读工作台同步预览。"""
 
 from __future__ import annotations
 
 import re
-from typing import Dict, Optional
+from typing import Optional
 
-from PyQt5.QtCore import QPointF, QRectF, QSize, Qt, pyqtSignal
-from PyQt5.QtGui import QColor, QCursor, QPainter, QPen
+from PyQt5.QtCore import QSize, Qt, pyqtSignal
+from PyQt5.QtGui import QColor, QPainter, QPen
 from PyQt5.QtWidgets import (
-    QColorDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QPushButton, QSizePolicy, QVBoxLayout, QWidget,
+    QBoxLayout, QColorDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QPushButton, QVBoxLayout, QWidget,
 )
 
-from .base_dialog import BaseToolDialog, SegmentedControl, repolish
-from .choice_controls import ToggleOptionRow
-from .dialog_layout import _HeaderCard
 from ..theme.liquid_theme import get_theme_manager
 from ..theme.tokens import (
-    COLORS, DEFAULT_ACCENT, LIGHT_COLORS, PRESET_AMETHYST, PRESET_COPPER, PRESET_CUSTOM,
-    PRESET_PINE, PRESET_TITANIUM, RADII, SPACING, SURFACE_TINTED,
-    SURFACE_TONE_LABELS, THEME_DARK, THEME_LIGHT, THEME_PRESETS, ThemePresetInfo, ThemeSpec,
-    build_colors_for_spec, contrast_ratio, normalize_hex, normalize_theme_spec,
+    COLORS, DEFAULT_ACCENT, PRESET_CUSTOM, PRESET_PINE, SPACING, SURFACE_TINTED,
+    SURFACE_TONE_LABELS, THEME_DARK, THEME_LIGHT, ThemeSpec, build_colors_for_spec,
+    contrast_ratio, normalize_hex, normalize_theme_spec,
 )
-from ..theme.window_effects import get_performance_mode, set_performance_mode
+from ..theme.vector_icons import make_vector_icon, render_vector_pixmap
+from ..theme.window_effects import get_performance_mode, install_smooth_scroll, set_performance_mode
+from .base_dialog import BaseToolDialog, SegmentedControl, repolish
+from .choice_controls import ToggleOptionRow
+from .compact_tool_body import CanvasScrollArea
+from .dialog_layout import _HeaderCard
+from .theme_dock_preview import ThemeDockPreview
+from .theme_fan import FAN_COLORS, ThemeFan
 from .window_utils import ensure_qt_app
 
 _HEX_INPUT_RE = re.compile(r"^#?[0-9A-Fa-f]{6}$")
-_PRESET_ACCENTS = {info.key: info.accent for info in THEME_PRESETS}
-_QUICK_SWATCHES = (
-    (DEFAULT_ACCENT, "松林绿"),
-    ("#0F766E", "深海青"),  # token-exempt: 独立于当前主题的快捷选色种子
-    (_PRESET_ACCENTS[PRESET_TITANIUM], "精密蓝"),
-    (_PRESET_ACCENTS[PRESET_AMETHYST], "石墨紫"),
-    (_PRESET_ACCENTS[PRESET_COPPER], "铜箔棕"),
-    ("#BE185D", "玫瑰红"),  # token-exempt: 独立于当前主题的快捷选色种子
-)
 
 
-class _PresetCardButton(QPushButton):
-    """内置工程预设色板卡片按钮：自绘双色芯片与激活态边框。"""
+class _AccentDot(QWidget):
+    """展示用户选择的原始色值，按钮和文字仍使用通过对比度校正的派生色。"""
 
-    def __init__(self, info: ThemePresetInfo, parent: Optional[QWidget] = None) -> None:
+    def __init__(self, parent: QWidget) -> None:
         super().__init__(parent)
-        self.info = info
-        self._active = False
-        self._hovered = False
-        self.setCursor(QCursor(Qt.PointingHandCursor))
-        self.setToolTip(f"{info.label}（{info.accent}）\n{info.subtitle}")
-        self.setFixedHeight(58)
-        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-        self.setStyleSheet("background: transparent; border: none;")
+        self.setFixedSize(SPACING.lg, SPACING.lg)
+        self.accent = DEFAULT_ACCENT
 
-    def set_active(self, active: bool) -> None:
-        active = bool(active)
-        if self._active != active:
-            self._active = active
-            self.update()
-
-    def enterEvent(self, event) -> None:
-        self._hovered = True
-        self.update()
-        super().enterEvent(event)
-
-    def leaveEvent(self, event) -> None:
-        self._hovered = False
-        self.update()
-        super().leaveEvent(event)
-
-    def paintEvent(self, _event) -> None:
+    def paintEvent(self, event) -> None:
         painter = QPainter(self)
-        painter.setRenderHint(QPainter.Antialiasing, True)
-        w, h = float(self.width()), float(self.height())
-        rect = QRectF(0.5, 0.5, w - 1.0, h - 1.0)
-
-        bg = COLORS.bg_selected if self._active else (COLORS.bg_hover if self._hovered else COLORS.bg_subtle)
-        bd = COLORS.brand_primary if self._active else (COLORS.border_strong if self._hovered else COLORS.border)
-        painter.setPen(QPen(QColor(bd), 1.5 if self._active else 1.0))
-        painter.setBrush(QColor(bg))
-        painter.drawRoundedRect(rect, float(RADII.control), float(RADII.control))
-
-        # 居中圆角色点
-        cx = w / 2.0
-        cy = 20.0
-        painter.setPen(QPen(QColor(COLORS.bg_surface), 1.5))
-        painter.setBrush(QColor(self.info.accent))
-        painter.drawEllipse(QPointF(cx, cy), 9.0, 9.0)
-
-        # 选中白点中心
-        if self._active:
-            painter.setPen(Qt.NoPen)
-            painter.setBrush(QColor(LIGHT_COLORS.brand_on_primary))
-            painter.drawEllipse(QPointF(cx, cy), 3.2, 3.2)
-
-        # 预设名称
-        font = self.font()
-        font.setBold(self._active)
-        painter.setFont(font)
-        painter.setPen(QColor(COLORS.brand_fg if self._active else COLORS.text_primary))
-        painter.drawText(QRectF(2.0, 32.0, w - 4.0, 22.0), Qt.AlignCenter, self.info.label)
+        painter.setRenderHint(QPainter.Antialiasing)
+        painter.setPen(QPen(QColor(COLORS.border_strong), 1))
+        painter.setBrush(QColor(self.accent))
+        painter.drawEllipse(self.rect().adjusted(0, 0, -1, -1))
         painter.end()
 
 
-class _ColorSwatchButton(QPushButton):
-    """小号快捷取色圆点按钮。"""
-
-    def __init__(self, hex_color: str, name: str, parent: Optional[QWidget] = None) -> None:
-        super().__init__(parent)
-        self.hex_color = hex_color.upper()
-        self._active = False
-        self.setFixedSize(28, 28)
-        self.setCursor(QCursor(Qt.PointingHandCursor))
-        self.setToolTip(f"{name} {self.hex_color}")
-        self.setStyleSheet("background: transparent; border: none; padding: 0px;")
-
-    def sizeHint(self) -> QSize:
-        return QSize(28, 28)
-
-    def minimumSizeHint(self) -> QSize:
-        return QSize(28, 28)
-
-    def set_active(self, active: bool) -> None:
-        active = bool(active)
-        if self._active != active:
-            self._active = active
-            self.update()
-
-    def paintEvent(self, _event) -> None:
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.Antialiasing, True)
-        cx, cy = self.width() / 2.0, self.height() / 2.0
-        if self._active:
-            painter.setPen(QPen(QColor(COLORS.brand_fg), 1.8))
-            painter.setBrush(Qt.NoBrush)
-            painter.drawEllipse(QPointF(cx, cy), 11.0, 11.0)
-        painter.setPen(QPen(QColor(COLORS.border_strong), 1.0))
-        painter.setBrush(QColor(self.hex_color))
-        painter.drawEllipse(QPointF(cx, cy), 8.0, 8.0)
-        painter.end()
+def _icon_button(parent: QWidget, label: str) -> QPushButton:
+    button = QPushButton(parent)
+    button.setProperty("variant", "icon")
+    button.setToolTip(label)
+    button.setAccessibleName(label)
+    button.setCursor(Qt.PointingHandCursor)
+    button.setFixedSize(32, 32)
+    button.setAutoDefault(False)
+    return button
 
 
 class ThemeSettingsDialog(BaseToolDialog):
@@ -153,13 +73,11 @@ class ThemeSettingsDialog(BaseToolDialog):
         self._draft_perf_mode: bool = self._initial_perf_mode
         self._saved = False
         self._syncing = False
-        self._preset_buttons: Dict[str, _PresetCardButton] = {}
-        self._swatch_buttons: Dict[str, _ColorSwatchButton] = {}
 
         self._build_layout()
         self._sync_controls_from_draft()
         self.bind_standard_shortcuts(on_confirm=self._on_save, on_cancel=self._on_cancel_restore)
-        self.finalize_window(520, min_w=490, auto_height=True)
+        self.finalize_window(870, 666, min_w=480, min_h=440)
 
     @property
     def saved_spec(self) -> Optional[ThemeSpec]:
@@ -169,172 +87,203 @@ class ThemeSettingsDialog(BaseToolDialog):
         root = QVBoxLayout(self)
         root.setContentsMargins(SPACING.md, SPACING.md, SPACING.md, SPACING.md)
         root.setSpacing(SPACING.sm)
-
-        # 1. 精密顶栏
-        header = _HeaderCard(self)
-        self._header_card = header
-        h_layout = QHBoxLayout(header)
-        h_layout.setContentsMargins(SPACING.md, 7, SPACING.md, 7)
-        h_layout.setSpacing(SPACING.sm)
-        col = QVBoxLayout()
-        col.setContentsMargins(0, 0, 0, 0)
-        col.setSpacing(1)
-        title = QLabel("外观与换肤", header)
+        self._header_card = _HeaderCard(self)
+        header = QHBoxLayout(self._header_card)
+        header.setContentsMargins(SPACING.md, SPACING.sm, SPACING.md, SPACING.sm)
+        header.setSpacing(SPACING.sm)
+        self.palette_icon = QLabel(self._header_card)
+        title = QLabel("外观与换肤", self._header_card)
         title.setProperty("role", "pageTitle")
-        sub = QLabel("精密仪控主题 · 预设 / 自定义主色 / 画布氛围", header)
-        sub.setProperty("role", "muted")
-        col.addWidget(title)
-        col.addWidget(sub)
-        h_layout.addLayout(col, 1)
-
-        self.summary_badge = QLabel("", header)
+        self.summary_badge = QLabel(self._header_card)
         self.summary_badge.setProperty("badge", "brand")
-        h_layout.addWidget(self.summary_badge, 0, Qt.AlignVCenter)
-        root.addWidget(header)
+        header.addWidget(self.palette_icon)
+        header.addWidget(title, 1)
+        header.addWidget(self.summary_badge, 0, Qt.AlignVCenter)
+        root.addWidget(self._header_card)
 
-        # 2. 明暗与画布氛围卡
-        mode_card = QFrame(self)
-        mode_card.setProperty("card", True)
-        m_layout = QVBoxLayout(mode_card)
-        m_layout.setContentsMargins(SPACING.md, SPACING.sm, SPACING.md, SPACING.sm)
-        m_layout.setSpacing(SPACING.sm)
+        self.scroll = CanvasScrollArea(self)
+        self.scroll.setFrameShape(QFrame.NoFrame)
+        self.scroll.setWidgetResizable(True)
+        body = QWidget()
+        self.columns = QBoxLayout(QBoxLayout.LeftToRight, body)
+        self.columns.setContentsMargins(0, 0, 0, 0)
+        self.columns.setSpacing(SPACING.md)
+        self.settings = QWidget(body)
+        stack = QVBoxLayout(self.settings)
+        stack.setContentsMargins(0, 0, 0, 0)
+        stack.setSpacing(SPACING.sm)
+        stack.addWidget(self._build_color_card(), 1)
+        stack.addWidget(self._build_preferences())
+        self.columns.addWidget(self.settings, 1)
+        self.preview = ThemeDockPreview(body)
+        self.preview.setFixedWidth(self.preview.sizeHint().width())
+        self.columns.addWidget(self.preview, 0, Qt.AlignHCenter)
+        self.scroll.setWidget(body)
+        self.scroll.refresh_canvas()
+        install_smooth_scroll(self.scroll)
+        root.addWidget(self.scroll, 1)
+        root.addLayout(self._build_footer())
+        self._refresh_icons()
 
-        mode_row = QHBoxLayout()
-        mode_row.setSpacing(SPACING.sm)
-        mode_lbl = QLabel("明暗模式", mode_card)
-        mode_lbl.setProperty("role", "sectionTitle")
-        self.mode_segment = SegmentedControl(
-            (("浅色模式", THEME_LIGHT), ("深色模式", THEME_DARK)),
-            mode_card,
-        )
-        self.mode_segment.changed.connect(self._on_mode_changed)
-        mode_row.addWidget(mode_lbl)
-        mode_row.addWidget(self.mode_segment, 1)
-        m_layout.addLayout(mode_row)
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        # 预留滚动条宽度，避免滚动条显隐导致临界宽度下反复切换布局。
+        content_width = self.contentsRect().width() - 2 * SPACING.md
+        required = (self.settings.minimumSizeHint().width() + SPACING.md + self.preview.width()
+                    + self.scroll.verticalScrollBar().sizeHint().width())
+        stacked = content_width < required
+        direction = QBoxLayout.TopToBottom if stacked else QBoxLayout.LeftToRight
+        if self.columns.direction() != direction:
+            self.settings.setMinimumHeight(self.settings.sizeHint().height() if stacked else 0)
+            self.preview.setMinimumHeight(self.preview.sizeHint().height() if stacked else 0)
+            self.columns.setDirection(direction)
+            self.columns.activate()
+            self.scroll.widget().updateGeometry()
 
-        surf_row = QHBoxLayout()
-        surf_row.setSpacing(SPACING.sm)
-        surf_lbl = QLabel("画布氛围", mode_card)
-        surf_lbl.setProperty("role", "sectionTitle")
-        self.surface_segment = SegmentedControl(
-            [(label, key) for key, label in SURFACE_TONE_LABELS],
-            mode_card,
-        )
-        self.surface_segment.changed.connect(self._on_surface_changed)
-        surf_row.addWidget(surf_lbl)
-        surf_row.addWidget(self.surface_segment, 1)
-        m_layout.addLayout(surf_row)
+    def _build_color_card(self) -> QFrame:
+        card = QFrame(self.settings)
+        card.setProperty("card", True)
+        layout = QVBoxLayout(card)
+        layout.setContentsMargins(SPACING.md, SPACING.sm, SPACING.md, SPACING.md)
+        layout.setSpacing(SPACING.sm)
 
-        root.addWidget(mode_card)
-
-        # 3. 工程预设与自定义主色卡
-        color_card = QFrame(self)
-        color_card.setProperty("card", True)
-        c_layout = QVBoxLayout(color_card)
-        c_layout.setContentsMargins(SPACING.md, SPACING.sm, SPACING.md, SPACING.sm)
-        c_layout.setSpacing(SPACING.sm)
-
-        c_head = QHBoxLayout()
-        c_title = QLabel("工程预设与品牌主色", color_card)
-        c_title.setProperty("role", "sectionTitle")
-        self.contrast_badge = QLabel("", color_card)
+        heading = QHBoxLayout()
+        title = QLabel("工程预设与品牌主色", card)
+        title.setProperty("role", "sectionTitle")
+        self.contrast_badge = QLabel(card)
         self.contrast_badge.setProperty("badge", "board")
-        c_head.addWidget(c_title)
-        c_head.addStretch(1)
-        c_head.addWidget(self.contrast_badge)
-        c_layout.addLayout(c_head)
+        self.contrast_badge.setToolTip("主色文字与卡片、按钮文字与按钮底色两组对比度的较低值")
+        heading.addWidget(title, 1)
+        heading.addWidget(self.contrast_badge)
+        layout.addLayout(heading)
+        self.fan = ThemeFan(card)
+        self.fan.color_selected.connect(self._on_select_custom_hex)
+        layout.addWidget(self.fan, 1)
+        layout.addWidget(self._build_color_row(card))
 
-        preset_row = QHBoxLayout()
-        preset_row.setSpacing(6)
-        for info in THEME_PRESETS:
-            btn = _PresetCardButton(info, color_card)
-            btn.clicked.connect(lambda _checked=False, k=info.key: self._on_select_preset(k))
-            preset_row.addWidget(btn, 1)
-            self._preset_buttons[info.key] = btn
-        c_layout.addLayout(preset_row)
+        semantics = QHBoxLayout()
+        semantics.setSpacing(SPACING.xs)
+        semantics.addStretch()
+        self.lock_icon = QLabel(card)
+        semantics.addWidget(self.lock_icon)
+        label = QLabel("安全语义锁定", card)
+        label.setProperty("role", "muted")
+        semantics.addWidget(label)
+        semantics.addSpacing(SPACING.xs)
+        for text, key in (("主色徽章", "brand"), ("通过", "board"), ("预警", "warn"), ("短路风险", "danger")):
+            badge = QLabel(text, card)
+            badge.setProperty("badge", key)
+            semantics.addWidget(badge)
+        semantics.addStretch()
+        layout.addLayout(semantics)
+        return card
 
-        # 自定义主色输入与取色器
-        custom_box = QFrame(color_card)
-        custom_box.setProperty("ruleBox", True)
-        cb_layout = QVBoxLayout(custom_box)
-        cb_layout.setContentsMargins(SPACING.sm, SPACING.sm, SPACING.sm, SPACING.sm)
-        cb_layout.setSpacing(6)
+    def _build_color_row(self, parent: QWidget) -> QFrame:
+        box = QFrame(parent)
+        box.setProperty("ruleBox", True)
+        row = QHBoxLayout(box)
+        row.setContentsMargins(SPACING.sm, SPACING.sm, SPACING.sm, SPACING.sm)
+        row.setSpacing(SPACING.sm)
+        self.btn_prev = _icon_button(box, "上一色")
+        self.btn_next = _icon_button(box, "下一色")
+        self.btn_prev.clicked.connect(lambda: self._step_color(-1))
+        self.btn_next.clicked.connect(lambda: self._step_color(1))
+        self.color_dot = _AccentDot(box)
+        self.color_name = QLabel(box)
+        self.color_name.setProperty("role", "brandTitle")
+        row.addWidget(self.btn_prev)
+        row.addStretch()
+        row.addWidget(self.color_dot)
+        row.addWidget(self.color_name)
+        row.addStretch()
+        row.addWidget(self.btn_next)
 
-        pick_row = QHBoxLayout()
-        pick_row.setSpacing(6)
-        self.btn_pick_color = QPushButton("选择主色…", custom_box)
-        self.btn_pick_color.setCursor(QCursor(Qt.PointingHandCursor))
-        self.btn_pick_color.clicked.connect(self._on_open_color_picker)
-        pick_row.addWidget(self.btn_pick_color)
-
-        self.hex_input = QLineEdit(custom_box)
+        self.hex_input = QLineEdit(box)
+        self.hex_input.setProperty("role", "mono")
         self.hex_input.setPlaceholderText(DEFAULT_ACCENT)
+        self.hex_input.setAccessibleName("主色十六进制色值")
+        self.hex_input.setToolTip("输入六位十六进制色值，可带 #")
+        self.hex_input.setAlignment(Qt.AlignCenter)
         self.hex_input.setMaxLength(7)
         self.hex_input.setFixedWidth(96)
         self.hex_input.textEdited.connect(self._on_hex_edited)
-        pick_row.addWidget(self.hex_input)
+        self.hex_input.editingFinished.connect(self._sync_hex)
+        row.addWidget(self.hex_input)
+        self.btn_pick_color = _icon_button(box, "选择自定义主色")
+        self.btn_pick_color.setProperty("variant", "colorPicker")
+        self.btn_pick_color.clicked.connect(self._on_open_color_picker)
+        row.addWidget(self.btn_pick_color)
+        return box
 
-        pick_row.addStretch(1)
-        for hex_val, name in _QUICK_SWATCHES:
-            sw = _ColorSwatchButton(hex_val, name, custom_box)
-            sw.clicked.connect(lambda _checked=False, hx=hex_val: self._on_select_custom_hex(hx))
-            pick_row.addWidget(sw)
-            self._swatch_buttons[hex_val.upper()] = sw
-        cb_layout.addLayout(pick_row)
+    def _build_preferences(self) -> QFrame:
+        card = QFrame(self.settings)
+        card.setProperty("card", True)
+        layout = QVBoxLayout(card)
+        layout.setContentsMargins(SPACING.md, SPACING.sm, SPACING.md, SPACING.sm)
+        layout.setSpacing(SPACING.sm)
+        self.mode_segment = SegmentedControl((("浅色模式", THEME_LIGHT), ("深色模式", THEME_DARK)), card)
+        self.mode_segment.changed.connect(self._on_mode_changed)
+        self.surface_segment = SegmentedControl([(label, key) for key, label in SURFACE_TONE_LABELS], card)
+        self.surface_segment.changed.connect(self._on_surface_changed)
+        for text, control in (("明暗模式", self.mode_segment), ("画布氛围", self.surface_segment)):
+            row = QHBoxLayout()
+            row.setSpacing(SPACING.sm)
+            label = QLabel(text, card)
+            label.setProperty("role", "sectionTitle")
+            row.addWidget(label)
+            row.addWidget(control, 1)
+            layout.addLayout(row)
 
-        # 语义色锁定微预览条
-        preview_row = QHBoxLayout()
-        preview_row.setSpacing(6)
-        preview_lbl = QLabel("安全语义锁定：", custom_box)
-        preview_lbl.setProperty("role", "muted")
-        preview_row.addWidget(preview_lbl)
-        for text, badge_key in (("主色徽章", "brand"), ("通过", "board"), ("预警", "warn"), ("短路危险", "danger")):
-            b = QLabel(text, custom_box)
-            b.setProperty("badge", badge_key)
-            preview_row.addWidget(b)
-        preview_row.addStretch(1)
-        cb_layout.addLayout(preview_row)
-
-        c_layout.addWidget(custom_box)
-        root.addWidget(color_card)
-
-        # 3.5 低配精简动效模式卡
-        perf_card = QFrame(self)
-        perf_card.setProperty("card", True)
-        p_layout = QVBoxLayout(perf_card)
-        p_layout.setContentsMargins(SPACING.md, SPACING.sm, SPACING.md, SPACING.sm)
-        p_layout.setSpacing(0)
         self.perf_mode_row = ToggleOptionRow(
             "低配精简动效模式",
-            subtitle="关闭液体换肤、抽屉收展与平滑滚轮动画，降低低配电脑占用",
+            subtitle="关闭折扇、液体换肤、抽屉和平滑滚动动画",
             checked=self._draft_perf_mode,
             on_change=self._on_performance_mode_changed,
-            parent=perf_card,
+            parent=card,
         )
-        p_layout.addWidget(self.perf_mode_row)
-        root.addWidget(perf_card)
+        layout.addWidget(self.perf_mode_row)
+        return card
 
-        # 4. 底栏
+    def _build_footer(self) -> QHBoxLayout:
         footer = QHBoxLayout()
         footer.setSpacing(SPACING.sm)
         self.btn_reset = QPushButton("恢复默认", self)
         self.btn_reset.setProperty("variant", "ghost")
-        self.btn_reset.setCursor(QCursor(Qt.PointingHandCursor))
         self.btn_reset.clicked.connect(self._on_reset_default)
-        footer.addWidget(self.btn_reset)
-        footer.addStretch(1)
-
         self.btn_cancel = QPushButton("取消", self)
-        self.btn_cancel.setCursor(QCursor(Qt.PointingHandCursor))
         self.btn_cancel.clicked.connect(self._on_cancel_restore)
-        footer.addWidget(self.btn_cancel)
-
         self.btn_ok = QPushButton("保存外观", self)
         self.btn_ok.setProperty("variant", "primary")
-        self.btn_ok.setCursor(QCursor(Qt.PointingHandCursor))
         self.btn_ok.clicked.connect(self._on_save)
+        for button in (self.btn_reset, self.btn_cancel, self.btn_ok):
+            button.setCursor(Qt.PointingHandCursor)
+        footer.addWidget(self.btn_reset)
+        footer.addStretch(1)
+        footer.addWidget(self.btn_cancel)
         footer.addWidget(self.btn_ok)
-        root.addLayout(footer)
+        return footer
+
+    def _refresh_icons(self) -> None:
+        self.palette_icon.setPixmap(render_vector_pixmap("palette", 20, COLORS.brand_fg))
+        self.lock_icon.setPixmap(render_vector_pixmap("lock", 14, COLORS.text_muted))
+        for button, name in ((self.btn_prev, "chevron_left"), (self.btn_next, "chevron_right"),
+                             (self.btn_pick_color, "eyedropper"), (self.btn_reset, "refresh")):
+            button.setIcon(make_vector_icon(name, size=16, stroke_width=1.5))
+            button.setIconSize(QSize(16, 16))
+        for index, name in enumerate(("sun", "moon")):
+            active = (THEME_LIGHT, THEME_DARK)[index] == self._manager.current_spec.mode
+            color = COLORS.brand_fg if active else COLORS.text_secondary
+            self.mode_segment.setItemIcon(index, make_vector_icon(name, size=14, color=color))
+
+    def _step_color(self, delta: int) -> None:
+        index = next((i for i, (_, accent) in enumerate(FAN_COLORS) if accent == self._draft.accent), None)
+        if index is None:
+            index = -1 if delta > 0 else 0
+        self._on_select_custom_hex(FAN_COLORS[(index + delta) % len(FAN_COLORS)][1])
+
+    def _sync_hex(self) -> None:
+        self.hex_input.setText(self._draft.accent)
+        repolish(self.hex_input, invalid="false")
 
     def _apply_draft(self, spec: ThemeSpec) -> None:
         self._draft = spec
@@ -347,15 +296,16 @@ class ThemeSettingsDialog(BaseToolDialog):
             self.mode_segment.setCurrentData(self._draft.mode, animate=False, emit_signal=False)
             self.surface_segment.setCurrentData(self._draft.surface, animate=False, emit_signal=False)
             self.perf_mode_row.set_checked(self._draft_perf_mode)
-            for key, btn in self._preset_buttons.items():
-                btn.set_active(self._draft.preset == key)
-            for hx, sw in self._swatch_buttons.items():
-                sw.set_active(self._draft.accent.upper() == hx)
-            if not self.hex_input.hasFocus():
-                self.hex_input.setText(self._draft.accent)
-            repolish(self.hex_input, invalid="false")
+            accent = self._draft.accent
+            self.fan.set_accent(accent)
+            self.preview.set_spec(self._draft)
+            self.color_dot.accent = accent
+            self.color_dot.update()
+            if not self.hex_input.hasFocus() or self.hex_input.text().lstrip("#").upper() != accent[1:]:
+                self._sync_hex()
 
-            preset_name = next((p.label for p in THEME_PRESETS if p.key == self._draft.preset), "自定义")
+            preset_name = next((name for name, value in FAN_COLORS if value == accent), "自定义")
+            self.color_name.setText(preset_name)
             mode_name = "深色" if self._draft.mode == THEME_DARK else "浅色"
             self.summary_badge.setText(f"{preset_name} · {mode_name}")
 
@@ -363,7 +313,8 @@ class ThemeSettingsDialog(BaseToolDialog):
             cr_fg = contrast_ratio(pal.brand_fg, pal.bg_surface)
             cr_btn = contrast_ratio(pal.brand_on_primary, pal.brand_primary)
             min_cr = min(cr_fg, cr_btn)
-            self.contrast_badge.setText(f"对比度 {min_cr:.1f}:1 · 护眼达标")
+            status = "达标" if min_cr >= 4.5 else "偏低"
+            self.contrast_badge.setText(f"对比度 {min_cr:.1f}:1 · {status}")
             repolish(self.contrast_badge, badge="board" if min_cr >= 4.5 else "warn")
         finally:
             self._syncing = False
@@ -441,10 +392,13 @@ class ThemeSettingsDialog(BaseToolDialog):
         if self.perf_mode_row.is_checked() != self._draft_perf_mode:
             self.perf_mode_row.set_checked(self._draft_perf_mode)
         set_performance_mode(self._draft_perf_mode, persist=False)
+        if self._draft_perf_mode:
+            self.fan.finish_motion()
 
     def _on_reset_default(self) -> None:
         self._draft_perf_mode = False
         set_performance_mode(False, persist=False)
+        self.fan.set_expanded(True)
         self._apply_draft(
             ThemeSpec(
                 mode=THEME_LIGHT,
@@ -477,8 +431,6 @@ class ThemeSettingsDialog(BaseToolDialog):
         super()._cleanup_on_close()
 
     def on_theme_changed(self, _theme: str) -> None:
-        for btn in self._preset_buttons.values():
-            btn.update()
-        for sw in self._swatch_buttons.values():
-            sw.update()
-        self.update()
+        self.scroll.refresh_canvas()
+        self._refresh_icons()
+        self.fan.update()
