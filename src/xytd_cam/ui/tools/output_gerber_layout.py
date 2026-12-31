@@ -347,7 +347,7 @@ class _GerberLayout:
         self.netlist_toggle = ToggleOptionRow(
             "导出前网络检测",
             checked=True,
-            tooltip="开启后每次导出 GBR 前先比对参考与目标 Step 的 cur 网络表，检出短路或开路时阻断导出并在 Genesis 高亮定位",
+            tooltip="开启后每次导出 GBR 前先重算并同步参考与目标 Step 的参考网络表（ref）再比对，检出短路或开路时阻断导出并在 Genesis 高亮定位",
             on_change=self._on_netlist_toggle_changed,
             parent=card,
         )

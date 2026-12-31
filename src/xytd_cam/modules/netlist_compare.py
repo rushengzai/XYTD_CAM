@@ -68,21 +68,18 @@ def parse_netlist_compare_report(text: str, ref_step: str, target_step: str) -> 
 
 
 def compare_netlists(
-    client: GenesisClient, job: str, ref_step: str, target_step: str, *, show_page: bool, sync_ref: bool = True,
+    client: GenesisClient, job: str, ref_step: str, target_step: str, *, show_page: bool,
 ) -> None:
-    """默认同步并比对 ref，导出 GBR 仅重算并比对 cur。"""
-    net_type = "ref" if sync_ref else "cur"
-    netlists = dict(job1=job, step1=ref_step, type1=net_type, job2=job, step2=target_step, type2=net_type)
+    """从两侧当前网络表同步参考网络表，再重算并比对 ref。"""
+    netlists = dict(job1=job, step1=ref_step, type1="ref", job2=job, step2=target_step, type2="ref")
     if show_page:
         client.checked_com("netlist_page_open", set="check", **netlists)
     sides = ((ref_step, "top"), (target_step, "bottom"))
     for step, display in sides:
         client.checked_com("netlist_recalc", job=job, step=step, type="cur", display=display, layer_list="")
-        if sync_ref:
-            client.checked_com("netlist_ref_update", job=job, source="cur", step=step, radius="0", reduce="yes")
-    if sync_ref:
-        for step, display in sides:
-            client.checked_com("netlist_recalc", job=job, step=step, type="ref", display=display, layer_list="")
+        client.checked_com("netlist_ref_update", job=job, source="cur", step=step, radius="0", reduce="yes")
+    for step, display in sides:
+        client.checked_com("netlist_recalc", job=job, step=step, type="ref", display=display, layer_list="")
     client.checked_com(
         "netlist_compare", **netlists, display="yes" if show_page else "no",
         filter_ignore_net_names="no", filter_cad_problem="no", filter_nfp="no", filter_attr_diff="no",
@@ -92,7 +89,7 @@ def compare_netlists(
 
 def check_netlist(
     client: GenesisClient, job: str, ref_step: str, target_step: str, *,
-    sync_ref: bool = True, log: Optional[logging.Logger] = None,
+    log: Optional[logging.Logger] = None,
 ) -> NetlistCompareReport:
     """静默比对并解析 Genesis 报告；检出缺陷时打开并保留 Genesis 高亮比对页。"""
     log = log or logger
@@ -102,7 +99,7 @@ def check_netlist(
             report_posix = path.as_posix()
             if not report_posix.isascii() or "," in report_posix:
                 raise RuntimeError("网络检测报告的临时路径必须使用不含逗号的英文路径。")
-            compare_netlists(client, job, ref_step, target_step, show_page=False, sync_ref=sync_ref)
+            compare_netlists(client, job, ref_step, target_step, show_page=False)
             client.checked_com("netlist_save_compare_results", output="file", out_file=report_posix)
             data = path.read_bytes()
     except OSError as exc:
@@ -123,7 +120,7 @@ def check_netlist(
 
     if report.has_defects:
         try:
-            compare_netlists(client, job, ref_step, target_step, show_page=True, sync_ref=sync_ref)
+            compare_netlists(client, job, ref_step, target_step, show_page=True)
         except (RuntimeError, OSError) as exc:
             log.warning("无法显示 Genesis 网络比对高亮，工单 %s，%s 与 %s：%s", job, ref_step, target_step, exc)
         else:
@@ -160,7 +157,7 @@ class NetlistCompareService(StepService):
                 return NetlistCompareResult(
                     False, ref_input, target_input, f"工单 {job} 中不存在目标 Step {target_input}。",
                 )
-            report = check_netlist(self._client, job, ref_step, target_step, sync_ref=True)
+            report = check_netlist(self._client, job, ref_step, target_step)
         except (OSError, RuntimeError) as exc:
             logger.exception("网络对比失败，工单 %s，%s ↔ %s", job, ref_input, target_input)
             return NetlistCompareResult(False, ref_input, target_input, f"网络对比失败：{exc}")

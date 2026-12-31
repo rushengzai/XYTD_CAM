@@ -38,7 +38,7 @@ def _format_netlist_block_detail(result: OutputGerberResult) -> str:
     if report is None:
         return result.message or "网络检测未通过，已阻止 GBR 导出。"
     lines = [
-        f"比对范围：{report.ref_step} (cur) ↔ {report.target_step} (cur)  ｜  "
+        f"比对范围：{report.ref_step} (ref) ↔ {report.target_step} (ref)  ｜  "
         f"短路 {report.short_count} 处 · 开路 {report.broken_count} 处",
         (
             "已在 Genesis 打开 Netlist Compare 高亮视图，请直接在 Genesis 查看具体位置；本次未输出任何 GBR 文件。"

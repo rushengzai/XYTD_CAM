@@ -1,6 +1,6 @@
 # 网络对比 V1.1
 
-2026-12-31 按同事 V3.80 开发包与 Genesis 录制命令核对[对比服务](../src/xytd_cam/modules/netlist_compare.py)。入口位于「单片处理」，工具 ID 为 `netlist_compare`。已在断网测试机 `XYTD-AUTO-W10`（真实 Genesis E105，2 层脱敏样本）完成 0 缺陷通过与短路高亮实测（`run_20261231_093337_ec0105`）；开路样本与多层板实机对比及安装版验收另行补测。
+2026-12-31 按同事 V3.80 开发包与 Genesis 录制命令核对[对比服务](../src/xytd_cam/modules/netlist_compare.py)。入口位于「单片处理」，工具 ID 为 `netlist_compare`。已在断网测试机 `XYTD-AUTO-W10`（真实 Genesis E105，2 层脱敏样本）完成 0 缺陷通过与短路高亮实测（`run_20261231_093337_ec0105`）；独立窗体的安装版验收另行核对。
 
 ## 对比范围与写入边界
 
@@ -8,9 +8,9 @@
 
 **开始对比会更新两个 Step 的参考网络表。** 若要保留原参考网络表，请在工单副本上核验。中途失败时，应检查已执行更新的 Step。
 
-[导出 GBR](output_gerber.md) V2.43 暂保已实机验证的只读 `cur/cur` 前检。两入口共用比对框架与报告解析。GBR 在静默和高亮阶段都传入 `sync_ref=False`，只重算双方 `cur` 并比对，不调用 `netlist_ref_update`。待 E105 实测确认后再评估是否统一切换。
+[导出 GBR](output_gerber.md#3-导出前网络检测门禁v12-新增) V2.44 启用前检时，静默检测和缺陷高亮均与本工具共用下述 `netlist_ref_update`、`ref/ref` 比对及报告解析流程。现场回报的 2 层与 4 层 E105 专项对照（`run_20261231_094235_6c9f6d`）已通过未检出状态、0 缺陷放行、短路阻断和开路阻断。
 
-## 独立工具命令顺序
+## 共用命令顺序
 
 1. 参考 Step 执行 `netlist_recalc(type=cur, display=top)`，随后执行 `netlist_ref_update(source=cur, radius=0, reduce=yes)`。
 2. 目标 Step 执行 `netlist_recalc(type=cur, display=bottom)`，随后对目标执行同样的更新。

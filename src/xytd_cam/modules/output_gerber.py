@@ -56,10 +56,10 @@ class OutputGerberService(ExportService):
         return OutputGerberContext(*data, f"{data[0].upper()}-" if is_step_role(data[1], ROLE_PNL) else "")
 
     def _compare_netlists(self, job: str, ref_step: str, target_step: str, *, show_page: bool) -> None:
-        compare_netlists(self._client, job, ref_step, target_step, show_page=show_page, sync_ref=False)
+        compare_netlists(self._client, job, ref_step, target_step, show_page=show_page)
 
     def _check_netlist(self, job: str, ref_step: str, target_step: str) -> NetlistCompareReport:
-        return check_netlist(self._client, job, ref_step, target_step, sync_ref=False, log=logger)
+        return check_netlist(self._client, job, ref_step, target_step, log=logger)
 
     def _export(self, job: str, step: str, dir_path: str, base_suffix: str, request: OutputGerberRequest) -> None:
         groups: Dict[str, List[GerberLayerOption]] = {}

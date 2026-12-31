@@ -1,6 +1,6 @@
 # 行为规格卡：导出 GBR（OutputGerber）
 
-2026-12-21 核对[GBR 服务](../src/xytd_cam/modules/output_gerber.py)和[窗口](../src/xytd_cam/ui/tools/output_gerber_window.py)。当前版本见[工具清单](../README.md#工具清单)。
+2026-12-31 核对网络检测流程，见[GBR 服务](../src/xytd_cam/modules/output_gerber.py)和[窗口](../src/xytd_cam/ui/tools/output_gerber_window.py)。当前版本见[工具清单](../README.md#工具清单)。
 
 - **对标旧脚本**：`C:\genesis\AutoCAM.LT\OutPutGerber.LT.exe`
 - **日志取证**（12 份跨料号、跨 Step 历史日志实锤）：
@@ -61,14 +61,11 @@
 
 **关比对页后要重新核实目标。** 本例短路比对后，唯一可见编辑页为 `edit`，一次未指定组的脚本查询及多次独立 `display_get_conf` 回显 `orig`。显式打开 `edit` 并设置组号只证实当次连接。可见页、请求目标和新连接回显不一致时，停止后续写入、自动清理与保存。没有确认故障根因或在其他宿主上的发生范围。
 
-- **实机取证**（`2s43556a0`，`orig` vs `edit` 真实短路实测）：
-  - `COM netlist_recalc,job=<JOB>,step=<REF>,type=cur,display=top,layer_list=`（返回 `0`）
-  - `COM netlist_recalc,job=<JOB>,step=<CUR>,type=cur,display=bottom,layer_list=`（返回 `0`）
-  - `COM netlist_compare,job1=<JOB>,step1=<REF>,type1=cur,job2=<JOB>,step2=<CUR>,type2=cur,display=no,filter_ignore_net_names=no,filter_cad_problem=no,filter_nfp=no,filter_attr_diff=no,filter_extra_on_pad=no,filter_backdrill=no`（返回 `0`）
-  - `COM netlist_save_compare_results,output=file,out_file=<POSIX_TEMP_PATH>`（返回 `0`，输出 `MISMATCH SUMMARY REPORT`）
+2026-12-31，按现场回报，断网测试机 `XYTD-AUTO-W10` 在真实 Genesis E105 上完成专项对照（`run_20261231_094235_6c9f6d`）。2 层板 `2s43791a0.tgz` 和 4 层板 `4p43483a0-s.tgz` 均通过未检出状态、0 缺陷放行、短路阻断与开路阻断。根据该结果，V2.44 采用与[网络对比](netlist_compare.md#共用命令顺序)相同的命令和报告解析流程。
+
 - **触发条件与比对对象**：
   - `OutputGerberRequest.netlist_check=True`（前端默认开启开关，允许用户手动关闭）时，**无论选择何种图层**，均在执行 `output_layer_reset` / `output` 之前先执行一次网络检测；`netlist_check=False` 时跳过检测直接导出。
-  - 比对 `netlist_ref_step` 和 `netlist_cur_step` 的 `cur` 网络表。界面按原稿、单片角色预选（如 `orig ↔ edit` 或 `net ↔ pcs`），未匹配时留空，可手动指定。
+  - **检测会更新两个 Step 的参考网络表。** 对 `netlist_ref_step`（上方）和 `netlist_cur_step`（下方）依次重算 `cur`，每次重算后立即执行 `netlist_ref_update(source=cur, radius=0, reduce=yes)`。再依次重算两侧 `ref`，执行 `netlist_compare(type1=ref, type2=ref, display=no)`，六项过滤均为 `no`，通过 `netlist_save_compare_results` 保存报告。界面按原稿、单片角色预选（如 `orig ↔ edit` 或 `net ↔ pcs`），未匹配时留空，可手动指定。
   - 若 `netlist_ref_step` 或 `netlist_cur_step` 为空、相同、或不存在于 `list_steps(job)`，立即返回失败提示（不导出任何文件）。
 - **报告解析与 Fail-Closed 红线（纯函数 `parse_netlist_compare_report`）**：
   - 解析 `Mismatch Type: Shorted` 与 `Mismatch Type: Broken` 区块：
@@ -78,11 +75,4 @@
   - **Fail-Closed**：临时报告文件不存在、读取失败，或 `Shorted`、`Broken` 任一区块的 `Total` 缺失、重复、非十进制非负整数时，阻断导出。
 - **分流执行**：
   - **0 短路且 0 开路**：静默通过，不弹额外比对页，继续执行 Gerber 274X 导出，并在 `OutputGerberResult.netlist_report` 附带检测摘要。
-  - **短路 > 0 或开路 > 0**：**中止导出（零 `.gbr` 产出，甚至不创建输出目录或不在目标目录生成新文件）**，随后自动执行：
-    ```text
-    COM netlist_page_open,set=check,job1=<JOB>,step1=<REF>,type1=cur,job2=<JOB>,step2=<CUR>,type2=cur
-    COM netlist_recalc,job=<JOB>,step=<REF>,type=cur,display=top,layer_list=
-    COM netlist_recalc,job=<JOB>,step=<CUR>,type=cur,display=bottom,layer_list=
-    COM netlist_compare,job1=<JOB>,step1=<REF>,type1=cur,job2=<JOB>,step2=<CUR>,type2=cur,display=yes,filter_ignore_net_names=no,filter_cad_problem=no,filter_nfp=no,filter_attr_diff=no,filter_extra_on_pad=no,filter_backdrill=no
-    ```
-    （保留 Genesis 比对高亮页面不关闭；若打开高亮页偶发失败，仅记录日志并标记 `genesis_page_opened=False`，**仍必须阻断导出**并返回 `OutputGerberResult(ok=False, ..., netlist_report=report)`）。
+  - **短路 > 0 或开路 > 0**：**中止导出（零 `.gbr` 产出，甚至不创建输出目录或不在目标目录生成新文件）**。先执行 `netlist_page_open(set=check, type1=ref, type2=ref)`，再重跑双方的重算、同步和 `ref/ref` 比对，改用 `display=yes`，无需再次保存报告。保留 Genesis 比对高亮页面。若打开高亮页失败，仅记录日志并标记 `genesis_page_opened=False`，**仍必须阻断导出**并返回 `OutputGerberResult(ok=False, ..., netlist_report=report)`。

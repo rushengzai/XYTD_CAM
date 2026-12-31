@@ -27,7 +27,7 @@ MODULE_VERSIONS = {
     "makedwg_smt": "V1.65",
     "output_tgz": "V1.11",
     "output_dxf": "V1.18",
-    "output_gerber": "V2.43",
+    "output_gerber": "V2.44",
     "output_drl": "V1.37",
     "fengbian_pnl": "V1.5",
     "fengbian_mesh_pnl": "V1.1",
