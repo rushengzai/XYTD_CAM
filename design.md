@@ -96,6 +96,13 @@
 ---
 
 ## 3. 核心交互组件与窗口规范
+
+**外观与换肤（2026-12-31 核对）**　[换肤窗口](src/xytd_cam/ui/widgets/theme_dialog.py)左侧为主色、明暗、画布和精简动效设置，右侧为[只读工作台预览](src/xytd_cam/ui/widgets/theme_dock_preview.py)。预览使用原稿阶段的工具目录和示例工单，不连接 Genesis。宽度不足时预览排到设置下方，正文可滚动，标题和操作栏固定。
+
+- [七叶纸扇](src/xytd_cam/ui/widgets/theme_fan.py)合并五套工程预设与原有玫瑰红、深海青两种自定义快捷色。首次打开自动展开，点击转轴或聚焦后按空格收展，收起后点击纸卡也可展开。点击扇叶、左右方向键和上一色／下一色按钮切换主色，选中卡置顶抬升并显示对勾。任意自定义色未匹配扇叶时不显示勾选。
+- 收展使用 `MOTION.panel`，选色使用 `MOTION.normal`，连续操作从当前帧续播。系统减动效或精简模式下直接显示终态。白色纸边与金属转轴在深色画布下保留材质色。
+- 工作台样例与打开的窗口实时试色。保存外观后写入偏好，取消、Esc 或关闭窗口均还原打开时的主题和精简动效设置。
+
 1. **强制前台唤醒与置顶约定**：
    - 所有子功能弹窗与独立工具统一调用 [window_presentation.py](src/xytd_cam/ui/theme/window_presentation.py) 的 `bring_to_front(widget)` 执行前台唤醒；Windows 10/11 沉浸深/浅标题栏与原生圆角（`apply_win10_window_chrome`）在 `BaseToolDialog.showEvent` / `_on_theme_changed`、通用错误/确认弹窗及 `apply_app_theme_stylesheet` 中自动同步；
    - **工作台主窗口（`XYTD_Dock`）与悬浮球均默认始终置顶**；工作台顶栏与所有业务模块弹窗（`BaseToolDialog`）、需求采集器（`RecorderWindow`）均不放置冗余的「置顶」图钉按钮。

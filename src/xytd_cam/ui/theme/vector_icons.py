@@ -124,7 +124,8 @@ def _cached_vector_pixmap(
 
     if name in ("pin", "lock", "swap", "collapse_right", "collapse_left", "close"):
         _paint_navigation(painter, name)
-    elif name in ("refresh", "chevron_down", "chevron_up", "chevron_right", "check", "pulse", "error"):
+    elif name in ("refresh", "chevron_down", "chevron_up", "chevron_left", "chevron_right",
+                  "eyedropper", "check", "pulse", "error"):
         _paint_actions(painter, name, qcolor)
     elif name in ("moon", "sun", "settings", "palette", "floating_ball", "more"):
         _paint_header(painter, name, qcolor)
@@ -204,11 +205,27 @@ def _paint_actions(painter: QPainter, name: str, qcolor: QColor) -> None:
         path.lineTo(8.0, 5.8)
         path.lineTo(12.2, 10.2)
         painter.drawPath(path)
-    elif name == "chevron_right":
+    elif name in ("chevron_left", "chevron_right"):
+        if name == "chevron_left":
+            painter.translate(16.0, 0.0)
+            painter.scale(-1.0, 1.0)
         path = QPainterPath()
         path.moveTo(5.8, 3.8)
         path.lineTo(10.2, 8.0)
         path.lineTo(5.8, 12.2)
+        painter.drawPath(path)
+    elif name == "eyedropper":
+        path = QPainterPath(QPointF(9.2, 4.4))
+        path.lineTo(11.7, 1.9)
+        path.cubicTo(13.4, 0.2, 15.8, 2.6, 14.1, 4.3)
+        path.lineTo(11.6, 6.8)
+        path.moveTo(7.7, 2.9)
+        path.lineTo(13.1, 8.3)
+        path.moveTo(8.8, 4.8)
+        path.lineTo(2.3, 11.3)
+        path.lineTo(1.6, 14.4)
+        path.lineTo(4.7, 13.7)
+        path.lineTo(11.2, 7.2)
         painter.drawPath(path)
     elif name == "check":
         path = QPainterPath()

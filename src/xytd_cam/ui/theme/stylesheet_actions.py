@@ -269,6 +269,7 @@ def action_styles(c, r, f, icon_px, small_px):
         padding-top: 6px;
         padding-bottom: 4px;
     }}
+    QPushButton[variant="colorPicker"] {{ padding: 0px; }}
     QPushButton[variant="icon"], QPushButton[variant="iconDanger"] {{
         background-color: transparent;
         border: 1px solid transparent;

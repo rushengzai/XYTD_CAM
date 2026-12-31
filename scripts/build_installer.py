@@ -93,9 +93,9 @@ ui = (
     'tools.slot_add_one_window', 'tools.smt_bom_dialog', 'tools.stretch_edge_canvas',
     'tools.stretch_edge_paint', 'tools.stretch_edge_window', 'widgets.base_dialog', 'widgets.choice_controls',
     'widgets.compact_tool_body', 'widgets.diagnostic_center', 'widgets.dialog_layout',
-    'widgets.dialog_prompts', 'widgets.drill_widgets', 'widgets.drl_review_dialog', 'widgets.export_widgets',
+    'widgets.dialog_prompts', 'widgets.dock_layout', 'widgets.drill_widgets', 'widgets.drl_review_dialog', 'widgets.export_widgets',
     'widgets.layer_controls', 'widgets.layer_virtual_list', 'widgets.step_naming_dialog',
-    'widgets.theme_dialog', 'widgets.window_utils',
+    'widgets.theme_dialog', 'widgets.theme_dock_preview', 'widgets.theme_fan', 'widgets.window_utils',
 )
 modules = (
     'drl.drl_machine_hook', 'drl.drl_machine', 'drl.drl_machine_input', 'drl.drl_machine_site',

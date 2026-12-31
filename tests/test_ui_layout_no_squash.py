@@ -94,8 +94,16 @@ class UiLayoutNoSquashTests(unittest.TestCase):
         theme_dlg.show(); QApplication.processEvents()
         theme_dlg.resize(theme_dlg.minimumSize())
         QApplication.processEvents()
-        self._assert_full_height(theme_dlg.btn_pick_color, *theme_dlg._swatch_buttons.values())
+        self._assert_full_height(
+            theme_dlg.btn_pick_color, theme_dlg.btn_prev, theme_dlg.btn_next, theme_dlg.hex_input,
+            theme_dlg.fan, theme_dlg.preview, theme_dlg.perf_mode_row, *theme_dlg.surface_segment._buttons,
+        )
         self.assertGreaterEqual(theme_dlg.btn_pick_color.width(), theme_dlg.btn_pick_color.minimumSizeHint().width())
+        self.assertGreaterEqual(theme_dlg.fan.width(), theme_dlg.fan.minimumSizeHint().width())
+        self.assertGreater(theme_dlg.preview.y(), theme_dlg.settings.geometry().bottom())
+        self.assertEqual(theme_dlg.scroll.horizontalScrollBar().maximum(), 0)
+        self.assertGreater(theme_dlg.scroll.verticalScrollBar().maximum(), 0)
+        self.assertTrue(theme_dlg.rect().contains(theme_dlg.btn_ok.geometry()))
 
         fb = self._track(FengbianWindow(_PreviewFengbianService("2l")))
         fb.show(); QApplication.processEvents()
