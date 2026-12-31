@@ -342,6 +342,38 @@ class CharEditInkAndGroupTests(unittest.TestCase):
                 self.assertTrue(result.ok, result.message)
                 self.assertEqual(result.processed_chars, 6)
 
+    def test_long_identifier_with_offset_underscore_keeps_one_row(self):
+        label = "RTD-BMW01-50P-V1_0-20261229"
+        features = []
+        for index, char in enumerate(label):
+            width = {"_": 1.2, "-": 0.5, "1": 0.58}.get(char, 0.84)
+            x = index * 1.339 - width / 2
+            if char in "-_":
+                y = -0.54 if char == "_" else 1.02
+                features.append(_SimFeature("L", (x, y, x + width, y), "r120", tag=char))
+            else:
+                features.extend(_make_rect_char_lines(x, 0, width, 1.666, "r120", tag=char))
+        for angle in (0, 90, 180):
+            with self.subTest(angle=angle):
+                rotated = _rotate_features(features, 0, 0, angle)
+                service = CharEditService(_SimGenesisClient(selected_source_features=rotated))
+                info = service.inspect_selection()
+                self.assertEqual((info.status, info.group_count, info.char_count), ("ok", 1, len(label)))
+                self.assertEqual((info.height, info.spacing), (1.786, 0.379))
+                result = service.run(CharEditRequest("job1", "edit", "gto"))
+                self.assertTrue(result.ok, result.message)
+                self.assertEqual(result.processed_chars, len(label))
+        self._assert_refused(features + _make_rect_char_lines(20, 5, 0.84, 1.666, "r120"), "AUTO")
+        self._assert_refused(features + [_SimFeature("L", (21, -5, 22.2, -5), "r120")], "AUTO")
+
+    def test_vertical_stroke_between_rows_cannot_join_them(self):
+        rows = [
+            line for y in (-1.8, 0.8) for x in (-1.7, 0, 1.7)
+            for line in _make_rect_char_lines(x - 0.5, y, 1, 1, "r120")
+        ]
+        rows.append(_SimFeature("L", (0.59, -0.4, 0.59, 0.4), "r120"))
+        self._assert_refused(rows, "AUTO")
+
     def test_uniform_scale_preserves_baseline_for_lowercase_and_dot(self):
         """整组统一等比缩放保持大小写比例，底部小数点随整组中线锚点缩放不飘到半腰。"""
         features = (

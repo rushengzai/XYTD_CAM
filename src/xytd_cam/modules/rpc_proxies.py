@@ -2,10 +2,73 @@
 
 from __future__ import annotations
 
+import time
 from typing import TYPE_CHECKING, Optional
 
-from xytd_cam.contracts import MakeDwgContext, OriginRequest, OutputDrlContext, OutputDrlRequest
+from xytd_cam.contracts import CharEditRequest, MakeDwgContext, OriginRequest, OutputDrlContext, OutputDrlRequest
 from xytd_cam.core.rpc_bridge import RpcError, RpcServiceProxy
+
+if TYPE_CHECKING:
+    from xytd_cam.core.genesis_session import EditorWindows
+    from xytd_cam.core.job_scope import JobScope
+
+
+class CharEditRpcProxy(RpcServiceProxy):
+    """只加速已加载窗口的选区测量。加载、修正与无法确认的页面保持原有 Runner 路由。"""
+
+    _work_layer = ""
+    selection_editor: int | None = None
+    _drag_page: tuple[float, JobScope, str, EditorWindows] | None = None
+
+    def _accept_proxy_target(self, candidate, action, result, source, live, confirmation, directory):
+        self._drag_page = None
+        self._work_layer = getattr(result, "work_layer", "")
+        self.selection_editor = None
+        view = live.view
+        if view and (live.job, live.step) == (candidate.job, candidate.step):
+            visible = view.editors - view.iconic
+            if len(visible) == 1:
+                self.selection_editor = next(iter(visible))
+
+    def _prepare_selection_drag(self, editor: int, started: float) -> None:
+        from .char_selection import check_selection_page
+
+        with self._bridge._lock:
+            self._drag_page = None
+            scope = self._job_scope
+            if (not scope or not scope.loaded or not self._work_layer or editor != self.selection_editor
+                    or scope.jobs != (scope.job,) or time.monotonic() - started > 0.5):
+                return
+            try:
+                directory = self._bridge._directory()
+            except (RuntimeError, OSError):
+                return  # 预检不阻断松开后的正式测量。
+            view = check_selection_page(self._bridge._gateway, directory, scope, self._work_layer)
+            if view and editor in view.editors:
+                self._drag_page = (started, scope, self._work_layer, view)
+
+    def inspect_selection(self, job="", step="", last_token="", *, drag_started=None):
+        from .char_selection import read_visible_selection
+
+        if isinstance(job, CharEditRequest) and job.step == step:
+            with self._bridge._lock:
+                scope = self._job_scope
+                page, self._drag_page = self._drag_page, None
+                if (scope and scope.loaded and self._work_layer
+                        and (scope.job, scope.step) == (job.job, step) and scope.jobs == (scope.job,)):
+                    # 只允许本次拖动释放后消费一次。长按、换页和普通轮询完整核验。
+                    prepared = None
+                    if (page and page[0] == drag_started and page[1] is scope and page[2] == self._work_layer
+                            and time.monotonic() - page[0] <= 1.5):
+                        prepared = page[3]
+                    result = read_visible_selection(
+                        self._bridge._gateway, self._bridge._directory(), scope, self._work_layer, last_token, prepared,
+                    )
+                    if result is not None:
+                        info, self.selection_editor = result
+                        return info
+        # 共享桥锁不可重入，退出只读段再走标准 RPC。
+        return self._bridge._call(self._tool_id, "inspect_selection", (job, step, last_token), {}, owner=self)
 
 
 class DrawingRpcProxy(RpcServiceProxy):

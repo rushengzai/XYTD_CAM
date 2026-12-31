@@ -12,7 +12,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import logging
 from dataclasses import dataclass, field
 from typing import List, Optional, Tuple
@@ -39,7 +38,7 @@ from xytd_cam.contracts import (
 from .char_geometry import (
     _TEMP_KINDS, _TextMeta, _parse_feature_geoms, _parse_text_metas, dot_symbol, validate_params,
 )
-from .char_measure import measure_selection
+from .char_measure import measure_selection, selection_reading
 from .char_layout import _CharArrangeMixin, _parse_count, plan_char_groups
 
 
@@ -129,15 +128,10 @@ class CharEditService(_CharArrangeMixin):
             return CharSelectionInfo(status="unsupported", message="活动料号或 Step 已切换，请刷新或切回。")
         work = client.checked_com("get_work_layer").strip()
         selected = _parse_count(client.checked_com("get_select_count"))
-        if not work or selected <= 0:
-            token = f"{work}:0"
-            return CharSelectionInfo(work_layer=work, selection_token=token, changed=token != last_token)
-
-        raw = client.do_info_text(f"-t layer -e {live_job}/{live_step}/{work} -d FEATURES -o select", units="mm")
-        signature = hashlib.sha1(raw.encode("utf-8"), usedforsecurity=False).hexdigest()[:8]
-        token = f"{work}:{selected}:{signature}"
-        info = CharSelectionInfo(work, selected, token, changed=token != last_token)
-        return measure_selection(raw, info) if info.changed else info
+        raw = ""
+        if work and selected > 0:
+            raw = client.do_info_text(f"-t layer -e {live_job}/{live_step}/{work} -d FEATURES -o select", units="mm")
+        return selection_reading(work, selected, raw, last_token)
 
     def _create_temp_layer(self, layer: str) -> None:
         self._client.checked_com(

@@ -47,6 +47,8 @@ F10 (sys/bindings -> sys/scripts/xytd_dock.csh)
 
 ### 通信与现场保护检查
 
+已加载的[字符编辑窗口](../../specs/char_edit.md#选区实测与锁定)在单工单、单编辑页、单显示层下可通过 Gateway 只读检查选区。加载、写入和不满足直读条件时的测量仍由 Runner 核对目标。见[选区代理测试](../../tests/test_char_selection_gateway.py)。
+
 单工单与多工单已统一收口至上文显式 `_job_scope` 五元组链路，不再保留独立的未切组默认页重试轨；所有受保护操作仍须核对本机实例、只读窗口快照、业务请求与本次正式回执。
 - **图元回读**　2026-12-27 核对本机 E105 导出的文字图元。[逐行读取](../../src/xytd_cam/core/genesis_client.py)和[整文件读取](../../src/xytd_cam/core/genesis_transport.py)共用[判码规则](../../src/xytd_cam/core/genesis_transport.py)。2026-12-28 核对，Gateway 读取当前页也使用同一判码逻辑，无需加载管道传输模块。仅本机代码页为 CP936、经 `PipeTransport` 查询 `-d FEATURES` 且首行为完整原生图层头时，无 BOM 的双解文件采用 GBK。其他来源和带 BOM 的文本优先用 UTF-8，严格校验失败时整份按本地编码解码。逐行读取先分块预检同一份文件，每次查询只发一次 `COM info`。见[来源和单位保护](../../tests/test_genesis_field_guards.py)及[图纸、铜皮和字符回归](../../tests/test_streaming_features_phase2.py)。
 - **工作台与 Runner 通信**　[工作台接口](../../src/xytd_cam/contracts/)通过 [RPC 桥](../../src/xytd_cam/core/rpc_bridge.py)向独立的 [Runner](../../src/xytd_cam/app_runner.py)发送请求。请求独占创建，[编解码器](../../src/xytd_cam/core/rpc_codec.py)拒绝重复字段。2026-12-29 统一单轨重发规则（见[通信测试](../../tests/test_rpc_bridge.py)与[不重发回归](../../tests/test_rpc_session_retry.py)）：

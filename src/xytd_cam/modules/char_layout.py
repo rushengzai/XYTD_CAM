@@ -178,6 +178,41 @@ def _merge_overlapping_components(components: Sequence[_CharBox]) -> Tuple[_Char
     return tuple(current)
 
 
+def _inline_separator_neighbor(
+    box: _CharBox, components: Sequence[_CharBox], mains: Sequence[int], ref_size: float,
+) -> Optional[int]:
+    """横竖排中，基线外的长下划线只有夹在两个对齐的主字之间才随主字分组。"""
+    horizontal = box.width > box.height
+    if min(box.ink_width, box.ink_height) > ref_size * 0.2 or max(box.width, box.height) > ref_size:
+        return None
+
+    def bounds(b: _CharBox) -> Tuple[float, float, float, float]:
+        if horizontal:
+            return b.xmin, b.xmax, b.y, b.ink_height
+        return b.ymin, b.ymax, b.x, b.ink_width
+
+    start, end, center, _ = bounds(box)
+    before, after = [], []
+    for idx in mains:
+        other = components[idx]
+        lo, hi, cross, height = bounds(other)
+        if height < ref_size * 0.75 or not ref_size * 0.4 <= abs(cross - center) <= ref_size * 0.85:
+            continue
+        gap = _box_gap(box, other)
+        if gap > ref_size * 0.6:
+            continue
+        if hi < start:
+            before.append((gap, idx, cross))
+        if lo > end:
+            after.append((gap, idx, cross))
+    if not before or not after:
+        return None
+    left, right = min(before), min(after)
+    if abs(left[2] - right[2]) > ref_size * 0.15:
+        return None
+    return min(left, right)[1]
+
+
 def _attach_small_components(components: Sequence[_CharBox], dot_diameter: float):
     spans = [max(b.ink_width, b.ink_height) for b in components]
     sorted_spans = sorted(spans)
@@ -229,6 +264,15 @@ def _split_component_groups(
 
     # 为每个主节点构建合并后的局部包围盒，用于共线成行判断。
     node_boxes = {m: _union_boxes([components[i] for i in attached[m]]) for m in mains}
+    # 长下划线仅随主字归组，不扩展节点包围盒，避免偏移拟合中心或缩短跨组距离。
+    for idx in mains.copy():
+        if len(attached[idx]) != 1:
+            continue
+        neighbor = _inline_separator_neighbor(components[idx], components, mains, ref_size)
+        if neighbor is not None:
+            attached[neighbor].extend(attached.pop(idx))
+            mains.remove(idx)
+
     max_gap = max(ref_size * 2.4, spacing * 3.0 + dot_diameter * 2.0 + 0.5)
     perp_limit = max(ref_size * 0.75, 0.35)
 
