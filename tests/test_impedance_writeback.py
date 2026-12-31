@@ -1,6 +1,8 @@
 """阻抗线只读预选与局部写回保护，使用铜皮工具的编辑器/多影响层仿真。"""
 
+import re
 import unittest
+from pathlib import Path
 
 from tests.copper_fakes import CopperGenesisFake
 from xytd_cam.modules.impedance.model import Line
@@ -22,12 +24,39 @@ def _inch_row(row):
     return " ".join(fields)
 
 
+def _gerber_lines(path):
+    """按导入文件解析光圈、落笔和 E105 网格坐标，不从调整计划回填 D 码。"""
+    records = Path(path).read_text(encoding="ascii").splitlines()
+    if "%FSLAX46Y46*%" not in records or "%MOMM*%" not in records or records[-1] != "M02*":
+        raise AssertionError("缺少公制 4.6 坐标或文件结束标记")
+    symbols = {}
+    code = point = None
+    for row in records:
+        if aperture := re.fullmatch(r"%ADD(\d+)C,(\d+(?:\.\d+)?)\*%", row):
+            number = int(aperture[1])
+            if number in symbols or not 10 <= number <= 9999:
+                raise AssertionError(f"重复或越界的 D 码 {number}")
+            symbols[number] = f"r{float(aperture[2]) * 1000:g}"
+        elif tool := re.fullmatch(r"D(\d+)\*", row):
+            code = int(tool[1])
+        elif move := re.fullmatch(r"X(-?\d+)Y(-?\d+)D0([12])\*", row):
+            end = tuple(round(int(value) * 2 / 5) / 400_000 for value in move.groups()[:2])
+            if move[3] == "1":
+                if point is None or code not in symbols:
+                    raise AssertionError("未指定起点或光圈")
+                yield dict(type="line", xy=point + end, symbol=symbols[code], dcode=code, selected=False)
+            point = end
+        elif row not in ("%FSLAX46Y46*%", "%MOMM*%", "%LPD*%", "G01*", "M02*"):
+            raise AssertionError(f"未识别的临时 Gerber 记录 {row}")
+
+
 class ImpedanceFake(CopperGenesisFake):
     def __init__(self):
         super().__init__(work_layer="steel", affected=("steel", "gtl"), features={
             "steel": [_line(1.), _line(1.33)], "gtl": [_line(5.)],
         })
         self.negative = False
+        self.manual = None
 
     def do_info(self, args, units="mm"):
         info = super().do_info(args, units)
@@ -47,21 +76,36 @@ class ImpedanceFake(CopperGenesisFake):
             if "raw" in f:
                 row = f["raw"]
             else:
-                row = "#L " + " ".join(map(str, f["xy"])) + " " + f["symbol"] + " P 0"
+                row = "#L " + " ".join(map(str, f["xy"])) + f" {f['symbol']} P {f.get('dcode', 0)}"
             if units == "inch":
                 row = f["inch"] if "inch" in f else _inch_row(row)
             rows.append(row)
         return "\n".join(rows)
 
     def com(self, command, **params):
-        if command not in ("create_layer", "cur_atr_reset", "add_line", "zoom_area"):
+        if command not in ("create_layer", "cur_atr_reset", "add_line", "zoom_area",
+                           "input_manual_reset", "input_manual_set", "input_manual"):
             return super().com(command, **params)
         self.commands.append((command, params))
         if command in self.fail_on:
             result = self.fail_on[command](params)
             if result:
                 return result
-        if command == "create_layer":
+        if command == "input_manual_reset":
+            self.manual = None
+        elif command == "input_manual_set":
+            if (params["job"], params["step"], params["format"]) != ("JobX", "edit", "Gerber274x"):
+                raise AssertionError("临时导入目标或格式不符")
+            self.manual = params
+        elif command == "input_manual":
+            if not self.manual or params["script_path"] != "":
+                raise AssertionError("未配置临时导入或使用了外部脚本")
+            layer = self.manual["layer"]
+            if layer in self.features:
+                raise AssertionError("禁止覆盖现有层")
+            self._ensure_layer(layer, context="misc", layer_type="signal")
+            self.features[layer].extend(_gerber_lines(self.manual["path"]))
+        elif command == "create_layer":
             self._ensure_layer(params["layer"], context=params["context"], layer_type=params["type"])
         elif command == "add_line":
             if self._active_targets() != [self.work_layer] or self.units != "mm":
@@ -158,8 +202,47 @@ class TestWriteback(unittest.TestCase):
         self.assertNotIn("sel_delete", [cmd for cmd, _ in self.client.commands])
         self.assertEqual(read_snapshot(*self.args), original)
 
-    def test_attributes_and_nonzero_dcode_are_not_redrawable(self):
-        for tail in ("r60 P 5", "r60 P 0;.foo=1", "r60 N 0", "s60 P 0"):
+    def test_imported_dcode_survives_dual_unit_read(self):
+        self.client.features["steel"][0]["dcode"] = 12
+        self.client.features["steel"][1]["dcode"] = 13
+        selected = read_snapshot(*self.args, selected=True)
+        self.assertEqual([round_line(item).dcode for item in selected.geometry], [12, 13])
+        self.assertFalse(self.client.commands)
+
+    def test_inch_dcode_disagreement_stops_before_staging(self):
+        self.client.features["steel"][0].update(
+            dcode=12, inch="#L 0.0393701 0.0393701 0.8267717 0.0393701 r5 P 13",
+        )
+        with self.assertRaisesRegex(RuntimeError, "公英制.*D 码"):
+            read_snapshot(*self.args)
+        self.assertFalse(self.client.commands)
+
+    def test_plan_dropping_original_dcode_stops_before_staging(self):
+        self.client.features["steel"][0]["dcode"] = 12
+        with self.assertRaisesRegex(RuntimeError, "计划的 D 码不一致"):
+            self.publish()
+        self.assertFalse({"input_manual", "create_layer", "sel_delete"} & {cmd for cmd, _ in self.client.commands})
+
+    def test_lost_dcode_in_staging_stops_before_backup_and_delete(self):
+        for feature in self.client.features["steel"]:
+            feature["dcode"] = 12
+        original = read_snapshot(*self.args)
+        original_text = self.client.do_info_text
+
+        def lost_code(args, units="mm"):
+            text = original_text(args, units)
+            return text.replace(" P 12", " P 0", 1) if "/xytd_ipnew_" in args else text
+
+        self.client.do_info_text = lost_code
+        coded = tuple(Line(line.start, line.end, line.width, dcode=12) for line in self.added)
+        with self.assertRaisesRegex(RuntimeError, "临时层.*D 码.*与计划不一致"):
+            self.publish(added=coded)
+        self.assertFalse({"copy_layer", "sel_delete"} & {cmd for cmd, _ in self.client.commands})
+        self.assertEqual(read_snapshot(*self.args), original)
+
+    def test_invalid_dcode_attributes_negative_and_square_are_not_redrawable(self):
+        for tail in ("r60 P -1", "r60 P 5", "r60 P 10000", "r60 P 12.5", "r60 P 0;.foo=1", "r60 P 12;.foo=1",
+                     "r60 N 0", "r60 N 12", "s60 P 0", "s60 P 12"):
             feature, = layer_snapshot("#L 1 0 1 1 " + tail, "steel").geometry
             self.assertIsNone(round_line(feature))
 

@@ -62,6 +62,87 @@ class TestImpedanceService(TestCase):
             self.service.run(req)
         self.assertFalse(any(cmd in ("create_layer", "sel_delete") for cmd, _ in c.commands))
 
+    def test_imported_twelve_segment_pair_preserves_dcode_and_other_lines(self):
+        lines = tuple(_lines((_BEFORE[5], _BEFORE[8])))
+        self.client.features["steel"] = [
+            dict(type="line", symbol="r127", xy=line.start + line.end, selected=True, dcode=12)
+            for line in lines
+        ]
+        self.client.features["steel"].append(
+            dict(type="line", symbol="r152.4", xy=(0., 2., 10., 2.), selected=False, dcode=13)
+        )
+        retained = self.layer()[-1]
+        context = self.service.load_context()
+        self.assertEqual((context.selected_count, context.pair_count, context.error_message), (12, 1, ""))
+        result = self.service.run(self.request(55, 95))
+        self.assertTrue(result.ok)
+        self.assertFalse(result.places)
+        final = self.layer()
+        self.assertIn(retained, final)
+        self.assertEqual(Counter(item[0][0][1] for item in final), {"r55 P 12": 10, "r152.4 P 13": 1})
+
+    def test_different_dcodes_follow_each_trace_including_new_transitions(self):
+        lower, upper = self.client.features["steel"]
+        lower["dcode"], upper["dcode"] = 13, 12
+        self.client.features["steel"].reverse()
+        result = self.service.run(self.request())
+        self.assertTrue(result.ok)
+        self.assertFalse(result.places)
+        lines = tuple(map(round_line, self.layer()))
+        self.assertEqual(len(lines), 6)
+        for line in lines:
+            self.assertEqual(line.dcode, 13 if line.start[1] < 1.165 else 12)
+            self.assertEqual(line.width, .06)
+
+    def test_zero_and_imported_dcode_survive_reference_reselection(self):
+        self.client.features["steel"][1]["dcode"] = 12
+
+        def clear_selection(_):
+            for feature in self.client.features["steel"]:
+                feature["selected"] = False
+
+        self.client.fail_on["add_line"] = clear_selection
+        result = self.service.run(self.request())
+        self.assertTrue(result.ok)
+        self.assertFalse(result.places)
+        self.assertIn("sel_ref_feat", [cmd for cmd, _ in self.client.commands])
+        self.assertEqual(Counter(item[0][0][1] for item in self.layer()), {"r60 P 0": 3, "r60 P 12": 3})
+        self.assertCountEqual(self.client.features, ["steel", "gtl"])
+
+    def test_mixed_dcodes_on_one_trace_preserve_whole_pair(self):
+        lower, upper = self.client.features["steel"]
+        lower.update(xy=(1., 1., 8., 1.), dcode=12)
+        upper["dcode"] = 12
+        self.client.features["steel"].append(dict(lower, xy=(8., 1., 21., 1.), dcode=13))
+        original = self.layer()
+        result = self.service.run(self.request())
+        self.assertTrue(any("D" in place.reason for place in result.places))
+        self.assertEqual(self.layer(), original)
+        self.assertFalse({"create_layer", "sel_delete"} & {cmd for cmd, _ in self.client.commands})
+
+    def test_only_dcode_changed_after_refresh_stops_before_staging(self):
+        feature = self.client.features["steel"][0]
+        feature["dcode"] = 12
+        request = self.request()
+        feature["dcode"] = 13
+        with self.assertRaisesRegex(RuntimeError, "预选"):
+            self.service.run(request)
+        self.assertFalse({"create_layer", "sel_delete"} & {cmd for cmd, _ in self.client.commands})
+
+    def test_import_failure_does_not_retry_as_zero_dcode_or_touch_source(self):
+        for feature in self.client.features["steel"]:
+            feature["dcode"] = 12
+        original = self.layer()
+        self.client.fail_on["input_manual"] = lambda _: ("1", "导入失败")
+        with self.assertRaises(RuntimeError):
+            self.service.run(self.request())
+        commands = [cmd for cmd, _ in self.client.commands]
+        self.assertEqual(commands.count("input_manual"), 1)
+        self.assertFalse({"add_line", "sel_delete", "copy_layer"} & set(commands))
+        self.assertEqual(self.layer(), original)
+        self.assertEqual(self.client.units, "inch")
+        self.assertEqual(self.client.work_layer, "steel")
+
     def test_mixed_selection_and_location(self):
         self.client.features["steel"].extend([
             dict(type="pad", raw="#P 5 6 r500 P 0 0 N", selected=True),
