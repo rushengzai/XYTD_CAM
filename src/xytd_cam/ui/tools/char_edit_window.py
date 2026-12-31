@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import ctypes
+import sys
 import threading
+import time
 import weakref
 from contextlib import suppress
+from ctypes import wintypes
 from dataclasses import replace
 from typing import Any, Callable, Optional, Tuple
 
@@ -29,7 +33,7 @@ from ..theme.tokens import MOTION, SPACING, module_version
 from ..widgets.window_utils import CollapsibleReveal, bring_to_front, ensure_qt_app
 
 from .char_controls import (
-    _DotMatrixPreview, _lock_check, _MeasuredStrip, _mm_spin, _SelectionBar, _SelectionBarMixin, _TIPS,
+    _lock_check, _MeasuredStrip, _mm_spin, _SelectionBar, _SelectionBarMixin, _TIPS,
 )
 
 
@@ -40,6 +44,22 @@ _HEIGHT_RANGE = (0.05, 50.0)
 _DOT_RANGE = (0.01, 5.0)
 _SPACING_RANGE = (0.0, 50.0)
 _VALID_DIRECTIONS = ("AUTO", "X", "Y")
+_POLL_MS = 650
+_BACKGROUND_POLL_MS = 350
+_MOUSE_CHECK_MS = 8
+
+if sys.platform == "win32":
+    _user32 = ctypes.WinDLL("user32")
+    _user32.GetForegroundWindow.argtypes = ()
+    _user32.GetForegroundWindow.restype = wintypes.HWND
+    _user32.GetAsyncKeyState.argtypes = (ctypes.c_int,)
+    _user32.GetAsyncKeyState.restype = wintypes.SHORT
+
+
+def _editor_button_down(editor: int) -> bool:
+    # 仅在已核实的 Genesis 编辑窗位于前台时查询鼠标左键当前状态。
+    return (sys.platform == "win32" and _user32.GetForegroundWindow() == editor
+            and bool(_user32.GetAsyncKeyState(0x01) & 0x8000))
 
 
 def _load_saved_params() -> Tuple[float, float, float, str]:
@@ -89,6 +109,7 @@ class CharEditWindow(_SelectionBarMixin, BaseToolDialog):
         self._selection_bar: Optional[_SelectionBar] = None
         self._done_count = 0
         self._poll_pending = False
+        self._poll_again = False
         self._poll_epoch = 0
         self._poll_stopped = False
         self._last_token = ""
@@ -98,7 +119,14 @@ class CharEditWindow(_SelectionBarMixin, BaseToolDialog):
         self._selection_ready.connect(self._finish_poll, Qt.QueuedConnection)
         self._selection_timer = QTimer(self)
         self._selection_timer.timeout.connect(self._poll_selection)
-        self._selection_timer.setInterval(650)
+        self._selection_timer.setInterval(_POLL_MS)
+        self._dragging = False
+        self._drag_started: float | None = None
+        self._mouse_timer = QTimer(self)
+        self._mouse_timer.setTimerType(Qt.PreciseTimer)
+        self._mouse_timer.setInterval(_MOUSE_CHECK_MS)
+        self._mouse_timer.timeout.connect(self._check_editor_mouse)
+        self._app.applicationStateChanged.connect(self._on_application_state_changed)
         owner = weakref.ref(self)
 
         def stop_polling() -> None:
@@ -153,14 +181,6 @@ class CharEditWindow(_SelectionBarMixin, BaseToolDialog):
         root.addWidget(header)
 
         root.addWidget(self._build_character_card())
-
-        self.preview_bar = _DotMatrixPreview(self)
-        self.preview_bar.set_params(
-            self.height_spin.value(),
-            self.dot_spin.value(),
-            self.spacing_spin.value(),
-        )
-        root.addWidget(self.preview_bar)
 
         self.feedback_banner = StatusBanner(self, "", "info")
         self._feedback_reveal = CollapsibleReveal(
@@ -264,11 +284,6 @@ class CharEditWindow(_SelectionBarMixin, BaseToolDialog):
         self._clear_banners()
 
     def _sync_params(self) -> None:
-        self.preview_bar.set_params(
-            self.height_spin.value(),
-            self.dot_spin.value(),
-            self.spacing_spin.value(),
-        )
         bar = self._selection_bar
         if bar is not None:
             for source, target in self._spin_pairs(bar):
@@ -303,6 +318,7 @@ class CharEditWindow(_SelectionBarMixin, BaseToolDialog):
         self._poll_pending = False
         with suppress(RuntimeError):
             self._selection_timer.stop()
+            self._mouse_timer.stop()
 
     def _sync_poll_timer(self) -> None:
         if self._poll_stopped or self._closed or QApplication.closingDown():
@@ -311,8 +327,13 @@ class CharEditWindow(_SelectionBarMixin, BaseToolDialog):
         if self.isVisible() or (bar is not None and bar.isVisible()):
             if not self._selection_timer.isActive():
                 self._selection_timer.start()
+                if self._app.applicationState() != Qt.ApplicationActive:
+                    self._mouse_timer.start()
         elif self._selection_timer.isActive():
             self._selection_timer.stop()
+            self._mouse_timer.stop()
+            self._dragging = False
+            self._drag_started = None
             self._poll_epoch += 1
 
     def showEvent(self, event) -> None:
@@ -328,9 +349,46 @@ class CharEditWindow(_SelectionBarMixin, BaseToolDialog):
             self._sync_poll_timer()
         return super().eventFilter(watched, event)
 
+    def _on_application_state_changed(self, state) -> None:
+        if self._poll_stopped:
+            return
+        # 操作 Genesis 时加快跟随，回到参数框后恢复常规频率。
+        active = state == Qt.ApplicationActive
+        self._selection_timer.setInterval(_POLL_MS if active else _BACKGROUND_POLL_MS)
+        if not active and self._selection_timer.isActive():
+            self._mouse_timer.start()
+            return
+        self._mouse_timer.stop()
+        self._dragging = False
+        self._drag_started = None
+        self._request_fresh_selection()
+
+    def _check_editor_mouse(self) -> None:
+        editor = getattr(self._service, "selection_editor", None)
+        down = isinstance(editor, int) and _editor_button_down(editor)
+        if down and not self._dragging and not self._busy:
+            prepare = getattr(self._service, "_prepare_selection_drag", None)
+            if callable(prepare):
+                self._drag_started = time.monotonic()
+                threading.Thread(target=prepare, args=(editor, self._drag_started), daemon=True).start()
+        released = self._dragging and not down
+        self._dragging = down
+        if released:
+            self._request_fresh_selection()
+
+    def _request_fresh_selection(self) -> None:
+        if self._busy or not self._selection_timer.isActive():
+            return
+        # 松开鼠标或切回窗口时，尚未完成的读取可能对应上一次框选。
+        self._selection_timer.start()
+        if self._poll_pending:
+            self._poll_again = True
+        else:
+            self._poll_selection()
+
     def _poll_selection(self) -> None:
         bar = self._selection_bar
-        if self._closed or self._poll_stopped or self._busy or self._poll_pending or QApplication.closingDown():
+        if self._closed or self._poll_stopped or self._busy or self._dragging or self._poll_pending or QApplication.closingDown():
             return
         if not self.isVisible() and not (bar and bar.isVisible()):
             return
@@ -338,6 +396,7 @@ class CharEditWindow(_SelectionBarMixin, BaseToolDialog):
         if not callable(inspect):
             return
         self._poll_pending = True
+        started, self._drag_started = self._drag_started, None
         job, step, token = self._context.job, self.current_step(), self._last_token
         # Runner 与工作台均从首参 DTO 核验目标工单；本地服务保留字符串接口。
         target = CharEditRequest(job, step) if isinstance(self._service, RpcServiceProxy) else job
@@ -347,15 +406,16 @@ class CharEditWindow(_SelectionBarMixin, BaseToolDialog):
         # 后台测值不进入交互任务队列，避免周期性闪烁忙碌指示或阻止关闭。
         def _read() -> None:
             try:
-                info = inspect(target, step, token)
+                if started is not None:
+                    info = inspect(target, step, token, drag_started=started)
+                else:
+                    info = inspect(target, step, token)
             except Exception:
                 info = CharSelectionInfo(status="unsupported", message="无法读取选区，请核对当前编辑页")
             window = owner()
             if window is None or window._closed or window._poll_stopped:
                 return
-            if epoch != window._poll_epoch or QApplication.closingDown():
-                # 旧请求不再发信号；释放占位，恢复显示或执行完成后可以继续轮询。
-                window._poll_pending = False
+            if QApplication.closingDown():
                 return
             with suppress(RuntimeError):  # 非模态窗口可能已由 Qt 销毁。
                 window._selection_ready.emit(epoch, info)
@@ -364,7 +424,13 @@ class CharEditWindow(_SelectionBarMixin, BaseToolDialog):
 
     def _finish_poll(self, epoch: int, info: CharSelectionInfo) -> None:
         self._poll_pending = False
-        if self._closed or self._poll_stopped or self._busy or epoch != self._poll_epoch:
+        again, self._poll_again = self._poll_again, False
+        if self._closed or self._poll_stopped or self._busy or self._dragging:
+            return
+        if again:
+            self._poll_selection()
+            return
+        if epoch != self._poll_epoch:
             return
         if isinstance(info, CharSelectionInfo) and info.changed:
             self._apply_selection(info)
@@ -492,10 +558,7 @@ class CharEditWindow(_SelectionBarMixin, BaseToolDialog):
             self._update_header_subtitle(context)
             self._apply_selection(context.selection)
             self.step_combo.setToolTip(self.step_combo.currentText())
-            self._set_status(
-                f"已刷新：{context.job}/{context.step} · 层 {context.work_layer or '未设定'}"
-                f" · 已选 {context.selected_count} 项"
-            )
+            self._set_status(f"已刷新：{context.job}/{context.step}")
 
         self.reload_step_context(step, "正在刷新工单与选区状态…", _loaded)
 
@@ -578,7 +641,6 @@ class CharEditWindow(_SelectionBarMixin, BaseToolDialog):
     def on_theme_changed(self, _theme: str) -> None:
         self.direction_control._sync_styles()
         self.direction_control.update()
-        self.preview_bar.update()
         self.feedback_banner.refresh()
         self._refresh_selection_bar_theme()
         self._refresh_measurements()

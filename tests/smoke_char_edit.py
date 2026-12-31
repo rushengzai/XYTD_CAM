@@ -87,6 +87,173 @@ class _SmokeCharEdit:
         win.close()
         self.assertFalse(win._selection_timer.isActive())
 
+    def test_char_edit_rechecks_selection_on_return_from_genesis(self):
+        from PyQt5.QtCore import Qt
+        from PyQt5.QtTest import QTest
+        from PyQt5.QtWidgets import QApplication
+        from xytd_cam.modules.char_edit import CharEditService
+        if __package__:
+            from .char_edit_fake import _SimFeature, _SimGenesisClient
+        else:
+            from char_edit_fake import _SimFeature, _SimGenesisClient
+
+        strokes = [
+            _SimFeature("L", (x, 0, x, 0.68), "r120") for x in (0, 0.22, 0.44)
+        ] + [
+            _SimFeature("L", (x, 0, x, 0.85), "r150") for x in (10, 10.35, 10.7)
+        ]
+        client = _SimGenesisClient(work_layer="gbo", selected_source_features=[], extra_unselected_features=strokes)
+        win = self._track(CharEditWindow(CharEditService(client)))
+        win.show()
+        win.btn_refresh.click()
+        self.assertTrue(win.wait_for_idle())
+        # 不等下一次定时器，同层同数量换选也要从模拟笔画重算三个值。
+        for start, expected in ((0, (0.8, 0.12, 0.1)), (3, (1.0, 0.15, 0.2))):
+            if start:
+                win.btn_select.click()
+            QApplication.processEvents()
+            self._app.applicationStateChanged.emit(Qt.ApplicationInactive)
+            self.assertEqual(win._selection_timer.interval(), 350)
+            client._selected = [("gbo", i) for i in range(start, start + 3)]
+            self._app.applicationStateChanged.emit(Qt.ApplicationActive)
+            self.assertTrue(win._poll_pending)
+            self.assertEqual(win._selection_timer.interval(), 650)
+            for _ in range(200):
+                QTest.qWait(5)
+                if not win._poll_pending:
+                    break
+            self.assertEqual(_values(win), expected)
+            self.assertIn("已选 3 项", win._header_subtitle_label.text())
+            self.assertNotIn("已选 0 项", win.status_label.text())
+            if start:
+                self.assertEqual(_values(win._selection_bar), expected)
+                win._selection_bar.cancel_button.click()
+
+    def test_char_edit_drag_release_refreshes_without_waiting_for_timer(self):
+        from unittest.mock import patch
+        from PyQt5.QtCore import Qt
+        from PyQt5.QtTest import QTest
+
+        service = _SelectionService()
+        service.selection_editor = 42
+        win = self._track(CharEditWindow(service))
+        win.show()
+        for _ in range(100):
+            QTest.qWait(5)
+            if not win._poll_pending:
+                break
+        win._on_application_state_changed(Qt.ApplicationInactive)
+        self.assertTrue(win._mouse_timer.isActive())
+        win._selection_timer.setInterval(60000)
+        before = len(service.polls)
+        service.selection = replace(service.selection, selection_token="new", height=1.854)
+        with patch("xytd_cam.ui.tools.char_edit_window._editor_button_down") as button:
+            button.return_value = True
+            win._mouse_timer.timeout.emit()
+            button.assert_called_once_with(42)
+            win._selection_timer.timeout.emit()
+            self.assertFalse(win._poll_pending)
+            button.return_value = False
+            win._mouse_timer.timeout.emit()
+            self.assertTrue(win._poll_pending)
+            for _ in range(100):
+                QTest.qWait(5)
+                if not win._poll_pending:
+                    break
+        self.assertEqual(_values(win), (1.854, 0.135, 0.175))
+        self.assertEqual(len(service.polls), before + 1)
+        win.hide()
+        self.assertFalse(win._mouse_timer.isActive())
+        win.close()
+
+    def test_char_edit_reactivation_discards_old_read_and_rechecks_once(self):
+        from threading import Event
+        from PyQt5.QtCore import Qt
+        from PyQt5.QtTest import QTest
+
+        service = _SelectionService()
+        win = self._track(CharEditWindow(service))
+        win.show()
+        QTest.qWait(10)
+        started, release = Event(), Event()
+        inspect = service.inspect_selection
+
+        def delayed(*args):
+            result = inspect(*args)
+            started.set()
+            release.wait(2)
+            return result
+
+        service.inspect_selection = delayed
+        self._app.applicationStateChanged.emit(Qt.ApplicationInactive)
+        service.selection = replace(service.selection, selection_token="previous", spacing=0.333)
+        win._poll_selection()
+        try:
+            self.assertTrue(started.wait(1))
+            before = len(service.polls)
+            service.selection = replace(service.selection, selection_token="latest", height=1.5, spacing=None)
+            self._app.applicationStateChanged.emit(Qt.ApplicationActive)
+            self.assertEqual(len(service.polls), before)
+        finally:
+            release.set()
+        for _ in range(200):
+            QTest.qWait(5)
+            if not win._poll_pending:
+                break
+        self.assertEqual(len(service.polls), before + 1)
+        # 最新选区缺少间距，不能留下迟到的 0.333。
+        self.assertEqual(_values(win), (1.5, 0.135, 0.175))
+
+    def test_char_edit_drag_precheck_is_off_ui_thread_and_only_used_at_release(self):
+        from threading import Event, current_thread
+        from unittest.mock import patch
+        from PyQt5.QtCore import Qt
+        from PyQt5.QtTest import QTest
+
+        service = _SelectionService()
+        service.selection_editor = 42
+        started = Event()
+        prepares, reads = [], []
+        original = service.inspect_selection
+
+        def prepare(editor, stamp):
+            prepares.append((editor, stamp, current_thread()))
+            started.set()
+
+        def inspect(*args, drag_started=None):
+            reads.append(drag_started)
+            return original(*args)
+
+        service._prepare_selection_drag = prepare
+        service.inspect_selection = inspect
+        win = self._track(CharEditWindow(service))
+        win.show()
+        for _ in range(100):
+            QTest.qWait(5)
+            if not win._poll_pending:
+                break
+        win._on_application_state_changed(Qt.ApplicationInactive)
+        reads.clear()
+        with patch("xytd_cam.ui.tools.char_edit_window._editor_button_down") as button:
+            button.return_value = True
+            win._check_editor_mouse()
+            win._check_editor_mouse()
+            self.assertTrue(started.wait(1))
+            self.assertEqual(len(prepares), 1)
+            editor, stamp, worker = prepares[0]
+            self.assertEqual(editor, 42)
+            self.assertIsNot(worker, current_thread())
+            self.assertEqual(reads, [])
+            button.return_value = False
+            win._check_editor_mouse()
+            for _ in range(100):
+                QTest.qWait(5)
+                if not win._poll_pending:
+                    break
+            self.assertEqual(reads, [stamp])
+            self._poll_char_selection(win, service, service.selection)
+            self.assertEqual(reads, [stamp, None])
+
     def test_char_edit_polls_do_not_overlap_or_run_while_hidden_or_busy(self):
         from threading import Event
         from PyQt5.QtTest import QTest
@@ -260,7 +427,7 @@ class _SmokeCharEdit:
         bar.cancel_button.click()
 
     def test_char_edit_compact_layout_and_refresh(self):
-        from PyQt5.QtWidgets import QApplication, QLabel, QPushButton
+        from PyQt5.QtWidgets import QApplication, QLabel, QPushButton, QWidget
         from xytd_cam.ui.theme.liquid_theme import get_theme_manager
         from xytd_cam.ui.theme.tokens import THEME_DARK, THEME_LIGHT
 
@@ -293,22 +460,13 @@ class _SmokeCharEdit:
 
         self.assertFalse(any(b.text() == "关于" for b in win.findChildren(QPushButton)))
         self.assertEqual([win.btn_select.text(), win.btn_cancel.text(), win.btn_ok.text()], ["连续框选", "关闭", "确定"])
-        # 连续框选已移至参数卡底部，底栏仅保留状态、关闭、确定，且预览条正常渲染与风险联动
+        # 参数卡下方不再保留点阵预览或占位。
         self.assertNotEqual(win.btn_select.parentWidget(), win)
         self.assertGreater(win.height_spin.minimum(), 0.0)
         self.assertGreater(win.dot_spin.minimum(), 0.0)
         self.assertEqual(win.spacing_spin.minimum(), 0.0)
-        self.assertEqual(win.preview_bar.height(), 52)
-        self.assertEqual(win.preview_bar.risk_level, "ok")
-        self.assertFalse(win.preview_bar.grab().isNull())
-        win.dot_spin.setValue(0.25)
-        self.assertEqual(win.preview_bar.risk_level, "warn")
-        self.assertIn("糊字", win.preview_bar.risk_headline)
-        self.assertFalse(win.preview_bar.grab().isNull())
-        win.dot_spin.setValue(0.9)
-        self.assertEqual(win.preview_bar.risk_level, "danger")
-        win.dot_spin.setValue(0.12)
-        self.assertEqual(win.preview_bar.risk_level, "ok")
+        self.assertIsNone(win.findChild(QWidget, "charEditDotPreview"))
+        self.assertLessEqual(win.btn_ok.y() - win.btn_select.parentWidget().geometry().bottom(), win.layout().spacing() + 1)
         labels = win.findChildren(QLabel)
         help_badge = next(label for label in labels if label.property("badge") == "help")
         self.assertIn("框选一组", help_badge.toolTip())

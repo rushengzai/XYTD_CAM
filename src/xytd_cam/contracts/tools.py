@@ -269,6 +269,7 @@ _CONTEXT_TYPES = {
     "output_drl": "OutputDrlContext",
 }
 _PROXY_CLASSES = {
+    "char_edit": "CharEditRpcProxy",
     **dict.fromkeys(_ORIGIN_EDITOR_TOOLS, "OriginEditorRpcProxy"),
     **dict.fromkeys(_DRAWING_TOOLS, "DrawingRpcProxy"),
     "output_drl": "OutputDrlRpcProxy",

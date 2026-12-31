@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
-from PyQt5.QtCore import QPoint, QRectF, Qt
-from PyQt5.QtGui import QColor, QCursor, QFont, QFontMetrics, QKeySequence, QPainter, QPen
+from PyQt5.QtCore import QPoint, Qt
+from PyQt5.QtGui import QCursor, QKeySequence
 from PyQt5.QtWidgets import (
     QApplication, QDoubleSpinBox, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton, QShortcut, QSizePolicy,
     QVBoxLayout, QWidget,
@@ -13,13 +13,10 @@ from xytd_cam.contracts import CharSelectionInfo
 from ..widgets.base_dialog import repolish
 from ..widgets.dialog_layout import _HeaderCard
 from ..theme.liquid_theme import get_theme_manager
-from ..theme.tokens import COLORS, FONTS, RADII, SPACING
+from ..theme.tokens import SPACING
 from ..widgets.window_utils import apply_win10_window_chrome, bring_to_front
 
 _SAVED_BAR_POS: Dict[str, QPoint] = {}
-
-_GLYPH_A = (".XXX.", "X...X", "XXXXX", "X...X", "X...X")
-_GLYPH_1 = (".X.", "XX.", ".X.", ".X.", "XXX")
 
 _TIPS = (
     "1. 请在 Genesis 当前工作层每次只框选一组文字（支持原文字、已打散线/圆点及 surface 实体）",
@@ -102,121 +99,6 @@ class _MeasuredStrip(QLabel):
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
         self._fit_text()
-
-
-def evaluate_dot_matrix_risk(height: float, dot_diameter: float, spacing: float) -> Tuple[str, str, str]:
-    """评估圆点字参数防粘连风险，返回 (level, headline, detail)。"""
-    h, d, s = max(float(height), 1e-6), max(float(dot_diameter), 0.0), max(float(spacing), 0.0)
-    sym = f"r{int(round(d * 1000))}"
-    if d >= h:
-        return ("danger", "D 码 ≥ 字高，无法成型", f"{sym} · 需小于字高 {h:.3f}mm")
-    ratio, pitch = d / h, (h - d) / 4.0
-    dot_thick = ratio > 0.22
-    gap_tight = s < max(0.04, d * 0.35)
-    if dot_thick and gap_tight:
-        return ("warn", "D 码偏粗且字距过窄，易粘连", f"D/H {ratio * 100:.0f}% · 净空 {s:.3f}mm")
-    if dot_thick:
-        return ("warn", "D 码偏粗，易糊字粘连", f"{sym} · D/H {ratio * 100:.0f}% · 点距 {pitch:.3f}mm")
-    if gap_tight:
-        return ("warn", "字距过窄，相邻字易粘连", f"{sym} · 净空 {s:.3f}mm")
-    return ("ok", f"点阵清晰 · {sym}", f"D/H {ratio * 100:.0f}% · 净空 {s:.3f}mm")
-
-
-class _DotMatrixPreview(QWidget):
-    """52px 实时圆点阵「A1」防粘连预览条：按比例绘制圆点并随风险与主题实时切换色阶。"""
-
-    def __init__(self, parent: Optional[QWidget] = None) -> None:
-        super().__init__(parent)
-        self._height, self._dot, self._spacing = 0.8, 0.12, 0.1
-        self.risk_level, self.risk_headline, self.risk_detail = "ok", "", ""
-        self.setObjectName("charEditDotPreview")
-        self.setFixedHeight(52)
-        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-        self.set_params(self._height, self._dot, self._spacing)
-        get_theme_manager().subscribe(self, "_on_theme_changed")
-
-    def _on_theme_changed(self, _theme: str) -> None:
-        try:
-            self.update()
-        except RuntimeError:
-            pass
-
-    def set_params(self, height: float, dot_diameter: float, spacing: float) -> None:
-        self._height, self._dot, self._spacing = max(0.01, float(height)), max(0.001, float(dot_diameter)), max(0.0, float(spacing))
-        self.risk_level, self.risk_headline, self.risk_detail = evaluate_dot_matrix_risk(self._height, self._dot, self._spacing)
-        self.setToolTip(f"{self.risk_headline}\n{self.risk_detail}")
-        self.update()
-
-    def _palette_tokens(self) -> Tuple[str, str, str, str, str]:
-        if self.risk_level == "danger":
-            fg = COLORS.status_danger_fg
-            return (COLORS.status_danger_bg, COLORS.status_danger_border, fg, fg, fg)
-        if self.risk_level == "warn":
-            fg = COLORS.status_warn_fg
-            return (COLORS.status_warn_bg, COLORS.status_warn_border, fg, fg, fg)
-        return (COLORS.bg_subtle, COLORS.rule_border, COLORS.brand_fg, COLORS.text_primary, COLORS.text_secondary)
-
-    def paintEvent(self, _event) -> None:
-        w, h = float(self.width()), float(self.height())
-        if w <= 2.0 or h <= 2.0:
-            return
-        bg_hex, border_hex, dot_hex, title_hex, sub_hex = self._palette_tokens()
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.Antialiasing, True)
-        painter.setPen(QPen(QColor(border_hex), 1.0))
-        painter.setBrush(QColor(bg_hex))
-        painter.drawRoundedRect(QRectF(0.5, 0.5, w - 1.0, h - 1.0), float(RADII.control), float(RADII.control))
-
-        # 左侧模拟点阵「A1」画布区
-        canvas_w = min(104.0, max(76.0, w * 0.30))
-        pad_x, pad_y = 8.0, 7.0
-        box_w, box_h = max(24.0, canvas_w - pad_x * 2.0), max(16.0, h - pad_y * 2.0)
-        sep_color = QColor(border_hex)
-        sep_color.setAlpha(180)
-        painter.setPen(QPen(sep_color, 1.0))
-        painter.drawLine(int(canvas_w), 8, int(canvas_w), int(h) - 8)
-
-        ch_h, d, sp = self._height, self._dot, self._spacing
-        pitch = max(0.0, ch_h - d) / 4.0
-        w_a, w_1 = 4.0 * pitch + d, 2.0 * pitch + d
-        total_w, total_h = max(0.01, w_a + sp + w_1), max(0.01, max(ch_h, d))
-        scale = min((box_h - 4.0) / total_h, (box_w - 4.0) / total_w)
-        ox = pad_x + (box_w - total_w * scale) * 0.5
-        oy = pad_y + (box_h - ch_h * scale) * 0.5
-
-        guide_color = QColor(border_hex if self.risk_level != "ok" else COLORS.border_strong)
-        guide_color.setAlpha(150)
-        painter.setPen(QPen(guide_color, 1.0, Qt.DotLine))
-        painter.drawLine(int(pad_x), int(round(oy)), int(canvas_w - pad_x), int(round(oy)))
-        painter.drawLine(int(pad_x), int(round(oy + ch_h * scale)), int(canvas_w - pad_x), int(round(oy + ch_h * scale)))
-
-        radius = max(1.0, min(box_h * 0.45, d * scale * 0.5))
-        painter.setPen(Qt.NoPen)
-        painter.setBrush(QColor(dot_hex))
-        for glyph, x_offset in ((_GLYPH_A, 0.0), (_GLYPH_1, w_a + sp)):
-            for r_idx, row in enumerate(glyph):
-                cy = oy + (d * 0.5 + r_idx * pitch) * scale
-                for c_idx, ch in enumerate(row):
-                    if ch == "X":
-                        cx = ox + (x_offset + d * 0.5 + c_idx * pitch) * scale
-                        painter.drawEllipse(QRectF(cx - radius, cy - radius, radius * 2.0, radius * 2.0))
-
-        # 右侧精炼状态文案
-        text_x, text_w = int(canvas_w) + 10, max(20, int(w) - int(canvas_w) - 20)
-        title_font = QFont(FONTS.ui)
-        title_font.setPixelSize(FONTS.small_size)
-        title_font.setWeight(QFont.DemiBold)
-        painter.setFont(title_font)
-        painter.setPen(QColor(title_hex))
-        painter.drawText(QRectF(text_x, 7.0, text_w, 19.0), Qt.AlignLeft | Qt.AlignVCenter,
-                         QFontMetrics(title_font).elidedText(self.risk_headline, Qt.ElideRight, text_w))
-        sub_font = QFont(FONTS.mono)
-        sub_font.setPixelSize(11)
-        painter.setFont(sub_font)
-        painter.setPen(QColor(sub_hex))
-        painter.drawText(QRectF(text_x, 26.0, text_w, 18.0), Qt.AlignLeft | Qt.AlignVCenter,
-                         QFontMetrics(sub_font).elidedText(self.risk_detail, Qt.ElideRight, text_w))
-        painter.end()
 
 
 class _SelectionBar(QWidget):

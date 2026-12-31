@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import math
 import re
 from dataclasses import replace
@@ -108,6 +109,17 @@ def _spacing(boxes: Sequence[_CharBox], axis: str, notes: list[str]) -> float | 
     if gap < -1e-9:
         notes.append("当前字符偏近或粘连")
     return round(max(0.0, gap), 3)
+
+
+def selection_reading(work: str, selected: int, raw: str, last_token: str) -> CharSelectionInfo:
+    """不同读取入口共用选区标识。同层同数量换选仍按完整 FEATURES 区分。"""
+    if not work or selected <= 0:
+        token = f"{work}:0"
+        return CharSelectionInfo(work_layer=work, selection_token=token, changed=token != last_token)
+    signature = hashlib.sha1(raw.encode("utf-8"), usedforsecurity=False).hexdigest()[:8]
+    token = f"{work}:{selected}:{signature}"
+    info = CharSelectionInfo(work, selected, token, changed=token != last_token)
+    return measure_selection(raw, info) if info.changed else info
 
 
 def measure_selection(raw: str, info: CharSelectionInfo) -> CharSelectionInfo:

@@ -57,6 +57,8 @@ class RpcToolPolicyTests(unittest.TestCase):
                     proxy = "OriginEditorRpcProxy"
                 elif tool == "output_drl":
                     proxy = "OutputDrlRpcProxy"
+                elif tool == "char_edit":
+                    proxy = "CharEditRpcProxy"
                 expected = RpcToolPolicy(
                     require_active_editor=tool in _ACTIVE,
                     readonly_load=tool in _READONLY,
@@ -83,7 +85,7 @@ class RpcToolPolicyTests(unittest.TestCase):
     def test_factory_and_actions(self):
         bridge = GenesisRpcBridge()
         services = {tool: create_rpc_service(tool, bridge, interactive=True) for tool in sorted(_TOOLS)}
-        from xytd_cam.modules.rpc_proxies import DrawingRpcProxy, OriginEditorRpcProxy, OutputDrlRpcProxy
+        from xytd_cam.modules.rpc_proxies import CharEditRpcProxy, DrawingRpcProxy, OriginEditorRpcProxy, OutputDrlRpcProxy
 
         for tool, service in services.items():
             with self.subTest(tool=tool):
@@ -96,6 +98,9 @@ class RpcToolPolicyTests(unittest.TestCase):
                     expected = OutputDrlRpcProxy
                     self.assertIsNone(service.drill_step_conflict)
                     self.assertTrue(callable(service.run_confirmed_drill))
+                elif tool == "char_edit":
+                    expected = CharEditRpcProxy
+                    self.assertIsNone(service.selection_editor)
                 elif tool in _ORIGIN_ACTIVE:
                     expected = OriginEditorRpcProxy
                     self.assertEqual(service._editor_token, "")
